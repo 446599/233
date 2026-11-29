@@ -271,10 +271,20 @@ class MaterialBatchRuntime:
                             selection.ace, selection.slot, exc)
 
     def record_load_park(self, head, selection):
-        if selection is None or selection.flow_start_encoder is None:
-            return
         a = self.ace
-        if (a._last_load_ok is True and a._head_sensor_present(head) is True
+        if a._last_load_ok is not True or a._head_sensor_present(head) is not True:
+            return
+        # ACE_LOAD_HEAD calls this only after the load and source are saved.
+        # A verified load can close an older failed load on that exact route
+        # even when a park origin could not be recorded for the new load.
+        for task in self.tasks.values():
+            previous = task.selection
+            if (previous.slot == head and self._current_load_recovery(task)
+                    and self._park_source_matches(head, previous)):
+                task.state = 'failed'
+                logging.info('[multiACE] cleared load recovery for ACE %d slot %d after verified load',
+                             previous.ace + 1, previous.slot + 1)
+        if (selection is not None and selection.flow_start_encoder is not None
                 and self._park_source_matches(head, selection) and self._park_link_intact(selection)):
             self._loaded_park[head] = selection
             logging.info('[multiACE] captured return origin for ACE %d slot %d',
@@ -636,6 +646,13 @@ class MaterialBatchRuntime:
         for key in finished[:-128]:
             del self.tasks[key]
 
+    def _current_load_recovery(self, task):
+        return task.action == 'load' and task.state == 'recovery' and self._same(task.selection)
+
+    def _task_blocks_slot(self, task, ace, slot, action):
+        return (task.state in ACTIVE and (task.selection.ace, task.selection.slot) == (ace, slot)
+                and (action != 'load' or not self._current_load_recovery(task)))
+
     def _preview_rows(self,action,rows,continuation=None):
         if action not in ACTIONS or not isinstance(rows,list) or not 1<=len(rows)<=16:
             raise ValueError('Invalid batch selection')
@@ -652,7 +669,7 @@ class MaterialBatchRuntime:
             seen.add((ace,slot))
             try:
                 port,link=self._identity(ace,slot,uid)
-                if any(t.state in ACTIVE and (t.selection.ace,t.selection.slot)==(ace,slot)
+                if any(self._task_blocks_slot(t,ace,slot,action)
                        and (continuation is None or t.id!=continuation.get((ace,slot)))
                        for t in self.tasks.values()):
                     raise ValueError('Selected slot already has a task')
@@ -733,7 +750,7 @@ class MaterialBatchRuntime:
                 t.detail=''
                 t.cancel_requested=False
             else:
-                if any(t.state in ACTIVE and (t.selection.ace,t.selection.slot)==(s.ace,s.slot)
+                if any(self._task_blocks_slot(t,s.ace,s.slot,action)
                        for t in self.tasks.values()):
                     continue
                 t=Task(uuid4().hex,batch,action,s)

@@ -36,6 +36,7 @@ class MaterialRuntimeTests(unittest.TestCase):
         a._unit_key=lambda i:'uid:unit'+str(i)
         a._ace_mode='multi';a.head_uses_ace=lambda h:True
         a._loading_heads=set();a._bg_staged={};a._bg_lanes_on=lambda i:set()
+        a._retract_pending={}
         a._head_source={i:None for i in range(4)}
         self.sensors={i:False for i in range(4)}
         a._head_sensor_present=lambda h:self.sensors[h]
@@ -437,6 +438,62 @@ class MaterialRuntimeTests(unittest.TestCase):
         self.r.callbacks.pop(0)(10);self.runtime.tick(10)
         self.assertEqual(len(self.r.callbacks),1)
         self.assertEqual(sum(t['state']=='complete' for t in self.runtime.status(b['batch'])),1)
+
+    def test_verified_batch_retry_closes_only_the_old_load_recovery(self):
+        row = self.row(2, 0)
+        first = self.start(self.preview('load', [row]))
+        self.runtime.tick(self.r.t)
+        self.a.gcode.run_script_from_command.side_effect = RuntimeError('No transport')
+        self.r.callbacks.pop(0)(self.r.t)
+        old = self.runtime.tasks[first['tasks'][0]]
+        self.assertEqual((old.state, old.detail), ('recovery', 'No transport'))
+        self.assertFalse(self.preview('eject', [row])['ticket'])
+        self.a._head_source[0] = {'ace_index': 2, 'slot': 0, 'load_failed': True}
+        self.assertFalse(self.preview('load', [row])['ticket'])
+        self.a._head_source[0] = None
+        retry = self.preview('load', [row])
+        second_ticket = self.preview('load', [row])
+        new = self.start(retry)
+        self.assertEqual(old.state, 'recovery')
+        with self.assertRaisesRegex(ValueError, 'No selected task remains'):
+            self.start(second_ticket)
+
+        def confirmed_load(command):
+            self.assertEqual(command, 'ACE_LOAD_HEAD HEAD=0 ACE=2 SLOT=0')
+            self.a._last_load_ok = True
+            self.sensors[0] = True
+            self.a._head_source[0] = {'ace_index': 2, 'slot': 0}
+            # The existing successful-load callback runs for batch and
+            # direct ACE_LOAD_HEAD, even without a new park origin.
+            self.runtime.record_load_park(0, None)
+
+        self.a.gcode.run_script_from_command.side_effect = confirmed_load
+        self.runtime.tick(self.r.t)
+        self.r.callbacks.pop(0)(self.r.t)
+        self.assertEqual((old.state, old.detail), ('failed', 'No transport'))
+        self.assertEqual(self.runtime.tasks[new['tasks'][0]].state, 'complete')
+        self.assertTrue(self.preview('unload', [row])['ticket'])
+        self.assertTrue(self.runtime.ota_motion_idle())
+
+    def test_load_recovery_keeps_other_routes_and_unverified_success_blocked(self):
+        for reason in ('other ACE', 'new link', 'no sensor', 'failed load', 'eject recovery'):
+            with self.subTest(reason=reason):
+                self.setUp()
+                row = self.row(2, 0)
+                action = 'eject' if reason == 'eject recovery' else 'load'
+                batch = self.start(self.preview(action, [row]))
+                old = self.runtime.tasks[batch['tasks'][0]]
+                old.state = 'recovery'
+                if reason == 'new link':
+                    self.a._serials[2] = object()
+                if reason in ('new link', 'eject recovery'):
+                    self.assertFalse(self.preview('load', [row])['ticket'])
+                self.a._last_load_ok = reason != 'failed load'
+                self.sensors[0] = reason != 'no sensor'
+                self.a._head_source[0] = {'ace_index': 1 if reason == 'other ACE' else 2, 'slot': 0}
+                self.runtime.record_load_park(0, None)
+                self.assertEqual(old.state, 'recovery')
+
     def test_own_homing_keeps_three_verified_unloads_queued_and_serial(self):
         slots=(0,1,3)
         for slot in slots:
