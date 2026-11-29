@@ -13,6 +13,13 @@ SOURCE = Path(__file__).resolve().parents[2] / 'providers/multiACE-1.94'
 UPSTREAM_COMMIT = 'a23fa7d8ce1277b9d69ebb572dcb8061f692c8f2'
 SCREEN_COMMIT = '94b4de857f8650773a043b44d05b7eb4a0116bb1'
 SCREEN_SHA256 = 'ef8c40720dcfb8a1e3de38b782c7b6632c9878f864a1e8b7242aca32b7aa0019'
+ACTIVATION_HOOK = 'usr/local/share/multiace/common.sh'
+
+
+def support_provider_194(hook):
+    previous = '        1.90.2|1.90.2-*)'
+    require(hook.count(previous) == 3, 'unexpected MultiACE activation version checks')
+    return hook.replace(previous, '        1.90.2|1.90.2-*|1.94|1.94-*)')
 
 
 def stage_provider(provider):
@@ -32,7 +39,11 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance):
                    version=VERSION, provider_version=PROVIDER, stage_provider=stage_provider,
                    screen_commit=SCREEN_COMMIT)
     report = json.loads(output.read_text())
-    for path in ('klipper/extras/ace_protocol_ace2k.py', 'klipper/extras/ace_settings.py',
+    hook = root / ACTIVATION_HOOK
+    hook.write_text(support_provider_194(hook.read_text()))
+    report['runtime_file_sha256'][ACTIVATION_HOOK] = sha(hook)
+    for path in ('klipper/extras/ace_protocol_ace2k.py', 'klipper/extras/ace_protocol_cfs.py',
+                 'klipper/extras/ace_settings.py',
                  'web/backend/preflight_core.py', 'web/backend/orca_plugin/multiace_orca.py'):
         report['route_file_sha256'][path] = sha(SOURCE / path)
     report.update(upstream_commit=UPSTREAM_COMMIT,
