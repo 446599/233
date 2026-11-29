@@ -113,6 +113,20 @@ class CommsPauseTest(unittest.TestCase):
         self.assertEqual(self.fire()[-1], 'PAUSE')
 
 
+class RestartStopTest(unittest.TestCase):
+    def test_changed_connection_drops_reply_or_retry(self):
+        stop = provider.load_method('ace.py', '_stop_feeding', STOP_FEED_RETRIES=3,
+                                    STOP_FEED_RETRY_DELAY=0.2, logging=logging)
+        for checks in ((True, False), (True, True, False)):
+            with self.subTest(checks=checks):
+                device = SimpleNamespace(_tipform_send=Mock(return_value={'code': 0}),
+                                         _tipform_rejected=Mock(return_value=len(checks) == 3),
+                                         reactor=Mock())
+                device.reactor.monotonic.return_value = 1
+                self.assertFalse(stop(device, 1, idx=0, still_current=Mock(side_effect=checks)))
+                device._tipform_send.assert_called_once()
+
+
 class ParkScopeTest(unittest.TestCase):
     def test_capture_uses_target_lane(self):
         batch, _ = provider.Provider194Test().make_bowden_route()

@@ -110,6 +110,7 @@ class StagedTests(unittest.TestCase):
         )
         o.reactor = types.SimpleNamespace(NEVER=999, register_async_callback=lambda cb: self.queue.append(cb))
         self.queue = []
+        self.attempted = {}
         self.clear_calls = []
         self.r = o._material_batch = types.SimpleNamespace(
             _idle=lambda: True,
@@ -226,12 +227,12 @@ class StagedTests(unittest.TestCase):
         o = self.o
         o._bg_staged_stop_pending = {(0, 0)}
         o._stop_feeding = lambda *a, **kw: False
-        o._bg_staged_stop_tick(1)
+        o._bg_staged_stop_tick(1, self.attempted)
         self.assertIn((0, 0), o._bg_staged_stop_pending)
         self.queue.pop()(1)
         self.assertIn((0, 0), o._bg_staged_stop_pending)
         o._connected_per_ace[0] = False
-        o._bg_staged_stop_tick(10)
+        o._bg_staged_stop_tick(10, self.attempted)
         self.assertIn((0, 0), o._bg_staged_stop_pending)
 
     def test_legacy_restart_stop_does_not_deadlock_on_rejection(self):
@@ -239,7 +240,7 @@ class StagedTests(unittest.TestCase):
         o._protocols[0] = types.SimpleNamespace(NAME='v1')
         o._bg_staged_stop_pending = {(0, 0)}
         o._stop_feeding = lambda *a, **kw: False
-        o._bg_staged_stop_tick(1)
+        o._bg_staged_stop_tick(1, self.attempted)
         self.assertNotIn((0, 0), o._bg_staged_stop_pending)
         self.queue.pop()(1)
         o._bg_staged_sweep(2)
@@ -250,15 +251,15 @@ class StagedTests(unittest.TestCase):
         o._bg_staged_stop_pending = {(0, 0)}
         o._stop_feeding = lambda *a, **kw: True
         o._unit_key = lambda i: 'uid:replacement'
-        o._bg_staged_stop_tick(1)
+        o._bg_staged_stop_tick(1, self.attempted)
         self.assertEqual(self.queue, [])
         o._bg_staged_identity.clear()
         o._unit_key = lambda i: 'uid:correct'
-        o._bg_staged_stop_tick(2)
+        o._bg_staged_stop_tick(2, self.attempted)
         self.assertEqual(self.queue, [])
         o._bg_staged_identity[0] = ('uid:correct', self.link)
         o._serials[0] = object()
-        o._bg_staged_stop_tick(3)
+        o._bg_staged_stop_tick(3, self.attempted)
         self.assertEqual(len(self.queue), 1)
         o._unit_key = lambda i: 'uid:replacement'
         self.queue.pop()(3)
@@ -268,6 +269,19 @@ class StagedTests(unittest.TestCase):
         self.r.native.mask = lambda ace: 2
         self.o.cmd_ACE_CLEAR_HEADS(Cmd(**self.confirm))
         self.assertNotIn(0, self.o._bg_staged)
+
+    def test_rejected_stop_dispatched_only_once_per_link(self):
+        o = self.o
+        o._bg_staged_stop_pending = {(0, 0)}
+        o._stop_feeding = lambda *args, **kwargs: False
+        o._bg_staged_stop_tick(1, self.attempted)
+        self.queue.pop()(1)
+        o._bg_staged_stop_tick(2, self.attempted)
+        self.assertFalse(self.queue)
+        self.assertIn((0, 0), o._bg_staged_stop_pending)
+        o._serials[0] = object()
+        o._bg_staged_stop_tick(3, self.attempted)
+        self.assertEqual(len(self.queue), 1)
 
     def test_clear_write_failure_preserves_route_and_can_retry(self):
         writer = self.o.save_variable
@@ -288,7 +302,7 @@ class StagedTests(unittest.TestCase):
         o = self.o
         o._bg_staged_stop_pending = {(0, 0)}
         o._stop_feeding = lambda *a, **kw: True
-        o._bg_staged_stop_tick(1)
+        o._bg_staged_stop_tick(1, self.attempted)
         self.assertIn((0, 0), o._bg_staged_stop_pending)
         self.queue.pop()(1)
         self.assertNotIn((0, 0), o._bg_staged_stop_pending)

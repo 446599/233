@@ -12707,7 +12707,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             request={"method": "update_feeding_speed", "params": {"index": index, "speed": speed}},
             callback=callback)
 
-    def _stop_feeding(self, index, idx=None):
+    def _stop_feeding(self, index, idx=None, still_current=None):
         """Stop a running feed on `index` (slot) of ACE `idx` (default: the
         active unit), VERIFIED. See the STOP_FEED_RETRIES const note: this
         is the only brake on a fixed-length feed, so a busy rejection
@@ -12719,7 +12719,11 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             idx = self._active_device_index
         req = {"method": "stop_feed_filament", "params": {"index": index}}
         for _a in range(STOP_FEED_RETRIES):
+            if still_current is not None and not still_current():
+                return False
             resp = self._tipform_send(idx, req, timeout=2.0)
+            if still_current is not None and not still_current():
+                return False
             if not self._tipform_rejected(resp):
                 if _a:
                     logging.info('[multiACE] stop_feed slot %d accepted on '
@@ -18922,19 +18926,28 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             return
         self._bg_staged_stop_deadline = (self.reactor.monotonic()
                                          + BG_STAGED_STOP_WINDOW)
+        attempted = {}
         self._bg_staged_stop_timer = self.reactor.register_timer(
-            self._bg_staged_stop_tick, self.reactor.monotonic() + 1.0)
+            lambda now: self._bg_staged_stop_tick(now, attempted), self.reactor.monotonic() + 1.0)
 
-    def _bg_staged_stop_tick(self, eventtime):
+    def _bg_staged_stop_tick(self, eventtime, attempted):
         for a, s in list(self._bg_staged_stop_pending):
+            link = self._serials.get(a)
+            strict = self._strict_staged_route(a)
+            # The stop command already has a bounded busy retry. Only a new
+            # connection warrants dispatching it again during discovery.
+            if strict and (link is None or attempted.get((a, s)) is link):
+                continue
             if (self._connected_per_ace.get(a, False)
                     and (a, s) not in self._bg_staged_stop_inflight
-                    and (not self._strict_staged_route(a)
-                         or self._staged_stop_identity_valid(a, s))):
+                    and (not strict or self._staged_stop_identity_valid(a, s))):
                 self._bg_staged_stop_inflight.add((a, s))
                 try:
                     self.reactor.register_async_callback(
-                        lambda e, a=a, s=s: self._stop_staged_feed(a, s))
+                        lambda e, a=a, s=s, link=link, strict=strict: self._stop_staged_feed(
+                            a, s, link if strict else None))
+                    if strict:
+                        attempted[(a, s)] = link
                 except Exception:
                     self._bg_staged_stop_inflight.discard((a, s))
                     logging.exception('[multiACE] failed to schedule staged STOP')
@@ -18958,13 +18971,18 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             return self.reactor.NEVER
         return eventtime + 1.0
 
-    def _stop_staged_feed(self, ace_idx, slot):
+    def _stop_staged_feed(self, ace_idx, slot, link):
         try:
-            if (self._strict_staged_route(ace_idx)
-                    and not self._staged_stop_identity_valid(ace_idx, slot)):
+            def still_current():
+                return ((ace_idx, slot) in self._bg_staged_stop_pending
+                        and self._serials.get(ace_idx) is link
+                        and self._staged_stop_identity_valid(ace_idx, slot))
+            if ((link is not None and not still_current())
+                    or (link is None and self._strict_staged_route(ace_idx))):
                 logging.info('[multiACE] staged STOP skipped: unit identity changed or unknown')
                 return
-            ok = self._stop_feeding(slot, idx=ace_idx)
+            ok = self._stop_feeding(slot, idx=ace_idx,
+                                    still_current=still_current if link is not None else None)
             if ok:
                 self._bg_staged_stop_pending.discard((ace_idx, slot))
             logging.info('[multiACE] staged feed stop sent to MMU %d slot %d '
