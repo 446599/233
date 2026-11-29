@@ -56,10 +56,11 @@ def stage(root):
     std::shared_ptr<int> batch_lifetime_ = std::make_shared<int>(0);''')
     c=src['src/ui/filament/u1_filament_overview.cpp']
     c=replace(c,'U1FilamentOverview::~U1FilamentOverview() {','U1FilamentOverview::~U1FilamentOverview() {\n    batch_lifetime_.reset();')
-    c=replace(c,'    for (int i = 0; i < 4; ++i) {\n        group_pills_', '''    mode_multi_ = make_soft_button(mode_bar_, "多选", false, [](lv_event_t* e) {
+    c=replace(c,'    for (int i = 0; i < 4; ++i) {\n        group_pills_', '''    mode_multi_ = make_soft_button(hub_, "多选", false, [](lv_event_t* e) {
         if (auto* self = static_cast<U1FilamentOverview*>(lv_event_get_user_data(e)))
             self->toggle_batch_mode();
     }, this);
+    lv_obj_set_name(mode_multi_, "u1_filament_multiselect");
     for (int i = 0; i < 4; ++i) {
         group_pills_''')
     c=replace(c,'    edit_draft_.reset();\n    show_page(Page::Hub);','    edit_draft_.reset();\n    batch_ticket_.clear();\n    batch_action_.clear();\n    show_page(Page::Hub);')
@@ -77,12 +78,16 @@ def stage(root):
         return;
     }
     if (slot.ace >= 0)''')
-    c=replace(c,'    const int mode_w = 160;','    const int mode_w = std::min(216, row_w * 48 / 100);')
-    c=replace(c,'    place_row_cell(mode_ace_, 0, 0, mode_w - 2, kToolbarH - 2, 0, 2, 0);\n    place_row_cell(mode_head_, 0, 0, mode_w - 2, kToolbarH - 2, 1, 2, 0);','''    place_row_cell(mode_ace_, 0, 0, mode_w - 2, kToolbarH - 2, 0, 3, 0);
-    place_row_cell(mode_head_, 0, 0, mode_w - 2, kToolbarH - 2, 1, 3, 0);
-    place_row_cell(mode_multi_, 0, 0, mode_w - 2, kToolbarH - 2, 2, 3, 0);''')
+    c=replace(c,'    const int mode_w = 160;','    const int mode_w = std::min(160, row_w * 29 / 100);')
+    c=replace(c,'    const int group_w = row_w - mode_w - kCardGap;','''    constexpr int multi_w = 64;
+    const int multi_x = row_x + row_w - multi_w;
+    lv_obj_set_hidden(mode_multi_, external_only_);
+    lv_obj_set_pos(mode_multi_, multi_x, toolbar_y);
+    lv_obj_set_size(mode_multi_, multi_w, kToolbarH);
+    const int group_w = multi_x - group_x - kCardGap;''')
     c=replace(c,'    paint_mode(mode_head_, !by_ace);','''    paint_mode(mode_head_, !by_ace);
-    paint_mode(mode_multi_, batch_mode_);
+    outline_obj(mode_multi_, batch_mode_ ? kPrimarySoft() : kElevated(),
+                batch_mode_ ? kPrimary() : kBorder(), kCardRadius, 1);
     lv_label_set_text(lv_obj_get_child(mode_multi_, 0), batch_mode_ ?
         fmt::format("多选{}", batch_selection_.entries().size()).c_str() : "多选");
     lv_obj_set_disabled(mode_multi_, batch_pending_ || ace_groups_.empty());''')
