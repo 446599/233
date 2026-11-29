@@ -29,6 +29,57 @@ def load_method(filename, name, **namespace):
 
 
 class Provider194Test(unittest.TestCase):
+    def test_only_near_target_cold_pull_timeouts_are_tolerated(self):
+        package = ModuleType('_provider_194')
+        package.__path__ = [str(SOURCE / 'klipper/extras')]
+        with patch.dict(sys.modules, {package.__name__: package}):
+            protocol = import_module('.ace_protocol_ace2k', package=package.__name__)
+
+        unwind = load_method('ace_bg_swap.py', '_ace_unwind')
+        for cold_pull, length, kind, travel_um, expected in (
+                (True, 35, 10, -30858, 'within_tolerance'),
+                (True, 35, 10, -30500, 'within_tolerance'),
+                (True, 35, 10, -30499, 'timeout'),
+                (True, 35, 10, 0, 'timeout'),
+                (False, 35, 10, -31000, 'timeout'),
+                (True, 30, 10, -26000, 'timeout'),
+                (True, 35, 7, -31000, 'stuck'),
+                (True, 35, 9, -31000, 'motor_stalled')):
+            with self.subTest(cold_pull=cold_pull, length=length, kind=kind, travel_um=travel_um):
+                link = protocol.Ace2kLink.__new__(protocol.Ace2kLink)
+                link._lp = 'unit: '
+                link._jobs, link._follow, link._tag_reads, link._lane_motion = {}, {}, {}, {}
+                link._follow_want, link._follow_lost, link._moved_mm = set(), {}, [0.] * 4
+                link._motion_seq = 0
+                link._sensors = None
+                link._native_exit = SimpleNamespace(blocked=lambda _: False)
+                link._yield_auto = Mock()
+                link.dictionary = SimpleNamespace(has=lambda name: name == 'ace2k_feed_clear',
+                                                  constant=lambda name, default: default)
+                link._send = Mock()
+
+                def start(job):
+                    job['seq'] = 17
+                    return 'ok'
+
+                link._start_piece = start
+                controller = SimpleNamespace(
+                    _cap=lambda *_: False, _move_seq=lambda *_: 0,
+                    _resp_rejected=lambda reply: reply['code'] != 0,
+                    _ace_send=lambda _, __, req: link._motion(req['method'], req['params'], 0))
+                ace = SimpleNamespace(_protocols={0: SimpleNamespace(NAME='ace2k')})
+                self.assertTrue(unwind(controller, ace, 0, 3, length, 80,
+                                       wait=False, cold_pull=cold_pull))
+                with self.assertLogs(level='INFO') as trace:
+                    link._on_event(dict(lane=3, seq=17, kind=kind, filament_um=travel_um))
+                link._send.assert_called_once_with('ace2k_feed_clear', lane=3)
+                motion = link._lane_motion[3]
+                self.assertEqual(motion['stop'], expected)
+                self.assertEqual(motion['mm'], round(abs(travel_um) / 1000., 1))
+                self.assertEqual(link._moved_mm[3], -abs(travel_um) / 1000.)
+                if expected == 'within_tolerance':
+                    self.assertNotIn('timeout', '\n'.join(trace.output))
+
     def make_bowden_route(self, **settings):
         package = ModuleType('_provider_194')
         package.__path__ = [str(SOURCE / 'klipper/extras')]

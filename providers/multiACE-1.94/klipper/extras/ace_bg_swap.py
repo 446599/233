@@ -1413,13 +1413,18 @@ class AceBgSwap:
         return 'TIMEOUT'
 
     def _ace_unwind(self, ace, ace_idx, slot, length, speed, wait=True,
-                    retries=3, report=None):
+                    retries=3, report=None, *, cold_pull=False):
         """Unwind with the V2 rollback-lock release, RESP-code check,
         busy-retry and optional device-truth completion wait. ace._retract
         sends stop_feed_assist UNCONDITIONALLY before every unwind ('release
         rollback-lock') - skipping it when the FA cache is empty makes the
         device drop ALL unwinds. With `report` (a dict) and wait, a unit
         that reports its moves leaves its end report in report['end']."""
+        params = {'index': slot, 'length': int(length), 'speed': int(speed)}
+        protocol = getattr(ace, '_protocols', {}).get(ace_idx)
+        if cold_pull and getattr(protocol, 'NAME', '') == 'ace2k':
+            params['cold_pull'] = True
+        request = {'method': 'unwind_filament', 'params': params}
         if not self._cap(ace, ace_idx, 'has_slot_status_truth'):
             # V1: no per-slot motor state to poll - open-loop time pacing,
             # but WITH the retry loop: a too-early send is answered
@@ -1428,10 +1433,7 @@ class AceBgSwap:
             # (+2s, the FW start/stop overhead exceeds length/speed).
             for attempt in range(1, retries + 1):
                 seq0 = self._move_seq(ace, ace_idx, slot)
-                resp = self._ace_send(ace, ace_idx, {
-                    'method': 'unwind_filament',
-                    'params': {'index': slot, 'length': int(length),
-                               'speed': int(speed)}})
+                resp = self._ace_send(ace, ace_idx, request)
                 if self._resp_rejected(resp):
                     self._say('unwind %dmm attempt %d: code=%s msg=%s - retry'
                               % (length, attempt,
@@ -1449,10 +1451,7 @@ class AceBgSwap:
         for attempt in range(1, retries + 1):
             self._ace_send(ace, ace_idx, {
                 'method': 'stop_feed_assist', 'params': {'index': slot}})
-            resp = self._ace_send(ace, ace_idx, {
-                'method': 'unwind_filament',
-                'params': {'index': slot, 'length': int(length),
-                           'speed': int(speed)}})
+            resp = self._ace_send(ace, ace_idx, request)
             if self._resp_rejected(resp):
                 self._say('unwind %dmm attempt %d: code=%s msg=%s - retry'
                           % (length, attempt,
@@ -2977,7 +2976,8 @@ class AceBgSwap:
                     # applies.
                     _t_disp = self.reactor.monotonic()
                     ok = self._ace_unwind(ace, ace_idx, slot, ln,
-                                          unwind_speed, wait=False)
+                                          unwind_speed, wait=False,
+                                          cold_pull=ln == 35)
                     _s, end, _en = self.queue_move(ext, dist, speed,
                                                       CHOREO_ACCEL)
                     pl['end'] = end

@@ -393,6 +393,8 @@ REMAIN_MIN_MM = 2.0
 SLIP_MOVED_MM = 30.0
 # A retract that comes back more than this short is reported 'short'.
 RETRACT_SHORT_TOL_MM = 10.0
+# The cold-pull log rounds the achieved travel to whole millimetres.
+COLD_PULL_TIMEOUT_TOL_MM = 4.5
 # relax_buffer (buffer_relax cap): a rollback armed with the unit's at-rest
 # and held stops (ace2k_feed_stop_when, v0.13.0+). It takes the slack out
 # of a lane whose plunger stands at its pulled end (buffer full) and ends
@@ -1793,8 +1795,9 @@ class Ace2kLink(object):
     def _clear_lane(self, lane, why):
         if self.dictionary.has('ace2k_feed_clear'):
             self._send('ace2k_feed_clear', lane=lane)
-        logging.info(self._lp + 'lane %d cleared from error (%s)'
-                     % (lane, why))
+        if why:
+            logging.info(self._lp + 'lane %d cleared from error (%s)'
+                         % (lane, why))
 
     def _start_follow(self, lane):
         seq, why = self._start(lane, FEED_MODES['follow'], 0.0,
@@ -2064,6 +2067,14 @@ class Ace2kLink(object):
                                   stop=res)
                 return
             self._end_job(lane, 'done', stop='distance')
+            return
+        short = job['target'] - job['done']
+        if (name == 'timeout' and job.get('cold_pull') and not job.get('stopping')
+                and 0 < short <= COLD_PULL_TIMEOUT_TOL_MM):
+            self._clear_lane(lane, None)
+            logging.debug(self._lp + 'cold pull lane %d: MCU timeout with %.3f mm remaining',
+                          lane, short)
+            self._end_job(lane, 'cold pull within tolerance', stop='within_tolerance')
             return
         if kind in ERROR_KINDS or name == 'blocked':
             # Where the strand was held: taut = toward the head, full = slack
@@ -2450,6 +2461,7 @@ class Ace2kLink(object):
         job = {'kind': kind, 'slot': lane, 'target': length, 'done': 0.0,
                'speed': self._speed_um(speed if speed > 0 else SPEED_MAX_MM_S) / 1000.0,
                'free_tip': kind == 'feed' and length > FREE_TIP_MIN_MM,
+               'cold_pull': kind == 'retract' and length == 35 and params.get('cold_pull') is True,
                'mseq': self._motion_seq}
         res = self._start_piece(job)
         if res != 'ok':
