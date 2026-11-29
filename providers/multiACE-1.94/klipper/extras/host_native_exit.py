@@ -7,6 +7,7 @@ prove it. There is deliberately no public endpoint in this staging step.
 """
 from dataclasses import dataclass
 from math import isfinite
+import logging
 from .cloud_route_owner import Route, RouteOwner
 from .native_eject_contract import Operation, outcome
 from .ace_protocol import LaneSample
@@ -17,7 +18,7 @@ MOTION = frozenset(('feed_filament','unwind_filament','start_feed_assist',
 
 
 @dataclass(frozen=True)
-class ParkedProof:
+class ExitProof:
     ace: int
     slot: int
     uid: str
@@ -28,10 +29,20 @@ class ParkedProof:
     observed_at: float
 
 
+@dataclass(frozen=True)
+class ParkedProof(ExitProof):
+    """A parked lane confirmed by the operator and stationary counters."""
+
+
+@dataclass(frozen=True)
+class ReleasedHeadProof(ExitProof):
+    """A verified hot release whose strand still owns the common tube."""
+
+
 @dataclass
 class HostJob:
     claim: object
-    proof: ParkedProof
+    proof: ExitProof
     speed: int
     state: str = 'preparing'
     identity: dict = None
@@ -70,7 +81,7 @@ class HostNativeExit:
                 and a._unit_key(p.ace)==p.uid
                 and getattr(a._protocols.get(p.ace),'NAME','')=='ace2k')
 
-    def _parked_route(self,p):
+    def _exit_route(self,p):
         a=self.ace
         if not self._same(p) or a._ace_mode!='multi' or not a.head_uses_ace(p.slot):
             return False
@@ -79,7 +90,14 @@ class HostNativeExit:
             return False
         if a._get_heads_for_ace_slot(p.ace,p.slot) or p.slot in a._bg_lanes_on(p.ace):
             return False
-        if any(tuple(s)==(p.ace,p.slot) for s in a._bg_staged.values() if s):
+        if isinstance(p, ReleasedHeadProof):
+            if (a._bg_staged.get(p.slot) != (p.ace,p.slot)
+                    or a._bg_staged_uid.get(p.slot) != p.uid
+                    or not a._staged_route_identity_valid(p.slot,p.ace,p.slot)
+                    or a._head_source.get(p.slot) is not None
+                    or a._head_sensor_present(p.slot) is not False):
+                return False
+        elif any(tuple(s)==(p.ace,p.slot) for s in a._bg_staged.values() if s):
             return False
         if p.slot in a._loading_heads:
             return False
@@ -87,14 +105,24 @@ class HostNativeExit:
         return not c or (c.get('ace'),c.get('slot'))!=(p.ace,p.slot)
 
     def begin_parked(self,p,speed):
+        if type(p) is not ParkedProof:
+            raise ValueError('live verified parked route required')
+        return self._begin(p,speed)
+
+    def begin_released(self,p,speed):
+        if type(p) is not ReleasedHeadProof:
+            raise ValueError('verified hot release required')
+        return self._begin(p,speed)
+
+    def _begin(self,p,speed):
         # This is an internal call, not a web API that may assert parking.
-        if (not isinstance(p,ParkedProof) or type(p.ace) is not int or not 0<=p.ace<4
+        if (type(p.ace) is not int or not 0<=p.ace<4
                 or type(p.slot) is not int or not 0<=p.slot<4 or not p.uid.startswith('uid:')
                 or type(p.encoder) is not int or type(p.motor) is not int
                 or not -(2**31)<=p.encoder<2**31 or not 0<=p.motor<2**32
                 or not isfinite(p.observed_at) or not 0<=self.now()-p.observed_at<=3.5
-                or type(speed) is not int or not 9000<=speed<=80000 or not self._parked_route(p)):
-            raise ValueError('live verified parked route required')
+                or type(speed) is not int or not 9000<=speed<=80000 or not self._exit_route(p)):
+            raise ValueError('Exit route or lane telemetry changed')
         claim=self.owner.reserve(Route(p.uid,p.port,p.slot,'',()))
         j=HostJob(claim,p,speed,prepare_deadline=self.now()+15,issued_at=self.now())
         self.jobs[claim.token]=j
@@ -178,7 +206,7 @@ class HostNativeExit:
             self.owner.release_verified(j.claim,lambda c:c.state=='verified')
             j.state='complete'; return
         if state=='ready' and j.claim.state=='reserved':
-            if not self._parked_route(j.proof):
+            if not self._exit_route(j.proof):
                 self._send(j,'abort'); return
             j.claim=self.owner.mark_dispatched(j.claim)
             j.issued_at=self.now()
@@ -187,6 +215,10 @@ class HostNativeExit:
         if state=='verified' and j.claim.state=='dispatched':
             if not self._complete_evidence(j,d) or not isinstance(d.get('proof'),str) or not d['proof']:
                 self._recover(j,'invalid terminal evidence'); return
+            evidence = d['evidence']
+            logging.info('[multiACE] Native exit verified uid=%s slot=%d seq=%d event=%s first=%s second=%s',
+                         j.proof.uid, j.proof.slot, j.identity['seq'], evidence['event'],
+                         evidence['first'], evidence['second'])
             j.claim=self.owner.mark_verified(j.claim)
             j.state='releasing'
             self._send(j,'release',dict(j.identity,proof=d['proof'])); return

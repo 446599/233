@@ -23,6 +23,9 @@ def encoder_distance_mm(start,end):
         raise ValueError('Measured path outside bounds')
     return mm
 
+class MissingParkReturn(ValueError):
+    """No calibration has been stored for this physical route."""
+
 class ParkReturnStore:
     def __init__(self,path):
         self.path=Path(path)
@@ -37,7 +40,11 @@ class ParkReturnStore:
         return data
 
     def length(self,uid,slot):
-        row=self._load()['routes'].get(key(uid,slot))
+        routes = self._load()['routes']
+        route = key(uid, slot)
+        if route not in routes:
+            raise MissingParkReturn('No verified ACE park return for this route; calibrate this slot')
+        row = routes[route]
         if not isinstance(row,dict) or row.get('verified') is not True or row.get('uid')!=uid or row.get('slot')!=slot or row.get('head')!=slot or not valid(row.get('retract_mm')):
             raise ValueError('No verified ACE park return for this route; calibrate this slot')
         return row['retract_mm']

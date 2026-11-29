@@ -80,6 +80,83 @@ class RecoveryAdmissionTests(unittest.TestCase):
         self.runtime.tasks[task.id] = task
         return task
 
+    def missing_loaded_route(self):
+        self.device._head_source[3] = {"ace_index": 1, "slot": 3}
+        self.sensors[3] = True
+        self.runtime._park_store().forget("uid:unit1", 3)
+        self.device._bg_staged_uid = {}
+        self.n.begin_released = self.n.begin_parked
+
+    def test_explicit_eject_releases_known_head_then_requires_native_completion(self):
+        self.missing_loaded_route()
+        self.device._head_source[2] = {"ace_index": 1, "slot": 2}
+        self.sensors[2] = True
+        self.assertFalse(self.preview("unload", [self.row(1, 3)])["ticket"])
+        preview = self.preview("eject", [self.row(1, 3)])
+        self.assertFalse(preview["needs_parking_confirmation"])
+        batch = self.start(preview, False)
+        task = self.runtime.tasks[batch["tasks"][0]]
+
+        def unload(command):
+            self.assertEqual(command, "ACE_UNLOAD_HEAD HEAD=3 ACE=1 SLOT=3")
+            self.assertEqual(self.runtime.head_eject_selection(3, 1, 3), task.selection)
+            plan, length = self.runtime.head_park_plan(3, 1, 3, 0, eject=True)
+            self.assertEqual((plan, length), (task.selection, batch_runtime.PROBE_MM))
+            self.device._bg_staged[3] = (1, 3)
+            self.device._bg_staged_uid[3] = "uid:unit1"
+            self.device._head_source[3] = None
+            self.sensors[3] = False
+            self.device._last_unload_ok = True
+
+        self.device.gcode.run_script_from_command.side_effect = unload
+        self.device._clear_staged_checked = Mock()
+        self.runtime.tick(10)
+        self.reactor.callbacks.pop(0)(10)
+        self.assertEqual((task.state, len(self.started)), ("native", 1), task.detail)
+        proof = self.started[0]
+        self.assertIsInstance(proof, batch_runtime.ReleasedHeadProof)
+        self.assertEqual((proof.ace, proof.slot), (1, 3))
+        self.runtime.tick(11)
+        self.device._clear_staged_checked.assert_not_called()
+        self.n.jobs[task.token].state = "complete"
+        self.runtime.tick(12)
+        self.device._clear_staged_checked.assert_called_once_with(3, 1, 3, "uid:unit1")
+        self.assertEqual(task.state, "complete")
+        self.assertTrue(self.sensors[2])
+
+    def test_missing_reference_does_not_authorize_uncertain_or_failed_release(self):
+        self.missing_loaded_route()
+        self.device._gate_status_per_ace[1][3] = 0
+        self.assertFalse(self.preview("eject", [self.row(1, 3)])["ticket"])
+        self.device._gate_status_per_ace[1][3] = 1
+        self.device._bg_staged[3] = (2, 3)
+        self.assertFalse(self.preview("eject", [self.row(1, 3)])["ticket"])
+        self.device._bg_staged.clear()
+        batch = self.start(self.preview("eject", [self.row(1, 3)]), False)
+        self.device._last_unload_ok = False
+        self.runtime.tick(10)
+        self.reactor.callbacks.pop(0)(10)
+        self.assertEqual(self.runtime.tasks[batch["tasks"][0]].state, "recovery")
+        self.assertEqual(self.started, [])
+
+    def test_released_native_route_requires_original_staged_owner_and_empty_head(self):
+        self.missing_loaded_route()
+        host = importlib.import_module("batchprod.host_native_exit")
+        controller = host.HostNativeExit(self.device, Path(self.tmp.name) / "journal.json")
+        self.addCleanup(controller.owner.close)
+        self.device.printer.lookup_object = lambda *args: types.SimpleNamespace(state="standby")
+        proof = host.ReleasedHeadProof(1, 3, "uid:unit1", "usb1", self.device._serials[1], 10, 20, 10.)
+        self.device._bg_staged[3] = (1, 3)
+        self.device._bg_staged_uid[3] = proof.uid
+        self.assertFalse(controller._exit_route(proof))
+        self.sensors[3] = False
+        self.device._head_source[3] = None
+        self.assertTrue(controller._exit_route(proof))
+        with self.assertRaises(ValueError):
+            controller.begin_parked(proof, 60000)
+        self.device._serials[1] = object()
+        self.assertFalse(controller._exit_route(proof))
+
     def test_same_failed_load_retry_without_erasing_mapping(self):
         task = self.make_recovery()
         self.device._head_source[0] = {"ace_index": 0, "slot": 0, "load_failed": True}

@@ -52,6 +52,7 @@ Subject = methods(
         '_stop_staged_feed',
         '_restore_bg_staged',
         '_clear_confirmed_bg_staged',
+        '_clear_staged_checked',
         'cmd_ACE_CLEAR_HEADS',
     },
 )

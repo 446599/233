@@ -21383,8 +21383,11 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                              'continue its load or inspect and confirm past Y')
         park_selection = None
         try:
+            eject_selection = self._material_batch.head_eject_selection(head, requested_ace, requested_slot)
             park_selection, retract_override = self._material_batch.head_park_plan(
-                head, requested_ace, requested_slot, retract_override)
+                head, requested_ace, requested_slot, retract_override, eject=eject_selection is not None)
+            if eject_selection is not None and park_selection != eject_selection:
+                raise ValueError('Eject route changed before head release')
         except (ValueError, RuntimeError, OSError) as exc:
             self._last_unload_ok = False
             raise gcmd.error(str(exc)) from exc
@@ -21611,11 +21614,26 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 logging.info(_m)
                 return
             self._check_calibration_unload_cancel()
+            if eject_selection is not None:
+                if self._material_batch.head_eject_selection(head, requested_ace, requested_slot) != eject_selection:
+                    raise gcmd.error('Eject route changed after pickup')
+                if self._head_sensor_present(head) is not True or self._bg_staged.get(head):
+                    raise gcmd.error('Head no longer holds the selected filament')
+                # A power loss after the hot pull must retain the Y owner.
+                bg = self.printer.lookup_object('ace_bg_swap')
+                bg._mark_staged(self, head, requested_ace, requested_slot)
             self.gcode.run_script_from_command(
                 "FEED_AUTO MODULE=%s CHANNEL=%d EXTRUDER=%d UNLOAD=1 STAGE=doing"
                 % (module, channel, head))
             self._check_calibration_unload_cancel()
         except Exception as e:
+            if eject_selection is not None:
+                try:
+                    heater = 'extruder' if head == 0 else 'extruder%d' % head
+                    self.gcode.run_script_from_command(
+                        'SET_HEATER_TEMPERATURE HEATER=%s TARGET=0' % heater)
+                except Exception:
+                    logging.exception('Could not cool head after interrupted eject')
             self._audit_state('UNLOAD_HEAD_FAILED', {'head': head, 'reason': 'feed_auto_error', 'error': str(e), 'active_device': self._active_device_index})
             cancelled = bool(
                 calibration_prepare
@@ -21685,7 +21703,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             try:
                 if park_selection.route == 'encoder_unload':
                     self._material_batch.verify_thermal_return()
-                else:
+                elif eject_selection is None:
                     self._material_batch._fresh_park_sample(
                         park_selection, self.reactor.monotonic())
             except (ValueError, RuntimeError, OSError) as exc:
@@ -23415,12 +23433,19 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 raise RuntimeError('Route changed during confirmation')
         except (ValueError, RuntimeError, OSError) as exc:
             raise gcmd.error(str(exc)) from exc
+        try:
+            self._clear_staged_checked(head, ace, slot, uid)
+        except Exception as exc:
+            raise gcmd.error('[multiACE] Could not save route clearance: %s' % exc) from exc
+
+    def _clear_staged_checked(self, head, ace, slot, uid):
+        runtime = self._material_batch
         route = self._bg_staged.pop(head)
         try:
             self._save_bg_staged_checked()
-        except Exception as exc:
+        except Exception:
             self._bg_staged[head] = route
-            raise gcmd.error('[multiACE] Could not save route clearance: %s' % exc) from exc
+            raise
         runtime.clear_head_recovery(head, ace, slot, uid)
         self._bg_staged_stop_pending.discard((ace, slot))
         self._bg_left_empty.discard(head)

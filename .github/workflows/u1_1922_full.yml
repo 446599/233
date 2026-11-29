@@ -1,11 +1,11 @@
 name: Build U1 233 screen and complete system candidate
 on:
   push:
-    branches: [build/u1-1922-park-purge, fix/u1-1925-scoped-material-recovery]
+    branches: [build/u1-1922-park-purge, fix/u1-1925-scoped-material-recovery, fix/u1-1927-head-native-eject]
   workflow_dispatch:
 env:
-  U1_PROFILE: ${{ github.ref_name == 'fix/u1-1925-scoped-material-recovery' && '1926' || '1922' }}
-  SCREEN_VERSION: ${{ github.ref_name == 'fix/u1-1925-scoped-material-recovery' && '1.2.0-233.20261130.1926' || '1.2.0-233.20261129.1922' }}
+  U1_PROFILE: ${{ github.ref_name == 'fix/u1-1927-head-native-eject' && '1927' || github.ref_name == 'fix/u1-1925-scoped-material-recovery' && '1926' || '1922' }}
+  SCREEN_VERSION: ${{ github.ref_name == 'fix/u1-1927-head-native-eject' && '1.2.0-233.20261130.1927' || github.ref_name == 'fix/u1-1925-scoped-material-recovery' && '1.2.0-233.20261130.1926' || '1.2.0-233.20261129.1922' }}
 permissions:
   contents: read
   actions: read

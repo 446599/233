@@ -23,6 +23,8 @@ PROFILES = {
              'Continue tip forming on a verified ACE2K terminal and shorten long park retracts.'),
     '1926': ('2.1.2-233-1902.26', '1.94-233.20261130-paxx.26',
              'Scope material recovery to the physical route and refresh unknown UI task status.'),
+    '1927': ('2.1.2-233-1902.27', '1.94-233.20261130-paxx.27',
+             'Support explicit native ejection from a verified loaded head without a park reference.'),
 }
 
 
@@ -45,9 +47,10 @@ def stage_provider(provider):
 
 def compose(root, previous, output, commit, screen_archive, screen_provenance, profile='1923'):
     version, provider, scope = PROFILES[profile]
-    screen_commit = commit if profile == '1926' else SCREEN_COMMIT
-    screen_version = '1.2.0-233.20261130.1926' if profile == '1926' else SCREEN_VERSION
-    if profile != '1926':
+    rebuild_screen = profile in ('1926', '1927')
+    screen_commit = commit if rebuild_screen else SCREEN_COMMIT
+    screen_version = f'1.2.0-233.20261130.{profile}' if rebuild_screen else SCREEN_VERSION
+    if not rebuild_screen:
         require(sha(screen_archive) == SCREEN_SHA256, 'expected the deployed 1902.22 screen archive')
     compose_system(root, previous, output, commit, screen_archive, screen_provenance,
                    version=version, provider_version=provider, stage_provider=stage_provider,

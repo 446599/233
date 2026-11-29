@@ -16,8 +16,8 @@ from math import isfinite
 from uuid import uuid4
 import json
 import logging
-from .host_native_exit import ParkedProof
-from .park_return import ParkReturnStore, encoder_delta_mm, encoder_distance_mm
+from .host_native_exit import ParkedProof, ReleasedHeadProof
+from .park_return import MissingParkReturn, ParkReturnStore, encoder_delta_mm, encoder_distance_mm
 
 ACTIVE = frozenset(('queued','sampling','head_running','native','stopping','awaiting_parking','recovery'))
 ACTIONS = frozenset(('load','unload','eject'))
@@ -169,7 +169,7 @@ class MaterialBatchRuntime:
                 and a.head_uses_ace(head)
                 and getattr(a._protocols.get(ace), 'NAME', '') == 'ace2k')
 
-    def head_park_plan(self,head,requested_ace,requested_slot,override):
+    def head_park_plan(self,head,requested_ace,requested_slot,override,*,eject=False):
         """Resolve the actual source and select its return policy."""
         a=self.ace
         if a._ace_mode!='multi' or not a.head_uses_ace(head):
@@ -223,7 +223,17 @@ class MaterialBatchRuntime:
                 return captured,PROBE_MM
         if swapping:
             raise RuntimeError('No measured Bowden length for this swap; load the slot from its parking point first')
-        length=self._park_length(selection)
+        try:
+            length = self._park_length(selection)
+        except MissingParkReturn:
+            if (not eject or override or not self._idle() or staged is not None
+                    or not source or source.get('load_failed') or not self._park_link_intact(selection)
+                    or a._get_heads_for_ace_slot(ace,slot) != [head]
+                    or a._gate_status_per_ace.get(ace, [])[slot:slot+1] != [1]):
+                raise
+            # Run just the normal hot release and sensor probe. The MCU's
+            # UNLOAD owns the long tube travel and detects the inlet edge.
+            return replace(selection, route='head_eject'), PROBE_MM
         if override not in (0,length):
             raise ValueError('Requested retract length differs from verified ACE park length')
         return selection,length
@@ -319,7 +329,7 @@ class MaterialBatchRuntime:
 
     def _head_recovery_for(self, ace, slot, uid):
         return any(t.state == 'recovery' and not t.token
-                   and t.selection.route in ('head_load', 'head_unload')
+                   and t.selection.route in ('head_load', 'head_unload', 'head_eject')
                    and (t.selection.ace, t.selection.slot, t.selection.uid) == (ace, slot, uid)
                    for t in self.tasks.values())
 
@@ -331,7 +341,7 @@ class MaterialBatchRuntime:
         for task in self.tasks.values():
             s = task.selection
             if (task.state == 'recovery' and not task.token
-                    and s.route in ('head_load', 'head_unload')
+                    and s.route in ('head_load', 'head_unload', 'head_eject')
                     and (s.ace, s.slot, s.uid) == (ace, slot, uid)):
                 task.state = 'failed'
 
@@ -741,8 +751,8 @@ class MaterialBatchRuntime:
         if action=='unload' or selected:
             if not selected or detected is not True:
                 raise ValueError('Selected spool is not a verified source in the head')
-            self.head_park_plan(slot,ace,slot,0)
-            return 'head_unload'
+            plan, _ = self.head_park_plan(slot,ace,slot,0,eject=action=='eject')
+            return 'head_eject' if plan is not None and plan.route=='head_eject' else 'head_unload'
         if self._head_recovery_for(ace, slot, a._unit_key(ace)):
             raise ValueError('Head recovery must be resolved before native exit')
         # No head_source entry is NOT proof of parking. The user must
@@ -793,7 +803,7 @@ class MaterialBatchRuntime:
             return False
         s = task.selection
         return not (task.state == 'recovery' and not task.token
-                    and s.route in ('head_load', 'head_unload')
+                    and s.route in ('head_load', 'head_unload', 'head_eject')
                     and self.ace._unit_key(ace) == s.uid)
 
     def _preview_rows(self,action,rows,continuation=None):
@@ -852,7 +862,7 @@ class MaterialBatchRuntime:
         token=uuid4().hex
         self.tickets[token]=(self.now()+self.TICKET_TTL,action,tuple(selections),continuation)
         return dict(ticket=token,needs_parking_confirmation=any(s.route=='inspect_parked' for s in selections),
-                    slots=[dict(ace=s.ace,slot=s.slot,state=s.route) for s in selections]+rejected)
+                    slots=[dict(ace=s.ace,slot=s.slot,state=('head_unload' if s.route=='head_eject' else s.route)) for s in selections]+rejected)
 
     def preview(self,body):
         if set(body)!= {'action','slots'}:
@@ -934,6 +944,17 @@ class MaterialBatchRuntime:
                 t.state='rejected';t.detail=str(e)[:200]
         self.ace.send_request_to(s.ace,{'method':'get_lane_state','params':{'index':s.slot}},cb)
 
+    def head_eject_selection(self, head, ace, slot):
+        task = self.tasks.get(self.head_running)
+        if not (self._owns_head_motion and task and task.state == 'head_running'
+                and task.action == 'eject' and task.selection.route == 'head_eject'):
+            return None
+        s = task.selection
+        if (head != slot or (ace,slot) != (s.ace,s.slot) or not self._same(s)
+                or not self._park_source_matches(head,s) or not self._idle()):
+            raise ValueError('Eject source changed before head release')
+        return s
+
     def _head_begin(self,t):
         a=self.ace
         self.head_running=t.id
@@ -953,7 +974,7 @@ class MaterialBatchRuntime:
                     # native exits are driven by their own asynchronous timers.
                     command='ACE_LOAD_HEAD' if s.route=='head_load' else 'ACE_UNLOAD_HEAD'
                     line='%s HEAD=%d ACE=%d SLOT=%d'%(command,s.slot,s.ace,s.slot)
-                    if command=='ACE_UNLOAD_HEAD':
+                    if s.route=='head_unload':
                         plan,length=self.head_park_plan(s.slot,s.ace,s.slot,0)
                         if plan.route=='head_unload':
                             line+=' RETRACT_LENGTH=%d'%length
@@ -973,12 +994,22 @@ class MaterialBatchRuntime:
                         t.state='complete'
                     else:
                         if (a._last_unload_ok is not True or a._head_sensor_present(s.slot) is not False
-                                or src is not None or a._bg_staged.get(s.slot)):
+                                or src is not None or (s.route!='head_eject' and a._bg_staged.get(s.slot))):
                             raise RuntimeError('Head unload was not verified')
-                        self._fresh_park_sample(s,motion_end)
+                        counters = self._fresh_park_sample(s,motion_end)
                         if not self._same(s):
                             raise RuntimeError('ACE changed after park verification')
-                        if t.action=='eject' and not t.cancel_requested:
+                        if s.route == 'head_eject':
+                            if t.cancel_requested:
+                                t.state = 'cancelled'
+                                t.detail = 'Head released; filament still occupies the shared tube'
+                            else:
+                                proof = ReleasedHeadProof(s.ace, s.slot, s.uid, s.port, s.link,
+                                                          *counters, self.now())
+                                speed = round(a.get_retract_speed(s.ace) * 1000)
+                                t.token = self.native.begin_released(proof, speed)
+                                t.state = 'native'
+                        elif t.action=='eject' and not t.cancel_requested:
                             # Head clear does not prove the strand has crossed
                             # the common junction. A separate real inspection
                             # and counter-bound ticket is required.
@@ -1026,6 +1057,19 @@ class MaterialBatchRuntime:
                 if job is None:
                     t.state='recovery';t.detail='Native task missing'
                 elif job.state in ('complete','cancelled','recovery'):
+                    if job.state == 'complete' and t.selection.route == 'head_eject':
+                        s = t.selection
+                        try:
+                            if (not self._same(s) or self.ace._head_sensor_present(s.slot) is not False
+                                    or self.ace._head_source.get(s.slot) is not None
+                                    or self.ace._bg_staged.get(s.slot) != (s.ace, s.slot)
+                                    or self.ace._bg_staged_uid.get(s.slot) != s.uid):
+                                raise ValueError('Eject route changed before clearance')
+                            self.ace._clear_staged_checked(s.slot, s.ace, s.slot, s.uid)
+                        except Exception as exc:
+                            t.state = 'recovery'
+                            t.detail = str(exc)[:200]
+                            continue
                     t.state=job.state;t.detail=job.reason
         if not idle:
             return eventtime+.25
