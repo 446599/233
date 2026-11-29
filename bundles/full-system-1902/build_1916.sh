@@ -34,11 +34,11 @@ case "$PROFILE" in
         VERSION=2.1.2-233-1902.19
         COMPOSE="$HERE/compose_1918.py"
         ;;
-    1922)
+    1922|1923)
         BASE_VERSION=2.1.2-233-1902.16
         BASE_COMMIT=aa8a76573b11f910d3a37de0e9bba2d57fc4c987
         BASE_SHA=f01eb5d4a088bcda7f368ffe4ede1edd1b04c49afc6d7d2b68535b6c06b674e0
-        VERSION=2.1.2-233-1902.22
+        VERSION=2.1.2-233-1902.${PROFILE#19}
         ;;
     *) echo 'unrecognized candidate profile' >&2; exit 1 ;;
 esac
@@ -62,11 +62,11 @@ unsquashfs -d "$ROOT" "$INPUT/rk-unpacked/rootfs.img"
 [[ $(stat -c '%u:%g' "$ROOT/home/lava/bin/hwver.sh") == 1000:1000 ]]
 COMMIT=$(git -C "$REPO" rev-parse HEAD)
 compose_args=("$ROOT" "$WORK/base/composition.json" "$WORK/composition.json" "$COMMIT")
-if [[ "$PROFILE" == 1918 || "$PROFILE" == 1919 || "$PROFILE" == 1922 ]]; then
+if [[ "$PROFILE" == 1918 || "$PROFILE" == 1919 || "$PROFILE" == 1922 || "$PROFILE" == 1923 ]]; then
     SCREEN_ARCHIVE=$(realpath "${4:?screen archive required}")
     SCREEN_PROVENANCE=$(realpath "${5:?screen provenance required}")
     compose_args+=("$SCREEN_ARCHIVE" "$SCREEN_PROVENANCE")
-    if [[ "$PROFILE" != 1922 ]]; then
+    if [[ "$PROFILE" == 1918 || "$PROFILE" == 1919 ]]; then
         compose_args+=(--profile "$PROFILE")
     fi
     cp "$SCREEN_PROVENANCE" "$WORK/base/screen-provenance.json"

@@ -6,7 +6,7 @@ import shutil
 
 from compose_1915 import INSTALL_DIR, WEB, asset_files
 from compose_1916 import repin, require, sha
-from compose_1917 import compose as compose_park
+from compose_1917 import compose as compose_park, patch_provider
 from package_screen_1913 import verify_screen
 
 VERSION = '2.1.2-233-1902.22'
@@ -14,11 +14,15 @@ PROVIDER = '1.90.2-233.20261126-paxx.22'
 SCREEN_VERSION = '1.2.0-233.20261129.1922'
 
 
-def compose(root, previous, output, commit, screen_archive, screen_provenance):
+def compose(root, previous, output, commit, screen_archive, screen_provenance, *,
+            version=VERSION, provider_version=PROVIDER, stage_provider=patch_provider,
+            screen_commit=None):
     screen = json.loads(screen_provenance.read_text())
-    require(screen['integration_commit'] == commit, 'screen integration commit mismatch')
+    expected_screen_commit = screen_commit or commit
+    require(screen['integration_commit'] == expected_screen_commit, 'screen integration commit mismatch')
     verify_screen(screen_archive, screen, SCREEN_VERSION)
-    compose_park(root, previous, output, commit, version=VERSION, provider_version=PROVIDER)
+    compose_park(root, previous, output, commit, version=version,
+                 provider_version=provider_version, stage_provider=stage_provider)
     report = json.loads(output.read_text())
 
     old = root / report['screen_archive']
@@ -43,7 +47,7 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance):
     report.update(screen_archive=new_archive, screen_sha256=screen['sha256'],
                   screen_binary_sha256=screen['binary_sha256'],
                   screen_build_package_version=SCREEN_VERSION, screen_package_version=SCREEN_VERSION,
-                  screen_integration_commit=commit,
+                  screen_integration_commit=expected_screen_commit,
                   scope='ACE hot flow and tip-form parking compensation, native end-of-motion '
                         'verification, touchscreen material tasks, and live print console.')
     output.write_text(json.dumps(report, indent=2) + '\n')

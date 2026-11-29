@@ -29,7 +29,8 @@ def patch_provider(provider):
         (extras / name).write_text(source)
 
 
-def compose(root, previous, output, commit, *, version=VERSION, provider_version=PROVIDER):
+def compose(root, previous, output, commit, *, version=VERSION,
+            provider_version=PROVIDER, stage_provider=patch_provider):
     report = json.loads(previous.read_text())
     require(report['firmware_version'] == BASE_VERSION
             and report['integration_commit'] == BASE_COMMIT
@@ -52,7 +53,7 @@ def compose(root, previous, output, commit, *, version=VERSION, provider_version
         provider = roots[0]
         for path, digest in report['route_file_sha256'].items():
             require(sha(provider / path) == digest, 'base provider mismatch: ' + path)
-        patch_provider(provider)
+        stage_provider(provider)
         (provider / 'VERSION').write_text(provider_version + '\n')
         for path in report['required_files']:
             require((provider / path).is_file(), 'missing provider runtime: ' + path)

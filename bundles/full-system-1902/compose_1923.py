@@ -1,0 +1,51 @@
+"""Package the merged MultiACE 1.94 provider with the verified 1902.22 screen."""
+import argparse
+import json
+from pathlib import Path
+import shutil
+
+from compose_1916 import require, sha
+from compose_1922 import compose as compose_system
+
+VERSION = '2.1.2-233-1902.23'
+PROVIDER = '1.94-233.20261129-paxx.23'
+SOURCE = Path(__file__).resolve().parents[2] / 'providers/multiACE-1.94'
+UPSTREAM_COMMIT = 'a23fa7d8ce1277b9d69ebb572dcb8061f692c8f2'
+SCREEN_COMMIT = '94b4de857f8650773a043b44d05b7eb4a0116bb1'
+SCREEN_SHA256 = 'ef8c40720dcfb8a1e3de38b782c7b6632c9878f864a1e8b7242aca32b7aa0019'
+
+
+def stage_provider(provider):
+    # The pinned base contains the target ARM64 runtime dependencies and
+    # existing MCU binaries. The source tree supplies the application files.
+    require((SOURCE / 'VERSION').read_text().strip() == PROVIDER, 'wrong managed provider version')
+    require((provider / 'web/backend/requirements.txt').read_bytes() ==
+            (SOURCE / 'web/backend/requirements.txt').read_bytes(),
+            'provider dependency changes need a target runtime rebuild')
+    shutil.copytree(SOURCE, provider, dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo', '.DS_Store'))
+
+
+def compose(root, previous, output, commit, screen_archive, screen_provenance):
+    require(sha(screen_archive) == SCREEN_SHA256, 'expected the deployed 1902.22 screen archive')
+    compose_system(root, previous, output, commit, screen_archive, screen_provenance,
+                   version=VERSION, provider_version=PROVIDER, stage_provider=stage_provider,
+                   screen_commit=SCREEN_COMMIT)
+    report = json.loads(output.read_text())
+    for path in ('klipper/extras/ace_protocol_ace2k.py', 'klipper/extras/ace_settings.py',
+                 'web/backend/preflight_core.py', 'web/backend/orca_plugin/multiace_orca.py'):
+        report['route_file_sha256'][path] = sha(SOURCE / path)
+    report.update(upstream_commit=UPSTREAM_COMMIT,
+                  web_sha256=report['route_file_sha256']['web/backend/main.py'],
+                  scope='MultiACE 1.94 merged with the 233 ACE2K motion, parking and Hub adaptations.')
+    output.write_text(json.dumps(report, indent=2) + '\n')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('root', 'previous', 'output'):
+        parser.add_argument(name, type=Path)
+    parser.add_argument('commit')
+    for name in ('screen_archive', 'screen_provenance'):
+        parser.add_argument(name, type=Path)
+    compose(**vars(parser.parse_args()))
