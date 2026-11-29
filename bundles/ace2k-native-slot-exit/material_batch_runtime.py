@@ -79,7 +79,7 @@ class ThermalReturn:
     selection: Selection
     direction: int
     tipform_peak_encoder: int
-    result: tuple = None
+    retract_complete: bool = False
     exit_confirmed: bool = False
 
 
@@ -236,7 +236,7 @@ class MaterialBatchRuntime:
         try:
             port, link = self._identity(ace, slot, uid)
             selection = Selection(ace, slot, uid, port, link, 'encoder_unload')
-            stopped = self._settled_park_sample(selection)
+            stopped = self._fresh_park_sample(selection, self.now())
             # Repeated cycles must return to the original point, not advance
             # by the safety margin every time. Reuse it when the stationary
             # filament encoder still reads the previously verified endpoint.
@@ -262,7 +262,7 @@ class MaterialBatchRuntime:
             if (not self._park_source_matches(head, selection)
                     or self.ace._head_sensor_present(head) is not True):
                 raise RuntimeError('selected head is not seated')
-            encoder = self._stationary_park_encoder(selection)
+            encoder, _ = self._fresh_park_sample(selection, self.now(), allow_assist=True)
             self.pending_load_park = replace(selection, flow_start_encoder=encoder)
             logging.info('[multiACE] load before flow check ACE %d slot %d encoder_um=%d',
                          selection.ace, selection.slot, encoder)
@@ -285,22 +285,6 @@ class MaterialBatchRuntime:
         return ((source.get('ace_index'), source.get('slot')) == (selection.ace, selection.slot)
                 and not source.get('load_failed') and not source.get('gate_empty'))
 
-    def _settled_park_sample(self, selection, present=True):
-        before = self._fresh_park_sample(selection, self.now(), present)
-        after = self._fresh_park_sample(selection, self.now(), present)
-        if before != after:
-            raise RuntimeError('ACE park counters have not settled')
-        return after
-
-    def _stationary_park_encoder(self, selection):
-        # With feed assist armed, require the strand to stop even if the
-        # motor still takes up slack.
-        first = self._fresh_park_sample(selection, self.now(), allow_assist=True)
-        second = self._fresh_park_sample(selection, self.now(), allow_assist=True)
-        if first[0] != second[0]:
-            raise RuntimeError('ACE filament encoder has not settled')
-        return second[0]
-
     def _thermal_route(self, selection, head_has_filament):
         slot = selection.slot
         if (not self._print_idle() or not self._park_link_intact(selection)
@@ -311,7 +295,7 @@ class MaterialBatchRuntime:
 
     def start_thermal_return(self, selection):
         self._thermal_route(selection, True)
-        sample = self._settled_park_sample(selection)
+        sample = self._fresh_park_sample(selection, self.now())
         origin, motor = selection.anchor
         flow_start = selection.flow_start_encoder
         if flow_start is None:
@@ -346,7 +330,7 @@ class MaterialBatchRuntime:
         if selection.slot != head:
             raise RuntimeError('ACE park tip form has a different head')
         self._thermal_route(selection, True)
-        encoder = self._stationary_park_encoder(selection)
+        encoder, _ = self._fresh_park_sample(selection, self.now(), allow_assist=True)
         # Tip-form pulls and retries can refeed the same strand. Count only
         # travel beyond the furthest forward point reached in this return.
         advance = task.direction * encoder_delta_mm(task.tipform_peak_encoder, encoder)
@@ -360,7 +344,7 @@ class MaterialBatchRuntime:
                      selection.ace, selection.slot, advance, target)
 
     def _thermal_distance(self, task):
-        sample = self._settled_park_sample(task.selection)
+        sample = self._fresh_park_sample(task.selection, self.now())
         return (task.direction * encoder_delta_mm(task.selection.anchor[0], sample[0]), sample)
 
     def _retract_event(self, selection):
@@ -380,7 +364,7 @@ class MaterialBatchRuntime:
                 or not event['filament_um'] or not self._park_source_matches(head, selection)):
             return
         source = a._head_source[head]
-        self._settled_park_sample(selection, present=False)
+        self._fresh_park_sample(selection, self.now(), present=False)
         if (not self._same(selection) or not self._print_idle()
                 or a._head_source.get(head) is not source
                 or a._head_sensor_present(head) is not False
@@ -461,15 +445,15 @@ class MaterialBatchRuntime:
                     or not coarse and new_remaining > RETURN_WINDOW_MM):
                 raise RuntimeError('ACE park retract did not match the stationary encoder and motor readings')
             remaining, sample = new_remaining, new_sample
-        task.result = sample
+        task.retract_complete = True
 
     def verify_thermal_return(self):
         task = self.thermal_return
         selection = task.selection
         self._thermal_route(selection, False)
         remaining, sample = self._thermal_distance(task)
-        if sample != task.result or not 0 < remaining <= RETURN_WINDOW_MM:
-            raise RuntimeError('ACE park return has no verified stationary endpoint')
+        if not task.retract_complete or not 0 < remaining <= RETURN_WINDOW_MM:
+            raise RuntimeError('ACE park return has no verified endpoint')
         self._stopped_park[selection.uid, selection.slot] = (selection, sample)
         logging.info('[multiACE] parked ACE %d slot %d at %.3f mm from origin',
                      selection.ace, selection.slot, remaining)

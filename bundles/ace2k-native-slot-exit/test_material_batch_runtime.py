@@ -174,14 +174,17 @@ class MaterialRuntimeTests(unittest.TestCase):
                 runtime=self.runtime
                 runtime._park_store().forget(a._unit_key(1),2)
                 sample=(30_000,100)
-                runtime._settled_park_sample=Mock(side_effect=lambda _:sample)
+                assisted_sample = None
+                def read_park(selection, after, *, allow_assist=False):
+                    return assisted_sample if allow_assist else sample
+                runtime._fresh_park_sample = Mock(side_effect=read_park)
                 anchor=runtime.capture_load_park(2,1,2,None)
                 a._last_load_ok=True
                 a._head_source[2]={'ace_index':1,'slot':2}
                 self.sensors[2]=True
                 runtime.pending_load_park = anchor
                 flow_start = 30_000 + direction * 1_860_000
-                runtime._fresh_park_sample = Mock(return_value=(flow_start, 175))
+                assisted_sample = (flow_start, 175)
                 runtime.mark_load_flow_start(2)
                 runtime.record_load_park(2, runtime.pending_load_park)
                 runtime.pending_load_park = None
@@ -194,8 +197,7 @@ class MaterialRuntimeTests(unittest.TestCase):
                 # 40 mm was consumed by the flow check before the flush.
                 # Tip formation consumes a further 60 mm, then pulls back.
                 for offset in (45_000, 22_000, 60_000, 48_000):
-                    runtime._fresh_park_sample.return_value = (
-                        sample[0] + direction * offset, 201)
+                    assisted_sample = (sample[0] + direction * offset, 201)
                     runtime.record_tipform_peak(2)
                 self.sensors[2]=False
                 sample=(30_000+direction*1_899_000,220)
@@ -215,6 +217,9 @@ class MaterialRuntimeTests(unittest.TestCase):
                 a._move_report=lambda *args:{'seq':len(moves),'running':False,
                                             'kind':'retract','stop':'distance'}
                 runtime.thermal_retract(2,1,2,80)
+                # A later ready report can differ from the last retract
+                # sample and still place the tip in the parking window.
+                sample = (sample[0] + direction * 100, sample[1] + 1)
                 runtime.verify_thermal_return()
                 self.assertEqual(moves,[(1500,60),(149,60),(57,15)])
                 a._head_source[2]=None
@@ -223,7 +228,7 @@ class MaterialRuntimeTests(unittest.TestCase):
                 next_load=runtime.capture_load_park(2,1,2,None)
                 compensated = (30_000+direction*190_000,100)
                 self.assertEqual(next_load.anchor,compensated)
-                self.assertEqual(sample[0] - compensated[0], direction * 3000)
+                self.assertEqual(sample[0] - compensated[0], direction * 3100)
                 # A second cycle consumes different flow and tip-form lengths.
                 # The compensated coordinate moves but the physical endpoint
                 # and all retract segments stay the same.
@@ -231,20 +236,24 @@ class MaterialRuntimeTests(unittest.TestCase):
                 self.sensors[2] = True
                 flow_start = compensated[0] + direction * 1_860_000
                 runtime.pending_load_park = next_load
-                runtime._fresh_park_sample.return_value = (flow_start, 300)
+                assisted_sample = (flow_start, 300)
                 runtime.mark_load_flow_start(2)
                 runtime.record_load_park(2, runtime.pending_load_park)
                 runtime.pending_load_park = None
                 second_plan, _ = runtime.head_park_plan(2, 1, 2, 0)
                 sample = (flow_start + direction * 440_000, 400)
                 runtime.start_thermal_return(second_plan)
-                runtime._fresh_park_sample.return_value = (
-                    sample[0] + direction * 53_000, 401)
+                assisted_sample = (sample[0] + direction * 53_000, 401)
                 runtime.record_tipform_peak(2)
                 self.sensors[2] = False
                 shifted_origin = compensated[0] + direction * 493_000
                 sample = (shifted_origin + direction * 1_709_000, 430)
                 runtime.thermal_retract(2, 1, 2, 80)
+                final_sample = sample
+                sample = (sample[0] + direction * 3000, sample[1] + 1)
+                with self.assertRaisesRegex(RuntimeError, 'no verified endpoint'):
+                    runtime.verify_thermal_return()
+                sample = final_sample
                 runtime.verify_thermal_return()
                 self.assertEqual(moves[:3], moves[3:])
                 self.assertEqual(sample[0] - shifted_origin, direction * 3000)
@@ -300,8 +309,9 @@ class MaterialRuntimeTests(unittest.TestCase):
                     gate = a._gate_status_per_ace[ace][slot] == 1
                     encoder, motor = self.counters[ace, slot]
                     moving_empty_lane = not gate and condition == 'moving'
-                    sample = dict(index=slot, present=gate, state='ready',
-                                  encoder=encoder, motor=motor + (len(self.sent) if moving_empty_lane else 0),
+                    sample = dict(index=slot, present=gate,
+                                  state='retracting' if moving_empty_lane else 'ready',
+                                  encoder=encoder, motor=motor,
                                   stamp=[self.r.t] * 4)
                     self.sent.append(request)
                     callback(self=a, response={'code': 0, 'result': sample})
@@ -343,7 +353,7 @@ class MaterialRuntimeTests(unittest.TestCase):
         a._gate_status_per_ace={1:[1]*4}
         runtime=self.runtime
         runtime._park_store().forget(a._unit_key(1),2)
-        runtime._settled_park_sample=Mock(return_value=(30_000,100))
+        self.counters[1, 2] = (30_000, 100)
         anchor=runtime.capture_load_park(2,1,2,None)
         a._last_load_ok=True
         a._head_source[2]={'ace_index':1,'slot':2}
@@ -360,7 +370,7 @@ class MaterialRuntimeTests(unittest.TestCase):
         self.assertIn('No verified ACE park return',p['slots'][0]['detail'])
         a.gcode.run_script_from_command.assert_not_called()
 
-    def test_missing_preflush_reference_does_not_arm_absolute_return(self):
+    def test_missing_preflow_reference_does_not_arm_absolute_return(self):
         a, runtime = self.a, self.runtime
         a._swap_in_progress = False
         a._gate_status_per_ace = {1: [1] * 4}
@@ -370,7 +380,7 @@ class MaterialRuntimeTests(unittest.TestCase):
         self.sensors[2] = True
         a._last_load_ok = True
         runtime.pending_load_park = selection
-        runtime._fresh_park_sample = Mock(side_effect=[(1000, 100), (2000, 101)])
+        runtime._fresh_park_sample = Mock(side_effect=RuntimeError('No fresh ACE inlet evidence'))
         runtime.mark_load_flow_start(2)
         runtime.record_load_park(2, runtime.pending_load_park)
         self.assertIsNone(runtime.pending_load_park.flow_start_encoder)
