@@ -29,7 +29,7 @@ def patch_provider(provider):
         (extras / name).write_text(source)
 
 
-def compose(root, previous, output, commit):
+def compose(root, previous, output, commit, *, version=VERSION, provider_version=PROVIDER):
     report = json.loads(previous.read_text())
     require(report['firmware_version'] == BASE_VERSION
             and report['integration_commit'] == BASE_COMMIT
@@ -41,7 +41,7 @@ def compose(root, previous, output, commit):
         require(sha(root / report[key + '_archive']) == report[key + '_sha256'],
                 'base archive mismatch: ' + key)
     old = root / report['provider_archive']
-    new = old.with_name('multiace-managed-' + PROVIDER + '.tar.gz')
+    new = old.with_name('multiace-managed-' + provider_version + '.tar.gz')
     require(not new.exists(), 'new provider already exists')
     with tempfile.TemporaryDirectory(prefix='1917-provider-') as temp:
         work = Path(temp)
@@ -53,22 +53,22 @@ def compose(root, previous, output, commit):
         for path, digest in report['route_file_sha256'].items():
             require(sha(provider / path) == digest, 'base provider mismatch: ' + path)
         patch_provider(provider)
-        (provider / 'VERSION').write_text(PROVIDER + '\n')
+        (provider / 'VERSION').write_text(provider_version + '\n')
         for path in report['required_files']:
             require((provider / path).is_file(), 'missing provider runtime: ' + path)
         route_hashes = {path: sha(provider / path) for path in report['route_file_sha256']}
         with tarfile.open(new, 'w:gz', compresslevel=6) as archive:
-            archive.add(provider, arcname='multiace-' + PROVIDER)
+            archive.add(provider, arcname='multiace-' + provider_version)
 
     new_archive = str(new.relative_to(root))
     new_sha = sha(new)
-    repin(root, 'multiace', report['provider'], PROVIDER, report['provider_archive'],
+    repin(root, 'multiace', report['provider'], provider_version, report['provider_archive'],
           new_archive, report['provider_sha256'], new_sha)
     old.unlink()
-    (root / 'etc/FULLVERSION').write_text(VERSION + '\n')
+    (root / 'etc/FULLVERSION').write_text(version + '\n')
     for path in ('etc/FULLVERSION', 'usr/local/share/extended-pkg/multiace'):
         report['runtime_file_sha256'][path] = sha(root / path)
-    report.update(firmware_version=VERSION, integration_commit=commit, provider=PROVIDER,
+    report.update(firmware_version=version, integration_commit=commit, provider=provider_version,
                   provider_archive=new_archive, provider_sha256=new_sha,
                   engine_sha256=route_hashes[HOME + 'ace.py'], route_file_sha256=route_hashes,
                   hardware_verified=False, scope='Manual ACE2K Multi load records the park origin; '
