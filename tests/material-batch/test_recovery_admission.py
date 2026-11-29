@@ -1,0 +1,555 @@
+import importlib
+import importlib.util
+import sys
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+ROOT = Path(__file__).resolve().parents[2]
+PRODUCTION_EXTRAS = ROOT / "providers/multiACE-1.94/klipper/extras"
+BUNDLE_TESTS = ROOT / "bundles/ace2k-native-slot-exit"
+package = types.ModuleType("batchprod")
+package.__path__ = [str(PRODUCTION_EXTRAS)]
+sys.modules[package.__name__] = package
+batch_runtime = importlib.import_module("batchprod.material_batch_runtime")
+sys.modules["material_batch_runtime"] = batch_runtime
+serial = types.ModuleType("serial")
+serial.SerialException = Exception
+sys.modules.setdefault("serial", serial)
+ace = importlib.import_module("batchprod.ace")
+sys.path.insert(0, str(BUNDLE_TESTS))
+spec = importlib.util.spec_from_file_location(
+    "batchfixture", BUNDLE_TESTS / "test_material_batch_runtime.py"
+)
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
+
+
+class GcodeRequest:
+    def get_int(self, key, default=None):
+        return {"HEAD": 0, "ACE": 0, "SLOT": 0}.get(key, default)
+
+    def get(self, key, default=None):
+        return (
+            str(self.get_int(key, default))
+            if self.get_int(key, default) is not None
+            else None
+        )
+
+    def error(self, message):
+        return RuntimeError(message)
+
+
+class RecoveryAdmissionTests(unittest.TestCase):
+    def setUp(self):
+        fixture.MaterialRuntimeTests.setUp(self)
+        self.device = self.a
+        self.reactor = self.r
+        self.device.auto_bowden_length = False
+        self.device._swap_in_progress = False
+        self.device._gate_status_per_ace = {
+            unit_index: [1] * 4 for unit_index in range(4)
+        }
+        self.device._bg_staged_identity = {}
+        self.device._material_batch = self.runtime
+        self.device._staged_route_identity_valid = (
+            lambda head, unit, slot: ace.MultiAce._staged_route_identity_valid(
+                self.device, head, unit, slot
+            )
+        )
+
+    def row(self, unit, slot):
+        return fixture.MaterialRuntimeTests.row(self, unit, slot)
+
+    def preview(self, action, rows):
+        return fixture.MaterialRuntimeTests.preview(self, action, rows)
+
+    def start(self, preview, confirm=True):
+        return fixture.MaterialRuntimeTests.start(self, preview, confirm)
+
+    def make_recovery(
+        self, action="load", route="head_load", uid="uid:unit0", token=""
+    ):
+        selection = batch_runtime.Selection(
+            0, 0, uid, "usb0", self.device._serials[0], route
+        )
+        task = batch_runtime.Task(
+            "old", "oldbatch", action, selection, state="recovery", token=token
+        )
+        self.runtime.tasks[task.id] = task
+        return task
+
+    def test_same_failed_load_retry_without_erasing_mapping(self):
+        task = self.make_recovery()
+        self.device._head_source[0] = {"ace_index": 0, "slot": 0, "load_failed": True}
+        self.device._serials[0] = object()
+        self.assertTrue(self.preview("load", [self.row(0, 0)])["ticket"])
+        self.assertFalse(self.preview("load", [self.row(1, 0)])["ticket"])
+        self.device._unit_key = lambda unit_number: (
+            "uid:new" if unit_number == 0 else "uid:unit" + str(unit_number)
+        )
+        self.assertFalse(
+            self.preview("load", [dict(ace=0, slot=0, serial="uid:new")])["ticket"]
+        )
+        self.assertEqual(task.state, "recovery")
+
+    def test_failed_head_with_calibration_only_unload_when_same_uid_and_present(self):
+        self.make_recovery()
+        self.device._head_source[0] = {"ace_index": 0, "slot": 0, "load_failed": True}
+        self.sensors[0] = True
+        preview_result = self.preview("unload", [self.row(0, 0)])
+        self.assertTrue(preview_result["ticket"])
+        self.runtime._park_store().forget("uid:unit0", 0)
+        self.assertFalse(self.preview("unload", [self.row(0, 0)])["ticket"])
+
+    def test_staged_reference_survives_failed_retry(self):
+        self.device._gate_status_per_ace = {0: [1] * 4}
+        selection = self.runtime.head_attempt(0, 0)
+        self.runtime.remember_transport_park(0, selection)
+        self.device._bg_staged[0] = (0, 0)
+        self.sensors[0] = True
+        self.assertTrue(self.preview("load", [self.row(0, 0)])["ticket"])
+        self.assertIs(self.runtime.take_staged_park(0, 0, 0), selection)
+        self.assertIs(self.runtime.take_staged_park(0, 0, 0), selection)
+
+    def test_partial_staged_source_and_sensor_matrix(self):
+        self.device._gate_status_per_ace = {0: [1] * 4, 1: [1] * 4}
+        selection = self.runtime.head_attempt(0, 0)
+        self.runtime.remember_transport_park(0, selection)
+        self.device._bg_staged[0] = (0, 0)
+        for detected, expected in (
+            (False, True),
+            (True, True),
+            (None, False),
+            (1, False),
+        ):
+            self.sensors[0] = detected
+            self.assertEqual(
+                bool(self.preview("load", [self.row(0, 0)])["ticket"]), expected
+            )
+        self.sensors[0] = False
+        self.assertFalse(self.preview("load", [self.row(1, 0)])["ticket"])
+        self.device._unit_key = lambda unit_index: (
+            "uid:replacement" if unit_index == 0 else "uid:unit" + str(unit_index)
+        )
+        self.assertFalse(
+            self.preview("load", [dict(ace=0, slot=0, serial="uid:replacement")])[
+                "ticket"
+            ]
+        )
+
+    def test_partial_staged_without_anchor_uses_live_staged_identity(self):
+        # The recorded identity may exist even when sampling the park anchor failed.
+        self.device._bg_staged[0] = (0, 0)
+        self.device._bg_staged_identity[0] = ("uid:unit0", self.device._serials[0])
+        self.sensors[0] = False
+
+        preview_result = self.preview("load", [self.row(0, 0)])
+
+        self.assertTrue(preview_result["ticket"])
+        self.assertIsNone(self.runtime.take_staged_park(0, 0, 0))
+
+    def test_partial_staged_without_identity_or_after_reconnect_is_rejected(self):
+        self.device._bg_staged[0] = (0, 0)
+        self.sensors[0] = False
+        no_identity = self.preview("load", [self.row(0, 0)])
+
+        self.device._bg_staged_identity[0] = ("uid:unit0", self.device._serials[0])
+        self.device._serials[0] = object()
+        after_reconnect = self.preview("load", [self.row(0, 0)])
+
+        self.assertFalse(no_identity["ticket"])
+        self.assertFalse(after_reconnect["ticket"])
+
+    def test_partial_staged_with_replacement_uid_is_rejected(self):
+        self.device._bg_staged[0] = (0, 0)
+        self.device._bg_staged_identity[0] = ("uid:unit0", self.device._serials[0])
+        self.device._unit_key = lambda unit: "uid:replacement"
+        self.sensors[0] = False
+
+        preview_result = self.preview(
+            "load", [dict(ace=0, slot=0, serial="uid:replacement")]
+        )
+
+        self.assertFalse(preview_result["ticket"])
+
+    def test_conflicting_staged_and_failed_source_rejected(self):
+        self.make_recovery()
+        self.device._head_source[0] = {"ace_index": 0, "slot": 0, "load_failed": True}
+        self.device._bg_staged[0] = (1, 0)
+        self.assertFalse(self.preview("load", [self.row(0, 0)])["ticket"])
+
+    def test_conflicting_head_source_and_staged_block_unload_and_direct_plan(self):
+        self.device._head_source[0] = {"ace_index": 0, "slot": 0}
+        self.device._bg_staged[0] = (1, 0)
+        self.sensors[0] = True
+
+        unload = self.preview("unload", [self.row(0, 0)])
+        eject = self.preview("eject", [self.row(0, 0)])
+
+        self.assertFalse(unload["ticket"])
+        self.assertIn("conflicts", unload["slots"][0]["detail"])
+        self.assertFalse(eject["ticket"])
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            self.runtime.head_park_plan(0, 0, 0, 0)
+
+    def test_conflict_on_one_head_does_not_block_another_head(self):
+        self.device._head_source[0] = {"ace_index": 0, "slot": 0}
+        self.device._bg_staged[0] = (1, 0)
+        self.device._head_source[1] = {"ace_index": 2, "slot": 1}
+        self.sensors[0] = True
+        self.sensors[1] = True
+
+        preview_result = self.preview("unload", [self.row(2, 1)])
+        plan, length = self.runtime.head_park_plan(1, 2, 1, 0)
+
+        self.assertTrue(preview_result["ticket"])
+        self.assertEqual((plan.ace, plan.slot, length), (2, 1, 1234))
+
+    def test_matching_head_source_and_staged_allow_same_route_unload(self):
+        self.device._head_source[0] = {"ace_index": 0, "slot": 0}
+        self.device._bg_staged[0] = (0, 0)
+        self.sensors[0] = True
+
+        preview_result = self.preview("unload", [self.row(0, 0)])
+        plan, length = self.runtime.head_park_plan(0, 0, 0, 0)
+
+        self.assertTrue(preview_result["ticket"])
+        self.assertEqual((plan.ace, plan.slot, length), (0, 0, 1234))
+
+    def test_failed_source_ignores_old_loaded_park_anchor(self):
+        from dataclasses import replace
+
+        self.device._gate_status_per_ace = {0: [1] * 4}
+        self.make_recovery()
+        self.sensors[0] = True
+        self.device._head_source[0] = {"ace_index": 0, "slot": 0, "load_failed": True}
+        selection = replace(
+            self.runtime.head_attempt(0, 0),
+            route="encoder_unload",
+            anchor=(0, 0),
+            flow_start_encoder=100,
+        )
+        self.runtime._loaded_park[0] = selection
+        plan, length = self.runtime.head_park_plan(0, 0, 0, 0)
+        self.assertEqual((plan.route, length), ("head_unload", 1234))
+
+    def test_unknown_source_never_native_exits_under_head_recovery(self):
+        self.make_recovery()
+        self.assertFalse(self.preview("eject", [self.row(0, 0)])["ticket"])
+
+    def test_inlet_either_requires_real_boolean_and_stationary_fresh_sample(self):
+        def response(present, state="ready", stamp=10.0):
+            return {
+                "code": 0,
+                "result": dict(
+                    index=0,
+                    state=state,
+                    present=present,
+                    encoder=10,
+                    motor=30,
+                    stamp=[stamp] * 4,
+                ),
+            }
+
+        for value in (True, False):
+            self.assertEqual(self.runtime._sample(response(value), 0, None), (10, 30))
+        self.assertEqual(
+            self.runtime._fresh_park_sample(
+                self.runtime.head_attempt(0, 0), 9, present=None
+            ),
+            (10, 30),
+        )
+        for value in (None, 0, 1, "true"):
+            with self.assertRaises(ValueError):
+                self.runtime._sample(response(value), 0, None)
+        with self.assertRaises(ValueError):
+            self.runtime._sample(response(True, "moving"), 0, None)
+        with self.assertRaises(ValueError):
+            self.runtime._sample(response(True, stamp=0), 0, None)
+
+    def test_reconnected_success_clears_only_head_claims(self):
+        task = self.make_recovery()
+        native_task = batch_runtime.Task(
+            "native", "b", "eject", task.selection, state="recovery", token="native"
+        )
+        self.runtime.tasks[native_task.id] = native_task
+        self.device._serials[0] = object()
+        attempt = self.runtime.head_attempt(0, 0)
+        self.device._last_load_ok = True
+        self.sensors[0] = True
+        self.device._head_source[0] = {"ace_index": 0, "slot": 0}
+        self.runtime.record_load_park(0, None, attempt)
+        self.assertEqual((task.state, native_task.state), ("failed", "recovery"))
+
+    def test_reconnected_during_operation_cannot_clear(self):
+        task = self.make_recovery()
+        attempt = self.runtime.head_attempt(0, 0)
+        self.device._serials[0] = object()
+        self.device._last_load_ok = True
+        self.sensors[0] = True
+        self.device._head_source[0] = {"ace_index": 0, "slot": 0}
+        self.runtime.record_load_park(0, None, attempt)
+        self.assertEqual(task.state, "recovery")
+
+    def test_same_uid_retry_completes_and_settles_old_without_erasing_source(self):
+        task = self.make_recovery()
+        self.device._head_source[0] = {"ace_index": 0, "slot": 0, "load_failed": True}
+        self.device._serials[0] = object()
+        batch = self.start(self.preview("load", [self.row(0, 0)]))
+        self.runtime.tick(10)
+
+        def succeed(_):
+            attempt = self.runtime.head_attempt(0, 0)
+            self.device._last_load_ok = True
+            self.sensors[0] = True
+            self.device._head_source[0]["load_failed"] = False
+            self.runtime.record_load_park(0, None, attempt)
+
+        self.device.gcode.run_script_from_command.side_effect = succeed
+        self.reactor.callbacks.pop(0)(10)
+        self.assertEqual(task.state, "failed")
+        self.assertEqual(self.runtime.tasks[batch["tasks"][0]].state, "complete")
+        self.assertEqual(self.device._head_source[0]["ace_index"], 0)
+
+    def test_wrong_uid_and_native_claim_are_never_cleared(self):
+        task = self.make_recovery(uid="uid:old")
+        selection = batch_runtime.Selection(
+            0, 0, "uid:unit0", "usb0", self.device._serials[0], "head_unload"
+        )
+        native_task = batch_runtime.Task(
+            "native", "b", "eject", selection, state="recovery", token="token"
+        )
+        self.runtime.tasks[native_task.id] = native_task
+        self.runtime.clear_head_recovery(0, 0, 0, "uid:unit0")
+        self.assertEqual(task.state, "recovery")
+        self.assertEqual(native_task.state, "recovery")
+
+    def test_unload_changed_connection_does_not_settle(self):
+        task = self.make_recovery("unload", "head_unload")
+        selection = self.runtime.head_attempt(0, 0)
+        self.device._serials[0] = object()
+        self.device._last_unload_ok = True
+        self.runtime.record_head_unload(0, selection)
+        self.assertEqual(task.state, "recovery")
+
+    def test_unload_success_clears_only_matching_head_phase(self):
+        task = self.make_recovery("eject", "head_unload")
+        selection = self.runtime.head_attempt(0, 0)
+        self.device._last_unload_ok = True
+        self.runtime.record_head_unload(0, selection)
+        self.assertEqual(task.state, "failed")
+
+    def test_old_preview_ticket_cannot_start_after_reconnect(self):
+        preview_result = self.preview("load", [self.row(0, 0)])
+        self.device._serials[0] = object()
+        with self.assertRaises(ValueError):
+            self.start(preview_result)
+        self.assertEqual(self.runtime.tasks, {})
+
+    def test_real_manual_load_refusal_maps_rejected(self):
+        batch = self.start(self.preview("load", [self.row(0, 0)]))
+        self.runtime.tick(10)
+        machine = types.SimpleNamespace(
+            printer=types.SimpleNamespace(
+                lookup_object=lambda *args: types.SimpleNamespace(
+                    get_status=lambda: {"main_state": "MANUAL_LOAD"}
+                )
+            ),
+            _material_batch=self.runtime,
+            _disp=lambda unit_number: unit_number,
+            _t=lambda *args, **kwargs: "manual load",
+            _ace_error=lambda command, msg, **kwargs: RuntimeError(msg),
+        )
+        self.device.gcode.run_script_from_command.side_effect = (
+            lambda _: ace.MultiAce._refuse_during_manual_load(
+                machine, GcodeRequest(), 0
+            )
+        )
+        self.reactor.callbacks.pop(0)(10)
+        self.assertEqual(self.runtime.tasks[batch["tasks"][0]].state, "rejected")
+
+    def test_real_empty_gate_refusal_maps_rejected(self):
+        batch = self.start(self.preview("load", [self.row(0, 0)]))
+        self.runtime.tick(10)
+        machine = types.SimpleNamespace(
+            _material_batch=self.runtime,
+            _ace_mode="multi",
+            _active_device_index=0,
+            _head_source={0: None},
+            _bg_staged={},
+            _gate_status_per_ace={0: [ace.GATE_EMPTY, 1, 1, 1]},
+            gate_status=[1] * 4,
+            _ace_devices=["usb0"],
+            _swap_in_progress=False,
+            head_uses_ace=lambda head: True,
+            _calibration_route_occupied=lambda: None,
+            _wait_bg_op=lambda *args: None,
+            _ensure_ace_available=lambda unit_index: True,
+            _head_is_loaded=lambda head: False,
+            _disp=lambda unit_number: unit_number,
+            _t=lambda *args, **kwargs: "target empty",
+            _ace_error=lambda command, msg, **kwargs: RuntimeError(msg),
+            log_always=lambda *args: None,
+            printer=types.SimpleNamespace(lookup_object=lambda *args: None),
+        )
+        machine._refuse_during_manual_load = (
+            lambda command, head: ace.MultiAce._refuse_during_manual_load(
+                machine, command, head
+            )
+        )
+        self.device.gcode.run_script_from_command.side_effect = (
+            lambda _: ace.MultiAce._cmd_ACE_LOAD_HEAD_body(machine, GcodeRequest())
+        )
+        self.reactor.callbacks.pop(0)(10)
+        task = self.runtime.tasks[batch["tasks"][0]]
+        self.assertEqual((task.state, task.detail), ("rejected", "target empty"))
+
+    def command_machine(self):
+        machine = types.SimpleNamespace(
+            _material_batch=self.runtime,
+            _ace_mode="multi",
+            _active_device_index=0,
+            _head_source=self.device._head_source,
+            _bg_staged=self.device._bg_staged,
+            _gate_status_per_ace={0: [1] * 4},
+            gate_status=[1] * 4,
+            _ace_devices=["usb0", "usb1"],
+            _swap_in_progress=False,
+            head_uses_ace=lambda head: True,
+            _calibration_route_occupied=lambda: None,
+            _wait_bg_op=lambda *args: None,
+            _ensure_ace_available=lambda unit: True,
+            _is_actively_printing=lambda: False,
+            _head_is_loaded=lambda head: False,
+            _disp=lambda number: number,
+            _t=lambda *args, **kwargs: "message",
+            _ace_error=lambda command, message, **kwargs: RuntimeError(message),
+            _mmu_missing_stop=lambda *args: (_ for _ in ()).throw(
+                RuntimeError("switch failed")
+            ),
+            _finish_interrupted_retract=lambda *args: None,
+            log_always=lambda *args: None,
+            printer=types.SimpleNamespace(lookup_object=lambda *args: None),
+        )
+        machine._refuse_during_manual_load = (
+            lambda command, head: ace.MultiAce._refuse_during_manual_load(
+                machine, command, head
+            )
+        )
+        return machine
+
+    def test_real_load_ensure_and_first_switch_failure_are_rejected(self):
+        for failure in ("ensure", "first_switch"):
+            with self.subTest(failure=failure):
+                self.setUp()
+                machine = self.command_machine()
+                if failure == "ensure":
+                    machine._ensure_ace_available = lambda unit: False
+                else:
+                    machine._active_device_index = 1
+                    machine._switch_ace_for_head_target = lambda unit: False
+                batch = self.start(self.preview("load", [self.row(0, 0)]))
+                self.runtime.tick(10)
+                self.device.gcode.run_script_from_command.side_effect = (
+                    lambda _: ace.MultiAce._cmd_ACE_LOAD_HEAD_body(
+                        machine, GcodeRequest()
+                    )
+                )
+
+                self.reactor.callbacks.pop(0)(10)
+
+                self.assertEqual(
+                    self.runtime.tasks[batch["tasks"][0]].state, "rejected"
+                )
+
+    def test_real_second_switch_failure_after_head_change_stays_recovery(self):
+        machine = self.command_machine()
+        machine._active_device_index = 1
+        machine._switch_ace_for_head_target = Mock(side_effect=[True, False])
+        machine.toolhead = types.SimpleNamespace(
+            get_extruder=lambda: types.SimpleNamespace(get_name=lambda: "extruder1"),
+            wait_moves=lambda: None,
+        )
+        machine.gcode = types.SimpleNamespace(run_script_from_command=Mock())
+        batch = self.start(self.preview("load", [self.row(0, 0)]))
+        self.runtime.tick(10)
+        self.device.gcode.run_script_from_command.side_effect = (
+            lambda _: ace.MultiAce._cmd_ACE_LOAD_HEAD_body(machine, GcodeRequest())
+        )
+
+        self.reactor.callbacks.pop(0)(10)
+
+        self.assertEqual(self.runtime.tasks[batch["tasks"][0]].state, "recovery")
+        machine.gcode.run_script_from_command.assert_called_once_with("T0 A0")
+
+    def test_explicit_missing_target_gate_ignores_other_unit_flat_empty(self):
+        machine = self.command_machine()
+        machine._gate_status_per_ace = {}
+        machine.gate_status = [ace.GATE_EMPTY] * 4
+        machine.toolhead = types.SimpleNamespace(
+            get_extruder=Mock(side_effect=RuntimeError("reached downstream selection"))
+        )
+        batch = self.start(self.preview("load", [self.row(0, 0)]))
+        self.runtime.tick(10)
+        self.device.gcode.run_script_from_command.side_effect = (
+            lambda _: ace.MultiAce._cmd_ACE_LOAD_HEAD_body(machine, GcodeRequest())
+        )
+
+        self.reactor.callbacks.pop(0)(10)
+
+        task = self.runtime.tasks[batch["tasks"][0]]
+        self.assertEqual(
+            (task.state, task.detail), ("recovery", "reached downstream selection")
+        )
+        machine.toolhead.get_extruder.assert_called_once()
+
+    def test_implicit_missing_gate_keeps_existing_flat_gate_behavior(self):
+        class ImplicitTarget(GcodeRequest):
+            def get(self, key, default=None):
+                if key in ("ACE", "SLOT"):
+                    return None
+                return super().get(key, default)
+
+        machine = self.command_machine()
+        machine._gate_status_per_ace = {}
+        machine.gate_status = [ace.GATE_EMPTY] * 4
+        machine.toolhead = types.SimpleNamespace(get_extruder=Mock())
+
+        ace.MultiAce._cmd_ACE_LOAD_HEAD_body(machine, ImplicitTarget())
+
+        self.assertIs(machine._last_load_ok, False)
+        machine.toolhead.get_extruder.assert_not_called()
+
+    def test_real_unload_first_switch_failure_is_rejected(self):
+        self.device._head_source[0] = {"ace_index": 0, "slot": 0}
+        self.sensors[0] = True
+        machine = self.command_machine()
+        machine._active_device_index = 1
+        machine._switch_ace_for_head_target = lambda unit: False
+        machine._manual_op_in_running_print = lambda *args: False
+        machine._head_is_loaded = lambda head: True
+        batch = self.start(self.preview("unload", [self.row(0, 0)]))
+        self.runtime.tick(10)
+        self.device.gcode.run_script_from_command.side_effect = (
+            lambda _: ace.MultiAce._cmd_ACE_UNLOAD_HEAD_body(machine, GcodeRequest())
+        )
+
+        self.reactor.callbacks.pop(0)(10)
+
+        task = self.runtime.tasks[batch["tasks"][0]]
+        self.assertEqual((task.state, task.detail), ("rejected", "switch failed"))
+
+    def test_post_dispatch_error_remains_recovery(self):
+        batch = self.start(self.preview("load", [self.row(0, 0)]))
+        self.runtime.tick(10)
+        self.device.gcode.run_script_from_command.side_effect = RuntimeError(
+            "motion failed"
+        )
+        self.reactor.callbacks.pop(0)(10)
+        self.assertEqual(self.runtime.tasks[batch["tasks"][0]].state, "recovery")
+
+
+if __name__ == "__main__":
+    unittest.main()

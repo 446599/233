@@ -59,6 +59,7 @@ class Printer:
         self.screen_frame = ("image/png", sample_image(b"\x17\x63\xa5"))
         self.camera_frame = ("image/png", sample_image(b"\xca\x86\x37"))
         self.tasks = []
+        self.task_query_mode = 'normal'
         self.selected = []
         self.setting = "off"
         self.fail_save = True
@@ -79,7 +80,8 @@ class Printer:
             return 200, dict(aces=self.units, toolheads=[], mode="multi", printer_state="standby")
         if path == "/printer/objects/query":
             if "material_batch_tasks" in url:
-                status = {"ace": {"material_batch_tasks": self.tasks}}
+                status = {"ace": ({ } if self.task_query_mode == 'missing' else
+                          {"material_batch_tasks": {} if self.task_query_mode == 'invalid' else self.tasks})}
             elif "configfile" in url:
                 status = {"configfile": {"settings": {h: {"max_temp": 300} for h in HEATERS + ["heater_bed"]}}}
             else:
@@ -135,6 +137,8 @@ class Printer:
             self.tasks = [{**s, "action": "eject", "id": f"task{i}", "batch": "batch1",
                            "state": "native", "cancel_mode": "targeted"} for i, s in enumerate(self.selected)]
             return 200, {"batch": "batch1", "tasks": [t["id"] for t in self.tasks]}
+        if path == "/multiace/api/material/batch/status":
+            return 200, {"tasks": self.tasks}
         if path == "/multiace/api/material/batch/stop":
             task = next(t for t in self.tasks if t["id"] == body["task"])
             task.update(state="cancelled", cancel_mode="none")
@@ -599,6 +603,26 @@ def check_print_actions(page, origin, printer):
     expect(page.get_by_text("当前任务未提供模型的俯视定位信息。")).to_be_visible()
 
 
+def check_batch_query(page, origin, printer):
+    printer.tasks = []
+    printer.task_query_mode = 'missing'
+    page.goto(origin + '/u1/#material')
+    expect(page.get_by_text('任务状态读取失败：任务状态未知')).to_be_visible()
+    printer.task_query_mode = 'invalid'
+    page.reload()
+    expect(page.get_by_text('任务状态读取失败：任务状态未知')).to_be_visible()
+    page.evaluate("sessionStorage.setItem('u1.material.batch', 'batch1')")
+    with page.expect_response(lambda r: r.url.endswith('/material/batch/status')):
+        page.reload()
+    page.wait_for_function("() => !document.body.textContent.includes('任务状态读取失败')")
+    assert printer.writes('/multiace/api/material/batch/status')[-1] == {'batch': 'batch1'}
+    page.evaluate("sessionStorage.removeItem('u1.material.batch')")
+    printer.task_query_mode = 'normal'
+    page.reload()
+    expect(page.locator('.mat-slot')).to_have_count(16)
+    expect(page.get_by_text('任务状态读取失败：任务状态未知')).to_have_count(0)
+
+
 def main():
     printer = Printer()
     server = serve(printer)
@@ -614,6 +638,8 @@ def main():
                 check_print_monitor(monitor, origin, printer)
                 actions = browser.new_page(viewport={"width":390, "height":844})
                 check_print_actions(actions, origin, printer)
+                batch = browser.new_page(viewport={"width":390, "height":844})
+                check_batch_query(batch, origin, printer)
             finally:
                 browser.close()
     finally:

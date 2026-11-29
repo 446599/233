@@ -1,11 +1,11 @@
-"""Package the merged MultiACE 1.94 provider with the verified 1902.22 screen."""
+"""Package the merged MultiACE 1.94 provider with its profile's verified screen."""
 import argparse
 import json
 from pathlib import Path
 import shutil
 
 from compose_1916 import require, sha
-from compose_1922 import compose as compose_system
+from compose_1922 import SCREEN_VERSION, compose as compose_system
 
 VERSION = '2.1.2-233-1902.23'
 PROVIDER = '1.94-233.20261129-paxx.23'
@@ -21,6 +21,8 @@ PROFILES = {
              'Overlap nozzle preheating with verified ACE2K load and unload preparation.'),
     '1925': ('2.1.2-233-1902.25', '1.94-233.20261129-paxx.25',
              'Continue tip forming on a verified ACE2K terminal and shorten long park retracts.'),
+    '1926': ('2.1.2-233-1902.26', '1.94-233.20261130-paxx.26',
+             'Scope material recovery to the physical route and refresh unknown UI task status.'),
 }
 
 
@@ -43,10 +45,13 @@ def stage_provider(provider):
 
 def compose(root, previous, output, commit, screen_archive, screen_provenance, profile='1923'):
     version, provider, scope = PROFILES[profile]
-    require(sha(screen_archive) == SCREEN_SHA256, 'expected the deployed 1902.22 screen archive')
+    screen_commit = commit if profile == '1926' else SCREEN_COMMIT
+    screen_version = '1.2.0-233.20261130.1926' if profile == '1926' else SCREEN_VERSION
+    if profile != '1926':
+        require(sha(screen_archive) == SCREEN_SHA256, 'expected the deployed 1902.22 screen archive')
     compose_system(root, previous, output, commit, screen_archive, screen_provenance,
                    version=version, provider_version=provider, stage_provider=stage_provider,
-                   screen_commit=SCREEN_COMMIT)
+                   screen_commit=screen_commit, screen_version=screen_version)
     report = json.loads(output.read_text())
     hook = root / ACTIVATION_HOOK
     hook.write_text(support_provider_194(hook.read_text()))

@@ -1,13 +1,16 @@
-name: Build complete U1 233 1902.22 park compensation
+name: Build U1 233 screen and complete system candidate
 on:
   push:
-    branches: [build/u1-1922-park-purge]
+    branches: [build/u1-1922-park-purge, fix/u1-1925-scoped-material-recovery]
   workflow_dispatch:
+env:
+  U1_PROFILE: ${{ github.ref_name == 'fix/u1-1925-scoped-material-recovery' && '1926' || '1922' }}
+  SCREEN_VERSION: ${{ github.ref_name == 'fix/u1-1925-scoped-material-recovery' && '1.2.0-233.20261130.1926' || '1.2.0-233.20261129.1922' }}
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: u1-1922-full-${{ github.ref }}
+  group: u1-screen-system-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   contracts:
@@ -15,6 +18,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Install nginx for the real web route regression
+        run: sudo apt-get update -qq && sudo apt-get install -y nginx
       - name: Native and full-system software contracts
         env:
           PYTHONPATH: bundles/multiace-190
@@ -23,6 +28,8 @@ jobs:
           python3 -m unittest discover -s bundles/ace2k-native-slot-exit -v
           python3 -m unittest discover -s bundles/multiace-190 -p 'test_lane*.py' -v
           python3 -m unittest discover -s bundles/full-system-1902 -v
+          python3 -m unittest discover -s tests/material-batch -v
+          node bundles/unified-web/tests/batch-query.cjs
           sh bundles/multiace-190/test_paxx_1902_mounts.sh
           bash -n bundles/full-system-1902/build_1916.sh
   screen:
@@ -56,6 +63,7 @@ jobs:
           patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_loaded_highlight.patch
           patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_unload_source.patch
           bash bundles/full-system-1902/test_screen_routes.sh "$screen"
+          python3 bundles/ace2k-native-slot-exit/check_screen_batch_poll.py "$screen"
           echo "SCREEN_TREE=$screen" >> "$GITHUB_ENV"
       - name: Restore the pinned font sources and regenerate runtime Chinese fonts
         run: |
@@ -82,10 +90,10 @@ jobs:
           docker run --rm -v "$SCREEN_TREE:/src" -w /src u1-1908-arm64 make PLATFORM_TARGET=snapmaker-u1 SKIP_OPTIONAL_DEPS=1 DBGLEVEL=0 FAST_LINK=0 ENABLE_REMOTE_CONTROL=yes ENABLE_DIAGNOSTIC_UPLOADS=no ENABLE_MOCKS=yes -j2
           sudo chown -R "$(id -u):$(id -g)" "$SCREEN_TREE"
           file "$SCREEN_TREE/build/snapmaker-u1/bin/helix-screen"
-          python3 bundles/full-system-1902/package_screen_1913.py "$SCREEN_TREE" "$SCREEN_TREE/build/snapmaker-u1/bin" "$RUNNER_TEMP/screen-output/screen.tar.gz" "$GITHUB_SHA" "$(cat "$RUNNER_TEMP/screen-start")" --version 1.2.0-233.20261129.1922
+          python3 bundles/full-system-1902/package_screen_1913.py "$SCREEN_TREE" "$SCREEN_TREE/build/snapmaker-u1/bin" "$RUNNER_TEMP/screen-output/screen.tar.gz" "$GITHUB_SHA" "$(cat "$RUNNER_TEMP/screen-start")" --version "$SCREEN_VERSION"
       - uses: actions/upload-artifact@v4
         with:
-          name: U1-1922-screen-build
+          name: U1-${{ env.U1_PROFILE }}-screen-build
           path: ${{ runner.temp }}/screen-output/
           if-no-files-found: error
           compression-level: 0
@@ -98,7 +106,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: U1-1922-screen-build
+          name: U1-${{ env.U1_PROFILE }}-screen-build
           path: screen-input/
       - name: Install firmware assembly tools
         run: |
@@ -110,12 +118,12 @@ jobs:
         run: gh api /repos/446599/snapfxxker-os/actions/artifacts/15254096265/zip > "$RUNNER_TEMP/base-1916.zip"
       - name: Compose and read back complete upgrade image
         run: |
-          sudo bash bundles/full-system-1902/build_1916.sh "$RUNNER_TEMP/base-1916.zip" output 1922 screen-input/screen.tar.gz screen-input/screen.tar.json
+          sudo bash bundles/full-system-1902/build_1916.sh "$RUNNER_TEMP/base-1916.zip" output "$U1_PROFILE" screen-input/screen.tar.gz screen-input/screen.tar.json
           (cd output && sha256sum -c SHA256SUMS.txt)
           cat output/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: U1-233-1902.22-park-compensation
+          name: U1-233-${{ env.U1_PROFILE }}-complete-system
           path: output/
           if-no-files-found: error
           compression-level: 0

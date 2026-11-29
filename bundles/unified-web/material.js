@@ -312,7 +312,7 @@ export function mountMaterial(ctx) {
       const tasks = data?.result?.status?.ace?.material_batch_tasks;
       if (Array.isArray(tasks)) return tasks;
     } catch (err) { if (!lastBatch) throw err; }
-    if (!lastBatch) return [];
+    if (!lastBatch) throw Error('任务状态未知');
     const data = await batch('status',{batch:lastBatch});
     if (!Array.isArray(data.tasks)) throw Error('任务状态未知');
     return data.tasks;

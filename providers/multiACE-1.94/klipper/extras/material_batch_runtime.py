@@ -94,6 +94,7 @@ class MaterialBatchRuntime:
         self.timer=None
         self.head_running=None
         self._owns_head_motion=False
+        self._head_refused_before_motion=False
         self._park_reference=None
         self._loaded_park={}
         self._staged_park={}
@@ -177,6 +178,10 @@ class MaterialBatchRuntime:
         staged=a._bg_staged.get(head)
         route=((source.get('ace_index'),source.get('slot'))
                if isinstance(source,dict) else staged)
+        if staged is not None and isinstance(source, dict):
+            if (not isinstance(staged, (tuple, list)) or len(staged) != 2
+                    or tuple(staged) != route):
+                raise ValueError('Head source conflicts with staged route')
         swapping = getattr(a, '_swap_in_progress', False)
         if swapping and (route is None or not self.auto_swap_route(route[0], head, route[1])):
             return None, override
@@ -200,15 +205,18 @@ class MaterialBatchRuntime:
         if ((requested_ace is not None or requested_slot is not None)
                 and (requested_ace,requested_slot)!=(ace,slot)):
             raise ValueError('Requested lane differs from the actual head source')
-        if detected is not True or (isinstance(source,dict)
-                                    and (source.get('load_failed') or source.get('gate_empty'))):
+        if detected is not True or (isinstance(source,dict) and source.get('gate_empty')):
+            raise ValueError('Head/route position is not confirmed; inspect before retry')
+        if (isinstance(source,dict) and source.get('load_failed')
+                and not self._head_recovery_for(ace,slot,a._unit_key(ace))):
             raise ValueError('Head/route position is not confirmed; inspect before retry')
         if self.native.mask(ace)&(1<<slot):
             raise ValueError('Selected lane has an unfinished native exit or recovery')
         uid=a._unit_key(ace)
         port,link=self._identity(ace,slot,uid)
         selection=Selection(ace,slot,uid,port,link,'head_unload')
-        if source and (swapping or self._print_idle()) and not override:
+        if (source and not source.get('load_failed')
+                and (swapping or self._print_idle()) and not override):
             captured=self._loaded_park.get(head)
             if (captured is not None and (captured.ace,captured.slot)==(ace,slot)
                     and self._park_link_intact(captured)):
@@ -234,7 +242,7 @@ class MaterialBatchRuntime:
                 and (len(gates) <= selection.slot or gates[selection.slot] != 0))
 
     def take_staged_park(self, head, ace, slot):
-        selection = self._staged_park.pop(head, None)
+        selection = self._staged_park.get(head)
         if (selection is not None and (ace, slot) == (selection.ace, selection.slot)
                 and self._park_link_intact(selection)):
             return selection
@@ -253,7 +261,7 @@ class MaterialBatchRuntime:
                 or getattr(a._protocols.get(ace), 'NAME', '') != 'ace2k'
                 or a._head_sensor_present(head) is not False or a._head_source.get(head)
                 or self.native.mask(ace) & (1 << slot)
-                or (not background and a._bg_lanes_on(ace))):
+                or (not background and slot in a._bg_lanes_on(ace))):
             return None
         uid = a._unit_key(ace)
         previous = self._stopped_park.pop((uid, slot), None)
@@ -300,21 +308,49 @@ class MaterialBatchRuntime:
         if selection is not None:
             self._staged_park[head] = selection
 
-    def record_load_park(self, head, selection):
+    def head_attempt(self, ace, slot):
+        """Snapshot live identity before a command can move the selected route."""
+        try:
+            uid = self.ace._unit_key(ace)
+            port, link = self._identity(ace, slot, uid)
+            return Selection(ace, slot, uid, port, link, 'head_attempt')
+        except (ValueError, IndexError, KeyError, TypeError):
+            return None
+
+    def _head_recovery_for(self, ace, slot, uid):
+        return any(t.state == 'recovery' and not t.token
+                   and t.selection.route in ('head_load', 'head_unload')
+                   and (t.selection.ace, t.selection.slot, t.selection.uid) == (ace, slot, uid)
+                   for t in self.tasks.values())
+
+    def clear_head_recovery(self, head, ace, slot, uid):
+        # Only explicit verified head work or an independently confirmed
+        # staged clear may settle a former head-phase claim, never native exit.
+        if head != slot or self.head_attempt(ace, slot) is None or self.ace._unit_key(ace) != uid:
+            return
+        for task in self.tasks.values():
+            s = task.selection
+            if (task.state == 'recovery' and not task.token
+                    and s.route in ('head_load', 'head_unload')
+                    and (s.ace, s.slot, s.uid) == (ace, slot, uid)):
+                task.state = 'failed'
+
+    def record_load_park(self, head, selection, attempt=None):
         a = self.ace
         if a._last_load_ok is not True or a._head_sensor_present(head) is not True:
             return
-        # ACE_LOAD_HEAD calls this only after the load and source are saved.
-        # A verified load can close an older failed load on that exact route
-        # even when a park origin could not be recorded for the new load.
-        for task in self.tasks.values():
-            previous = task.selection
-            if (previous.slot == head and self._current_load_recovery(task)
-                    and self._park_source_matches(head, previous)):
-                task.state = 'failed'
-                logging.info('[multiACE] cleared load recovery for ACE %d slot %d after verified load',
-                             previous.ace + 1, previous.slot + 1)
+        if (attempt is not None and self._same(attempt)
+                and self._park_source_matches(head, attempt)):
+            self.clear_head_recovery(head, attempt.ace, attempt.slot, attempt.uid)
         self.remember_loaded_park(head, selection)
+
+    def record_head_unload(self, head, selection):
+        if (selection is not None and self._same(selection)
+                and self.ace._last_unload_ok is True
+                and self.ace._head_sensor_present(head) is False
+                and self.ace._head_source.get(head) is None
+                and not self.ace._bg_staged.get(head)):
+            self.clear_head_recovery(head, selection.ace, selection.slot, selection.uid)
 
     def remember_loaded_park(self, head, selection):
         self._staged_park.pop(head, None)
@@ -576,7 +612,8 @@ class MaterialBatchRuntime:
                             raise RuntimeError('ACE inlet is empty; park return failed')
                         usable_state = d.get('state') == 'ready' or (
                             allow_assist and d.get('state') == 'assisting')
-                        if usable_state and d.get('present') is present:
+                        if (usable_state and type(d.get('present')) is bool
+                                and (present is None or d.get('present') is present)):
                             if not self._same(s):
                                 raise RuntimeError('ACE changed during sample')
                             return self._sample(replies[0],s.slot,present,allow_assist=allow_assist)
@@ -646,7 +683,10 @@ class MaterialBatchRuntime:
     def park_forget(self,gcmd):
         s=self._park_selection(gcmd)
         self._park_store().forget(s.uid,s.slot)
-        self._park_reference=None
+        if self._park_reference is not None:
+            reference = self._park_reference[0]
+            if (reference.uid, reference.slot) == (s.uid, s.slot):
+                self._park_reference = None
         gcmd.respond_info('ACE park return invalidated')
 
     def _route(self,ace,slot,action):
@@ -659,27 +699,52 @@ class MaterialBatchRuntime:
             raise ValueError('Selected route is already moving')
         source=a._head_source.get(slot)
         staged=a._bg_staged.get(slot)
+        if (staged is not None and
+                (not isinstance(staged,(tuple,list)) or len(staged)!=2
+                 or not all(index(x) for x in staged) or staged[1]!=slot)):
+            raise ValueError('Staged head source is not confirmed')
         recorded=(source.get('ace_index'),source.get('slot')) if isinstance(source,dict) else staged
         if recorded is not None:
             if not isinstance(recorded,(tuple,list)) or len(recorded)!=2 or not all(index(x) for x in recorded) or recorded[1]!=slot:
                 raise ValueError('Head source is not confirmed')
             recorded=tuple(recorded)
+        if staged is not None and isinstance(source, dict) and tuple(staged) != recorded:
+            raise ValueError('Head source conflicts with staged route')
         detected=a._head_sensor_present(slot)
         selected=recorded==(ace,slot)
         cal=a._calibration_route_occupied()
         if cal and (cal.get('ace'),cal.get('slot'))==(ace,slot):
             raise ValueError('Selected lane is in calibration')
         if action=='load':
-            if detected is not False or recorded is not None:
+            if staged is not None:
+                # A staged route may be partially fed or at the head sensor;
+                # its recorded unit and connection must still be current.
+                valid_source = source is None or (
+                    isinstance(source, dict) and source.get('load_failed'))
+                same_route = selected and tuple(staged) == (ace, slot)
+                valid_identity = same_route and a._staged_route_identity_valid(slot, ace, slot)
+                if not (valid_source and valid_identity and type(detected) is bool):
+                    raise ValueError('Unload the current head source before loading a new spool')
+            elif recorded is not None:
+                # A failed load may continue only along its exact recorded
+                # route, with a clear head and matching recovery identity.
+                failed_same_route = (selected and isinstance(source, dict)
+                                     and source.get('load_failed') and detected is False)
+                uid = a._unit_key(ace)
+                if not (failed_same_route and self._head_recovery_for(ace, slot, uid)):
+                    raise ValueError('Unload the current head source before loading a new spool')
+            elif detected is not False:
                 raise ValueError('Unload the current head source before loading a new spool')
             if cal:
                 raise ValueError('Finish path calibration before loading')
             return 'head_load'
         if action=='unload' or selected:
-            if not selected or detected is not True or (isinstance(source,dict) and source.get('load_failed')):
+            if not selected or detected is not True:
                 raise ValueError('Selected spool is not a verified source in the head')
             self.head_park_plan(slot,ace,slot,0)
             return 'head_unload'
+        if self._head_recovery_for(ace, slot, a._unit_key(ace)):
+            raise ValueError('Head recovery must be resolved before native exit')
         # No head_source entry is NOT proof of parking. The user must
         # explicitly inspect this exact strand before the common junction.
         if detected is None:
@@ -706,9 +771,9 @@ class MaterialBatchRuntime:
                 or type(d.get('motor')) is not int or not 0<=d['motor']<2**32):
             raise ValueError('Lane telemetry is stale or incomplete')
         allowed = ('ready', 'assisting') if allow_assist else ('ready',)
-        if d.get('state') not in allowed or d.get('present') is not present:
-            raise ValueError('Selected slot is not stationary with filament' if present
-                             else 'Selected slot is not stationary and empty')
+        if (d.get('state') not in allowed or type(d.get('present')) is not bool
+                or (present is not None and d.get('present') is not present)):
+            raise ValueError('Selected slot is not stationary with verified inlet state')
         return d['encoder'],d['motor']
 
     def _prune(self):
@@ -723,12 +788,13 @@ class MaterialBatchRuntime:
         for key in finished[:-128]:
             del self.tasks[key]
 
-    def _current_load_recovery(self, task):
-        return task.action == 'load' and task.state == 'recovery' and self._same(task.selection)
-
     def _task_blocks_slot(self, task, ace, slot, action):
-        return (task.state in ACTIVE and (task.selection.ace, task.selection.slot) == (ace, slot)
-                and (action != 'load' or not self._current_load_recovery(task)))
+        if task.state not in ACTIVE or (task.selection.ace, task.selection.slot) != (ace, slot):
+            return False
+        s = task.selection
+        return not (task.state == 'recovery' and not task.token
+                    and s.route in ('head_load', 'head_unload')
+                    and self.ace._unit_key(ace) == s.uid)
 
     def _preview_rows(self,action,rows,continuation=None):
         if action not in ACTIONS or not isinstance(rows,list) or not 1<=len(rows)<=16:
@@ -818,6 +884,8 @@ class MaterialBatchRuntime:
             batch=self.tasks[next(iter(continuation.values()))].batch
         accepted=[]
         for s in rows:
+            if not self._same(s):
+                continue
             if continuation is not None:
                 t=self.tasks.get(continuation[(s.ace,s.slot)])
                 if t is None or t.state!='awaiting_parking':
@@ -890,6 +958,7 @@ class MaterialBatchRuntime:
                         if plan.route=='head_unload':
                             line+=' RETRACT_LENGTH=%d'%length
                     moved=True
+                    self._head_refused_before_motion=False
                     self._owns_head_motion=True
                     a.gcode.run_script_from_command(line)
                     motion_end=self.now()
@@ -919,7 +988,7 @@ class MaterialBatchRuntime:
                             t.state='complete' if t.action=='unload' else 'cancelled'
             except Exception as e:
                 if t.state != 'failed':
-                    t.state='recovery' if moved else 'rejected'
+                    t.state='recovery' if moved and not self._head_refused_before_motion else 'rejected'
                     t.detail=str(e)[:200]
             finally:
                 self._owns_head_motion=False

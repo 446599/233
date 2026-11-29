@@ -221,11 +221,19 @@ void U1FilamentOverview::poll_batch() {
             if (alive.expired()) return;
             batch_polling_=false;
             if (generation!=batch_view_generation_ || !batch_progress_) return;
-            if (!error.empty() || !data.is_object() || !data.contains("tasks") || !data["tasks"].is_array()) {
+            if (!error.empty() || !data.is_object() || !data.contains("tasks") ||
+                !data["tasks"].is_array() || data["tasks"].empty()) {
+                batch_awaiting_=false;
+                batch_finished_=false;
+                batch_task_ids_.clear();
+                batch_task_stoppable_.clear();
+                batch_task_index_=0;
                 lv_label_set_text(confirm_target_,"任务状态未确认");
+                lv_label_set_text(confirm_body_,"未取得有效任务状态，请刷新重试。");
+                lv_label_set_text(lv_obj_get_child(confirm_ok_,0),"刷新");
                 lv_obj_set_disabled(confirm_cancel_,true);
                 lv_obj_set_disabled(batch_next_,true);
-                lv_obj_set_disabled(confirm_ok_,true);
+                lv_obj_set_disabled(confirm_ok_,false);
                 return;
             }
             batch_task_ids_.clear();

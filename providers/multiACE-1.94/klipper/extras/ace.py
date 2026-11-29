@@ -1910,10 +1910,15 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         # unload, mismatch guard) and by cmd_ACE_UNLOAD_HEAD (routes the
         # recovery retract to the RIGHT slot despite the missing mapping).
         self._bg_staged = {}
+        # Legacy records have no UID; new records can retain a stable UID.
+        # Link identity itself is always local to this process.
+        self._bg_staged_identity = {}
+        self._bg_staged_uid = {}
         # (ace, slot) pairs of STAGED heads restored after a restart whose
         # feed may still run on the device (the host stop never came):
         # stopped once the unit is connected (_bg_staged_stop_tick).
         self._bg_staged_stop_pending = set()
+        self._bg_staged_stop_inflight = set()
         self._bg_staged_stop_timer = None
         self._bg_staged_stop_deadline = 0.
         # Heads whose LOAD was performed by the background engine (bg swap
@@ -3118,9 +3123,10 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
 
     def cmd_ACE_UNIT_ASSIGN(self, gcmd):
         if self._hub_port_order:
-            raise self._ace_error(gcmd, '[multiACE] ACE numbering is fixed by hub_port_order', 200)
+            raise self._ace_error(gcmd, '[multiACE] ACE numbering is fixed by hub_port_order', 200,
+                                  keep_print=self._is_print_active_or_paused())
         if self._is_actively_printing():
-            raise self._ace_error(gcmd, self._t('msg.unit_assign_printing'), 200)
+            raise self._ace_error(gcmd, self._t('msg.unit_assign_printing'), 200, keep_print=True)
         key = (gcmd.get('KEY', '') or '').strip()
         if not key or self._unit_places is None:
             raise self._ace_error(gcmd, '[multiACE] KEY= required (see the '
@@ -3188,7 +3194,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
 
     def cmd_ACE_UNIT_FORGET(self, gcmd):
         if self._is_actively_printing():
-            raise self._ace_error(gcmd, self._t('msg.unit_assign_printing'), 200)
+            raise self._ace_error(gcmd, self._t('msg.unit_assign_printing'), 200, keep_print=True)
         key = (gcmd.get('KEY', '') or '').strip()
         if not key or self._unit_places is None:
             raise self._ace_error(gcmd, '[multiACE] KEY= required', 200)
@@ -3305,7 +3311,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
 
     def cmd_ACE_SET_DRIVER(self, gcmd):
         if self._is_actively_printing():
-            raise self._ace_error(gcmd, self._t('msg.driver_printing'), 200)
+            raise self._ace_error(gcmd, self._t('msg.driver_printing'), 200, keep_print=True)
         name = (gcmd.get('NAME', '') or '').strip().lower()
         drv = driver_named(name)
         if drv is None:
@@ -3465,6 +3471,8 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 if ni is None:
                     bucket = parked.setdefault(ukey, {}).setdefault(name, {})
                     bucket[str(sub)] = payload
+                    if name == 'bg_staged':
+                        self._bg_staged_stop_pending.discard((oi, payload))
                     changed = True
                     logging.info('[multiACE] %s %s parked: unit %s is not '
                                  'connected (was MMU %d)' % (name, key, ukey, oi))
@@ -3474,6 +3482,9 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 if ni == oi:
                     rebuilt[key] = val
                     continue
+                if name == 'bg_staged' and (oi, payload) in self._bg_staged_stop_pending:
+                    self._bg_staged_stop_pending.discard((oi, payload))
+                    self._bg_staged_stop_pending.add((ni, payload))
                 nk, nv = self._unit_state_join(name, ni, sub, payload)
                 rebuilt[nk] = nv
                 changed = True
@@ -3520,6 +3531,10 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 changed = True
                 if name == 'bg_staged':
                     getattr(self, '_bg_left_empty', set()).add(nk)
+                    if isinstance(ukey, str) and ukey.startswith('uid:'):
+                        self._bg_staged_uid[nk] = ukey
+                    self._bg_staged_stop_pending.add(tuple(nv))
+                    self._schedule_staged_feed_stop()
                 logging.info('[multiACE] %s %s restored: unit %s is back as '
                              'MMU %d' % (name, nk, ukey, idx))
             if changed and saver is not None:
@@ -3805,7 +3820,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         ps = self.printer.lookup_object('print_stats', None)
         st = getattr(ps, 'state', '') if ps is not None else ''
         if st in ('printing', 'paused'):
-            raise self._ace_error(gcmd, self._t('msg.locate_printing'), 200)
+            raise self._ace_error(gcmd, self._t('msg.locate_printing'), 200, keep_print=True)
         if getattr(self, '_locate_busy', False):
             # A second click while the jog runs: a warn line, no popup.
             self.log_warn(self._t('msg.locate_busy'))
@@ -9033,148 +9048,111 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             logging.info('[multiACE] MMU %d comms lost while not printing - '
                          'no pause' % self._raw(idx))
             return
-        self._schedule_comms_pause(idx, _feeds)
+        self._schedule_comms_pause(idx)
 
-    def _schedule_comms_pause(self, idx, feeds_hint):
-        """Schedule the one comms-loss PAUSE for unit idx (feeds_hint = the
-        loaded heads it feeds, for the message). Runs as a reactor timer:
-        waits for the gcode mutex first, so a running command (a swap, the
-        resume choreography) finishes before the PAUSE lands, and drops
-        itself when the unit is back by then. One pause per print
-        (_serial_failed_pause_sent, reset at every print start/resume)."""
-        if not self._serial_failed_pause_sent:
-            self._serial_failed_pause_sent = True
-            def _do_pause(eventtime):
-                # The timer fires NOW, but a running command (a swap) holds
-                # the gcode mutex, and the first run_script below waits for
-                # it - minutes, if the swap is long. The idle reconnect can
-                # succeed meanwhile and the print carries on; a pause issued
-                # after that is stale. So: check before waiting, wait for
-                # the mutex with an empty script (emits nothing), check
-                # again, and only then speak and pause.
-                target = self._comms_pause_target(idx, 'before waiting')
-                if target is None:
-                    return self.reactor.NEVER
-                # A swap or load holds the mutex for minutes; tell the
-                # console the pause is coming, else the loss looks ignored.
-                if self._swap_in_progress or self._loading_heads:
-                    try:
-                        self.log_warn(self._t('msg.ace_comms_pause_deferred',
-                            ace=self._disp(target)))
-                    except Exception:
-                        pass
-                try:
-                    self.gcode.run_script('')
-                except Exception:
-                    pass
-                target = self._comms_pause_target(
-                    target, 'while waiting for the gcode queue')
-                if target is None:
-                    return self.reactor.NEVER
-                # Same display/Fluidd treatment as every other multiACE pause:
-                # Structured exception (id=525 FEEDING, index=active head) +
-                # a single RESPOND for Fluidd (raise_exception_async does NOT
-                # emit a !! line, so no double). No M117 - invisible on the
-                # Snapmaker touchscreen (HW-tested).
-                #
-                # Name the head THIS ACE feeds, not whichever happened to be
-                # active: "ACE 3 comms lost (Head 1)" read like a connection
-                # that did not exist (Head 1 was simply the printing head).
-                feeds = self._comms_loss_feeds(target) or feeds_hint
-                head = sorted(feeds)[0]
-                detail = self._t('msg.pause_ace_comms_lost',
-                                 ace=self._disp(target), head=self._disp(head))
-                try:
-                    self.gcode.run_script(
-                        'RESPOND TYPE=error MSG="%s"' % detail.replace('"', "'"))
-                except Exception:
-                    pass
-                try:
-                    em = self.printer.lookup_object('exception_manager', None)
-                    if em is not None:
-                        em.raise_exception_async(
-                            id=em.list.MODULE_ID_FEEDING, index=head, code=210,
-                            message=detail, oneshot=1, level=2)
-                except Exception:
-                    pass
-                # Mid-swap comms-loss: the toolhead is parked at a swap position,
-                # not the print position. Move it back to the saved print pos
-                # BEFORE the PAUSE so the stock PAUSE saves the PRINT position and
-                # RESUME (incl. the touchscreen Continue) doesn't traverse-ram from
-                # swap-park. Mirrors the swap-recovery pause
-                # (_restore_pos_for_pause / _swap_back_to_orig_for_pause) but via
-                # run_script (this runs in a reactor timer, not a command). The
-                # T-switch + moves are printer kinematics (not ACE), so they work
-                # despite the dead ACE link. Best-effort: any failure (e.g. the
-                # printer MCU is also down) falls through to the plain PAUSE.
-                try:
-                    sp = getattr(self, '_swap_saved_pos', None)
-                    if self._swap_in_progress and sp:
-                        lines = []
-                        if getattr(self, '_swap_switched_head', False):
-                            on = getattr(self, '_swap_orig_ext_name', None)
-                            if on:
-                                oh = (0 if on == 'extruder'
-                                      else int(on.replace('extruder', '') or 0))
-                                lines.append('T%d A0' % oh)
-                        lines += [
-                            'G90',
-                            'G0 Z%.3f F600' % (sp[2] + 3.0),
-                            'G0 Y%.3f F12000' % sp[1],
-                            'G0 X%.3f F12000' % sp[0],
-                            'G0 Z%.3f F600' % (sp[2] + 2.0),
-                            'M400',
-                        ]
-                        self.gcode.run_script('\n'.join(lines))
-                        logging.info(
-                            '[multiACE] comms-loss PAUSE: restored print pos '
-                            'X=%.2f Y=%.2f Z=%.2f before pause (was mid-swap)'
-                            % (sp[0], sp[1], sp[2]))
-                except Exception as pe:
-                    logging.info('[multiACE] comms-loss PAUSE: mid-swap pos '
-                                 'restore failed: %s' % pe)
-                try:
-                    self.gcode.run_script('PAUSE')
-                except Exception as pe:
-                    logging.info('[multiACE] PAUSE call failed: %s' % str(pe))
-                return self.reactor.NEVER
-            try:
-                self.reactor.register_timer(_do_pause, self.reactor.NOW)
-            except Exception:
-                pass
+    def _schedule_comms_pause(self, idx):
+        if self._serial_failed_pause_sent:
+            return
+        self._serial_failed_pause_sent = True
+
+        def pause_if_needed(eventtime):
+            if self._swap_in_progress or self._loading_heads:
+                self.log_warn(self._t('msg.ace_comms_pause_deferred', ace=self._disp(idx)))
+            # A swap or RESUME may finish while this timer waits for the queue.
+            with self.gcode.get_mutex():
+                target = self._comms_pause_target(idx)
+                if target is not None:
+                    self._pause_for_comms_loss(*target)
+                else:
+                    self._serial_failed_pause_sent = False
+            return self.reactor.NEVER
+
+        self.reactor.register_timer(pause_if_needed, self.reactor.NOW)
+
+    def _pause_for_comms_loss(self, target, head):
+        detail = self._t('msg.pause_ace_comms_lost',
+                         ace=self._disp(target), head=self._disp(head))
+        try:
+            self.gcode.run_script_from_command(
+                'RESPOND TYPE=error MSG="%s"' % detail.replace('"', "'"))
+        except Exception:
+            pass
+        try:
+            em = self.printer.lookup_object('exception_manager', None)
+            if em is not None:
+                em.raise_exception_async(
+                    id=em.list.MODULE_ID_FEEDING, index=head, code=210,
+                    message=detail, oneshot=1, level=2)
+        except Exception:
+            pass
+        # Restore the print position before stock PAUSE saves it for RESUME.
+        # The printer kinematics can still move with the ACE offline.
+        try:
+            sp = getattr(self, '_swap_saved_pos', None)
+            if self._swap_in_progress and sp:
+                lines = []
+                if getattr(self, '_swap_switched_head', False):
+                    on = getattr(self, '_swap_orig_ext_name', None)
+                    if on:
+                        oh = (0 if on == 'extruder'
+                              else int(on.replace('extruder', '') or 0))
+                        lines.append('T%d A0' % oh)
+                lines += [
+                    'G90',
+                    'G0 Z%.3f F600' % (sp[2] + 3.0),
+                    'G0 Y%.3f F12000' % sp[1],
+                    'G0 X%.3f F12000' % sp[0],
+                    'G0 Z%.3f F600' % (sp[2] + 2.0),
+                    'M400',
+                ]
+                self.gcode.run_script_from_command('\n'.join(lines))
+                logging.info(
+                    '[multiACE] comms-loss PAUSE: restored print pos '
+                    'X=%.2f Y=%.2f Z=%.2f before pause (was mid-swap)'
+                    % (sp[0], sp[1], sp[2]))
+        except Exception as pe:
+            logging.info('[multiACE] comms-loss PAUSE: mid-swap pos '
+                         'restore failed: %s' % pe)
+        try:
+            self.gcode.run_script_from_command('PAUSE')
+        except Exception as pe:
+            self._serial_failed_pause_sent = False
+            logging.warning('[multiACE] PAUSE call failed: %s', pe)
 
     def _comms_loss_feeds(self, idx):
-        """Loaded heads the unit idx feeds (head_source)."""
-        return [h for h, s in (self._head_source or {}).items()
-                if s and s.get('ace_index') == idx]
+        """Heads drawing from this unit or using it during a transfer."""
+        heads = {h for h, source in self._head_source.items()
+                 if source and source.get('ace_index') == idx and not source.get('load_failed')}
+        bg = self.printer.lookup_object('ace_bg_swap', None)
+        if bg is not None:
+            heads.update(bg.heads_using_unit(idx))
+        # A failed feed in an unused branch still owns its Y. Only a head
+        # that is in use or has filament makes this print depend on that box.
+        uncertain = {h for h, src in self._head_source.items()
+                     if src and src.get('ace_index') == idx and src.get('load_failed')}
+        uncertain.update(h for h, route in self._bg_staged.items()
+                         if route[0] == idx and not self._head_source.get(h))
+        for h in uncertain:
+            if (h in self._loading_heads or h == self._job_active_head()
+                    or self._head_sensor_present(h) is True):
+                heads.add(h)
+        return sorted(heads)
 
-    def _comms_pause_target(self, idx, when):
-        """The unit a scheduled comms-loss pause is for, or None to drop it.
-        idx still down -> idx. idx back -> another unit that gave up its
-        reconnect (failed, not connected, no ladder running) and still feeds
-        a loaded head; its own give-up saw the one-pause latch already set
-        and scheduled nothing. None of those -> drop, log, and release the
-        latch so a later real loss (or a ladder still running) can pause."""
-        if (not self._connected_per_ace.get(idx)
-                or self._serial_failed_per_ace.get(idx, False)):
-            return idx
-        for other in sorted(self._serial_failed_per_ace):
-            if other == idx or not self._serial_failed_per_ace.get(other):
+    def _comms_pause_target(self, idx):
+        if not self._is_actively_printing():
+            return None
+        if not self._connected_per_ace.get(idx) or self._serial_failed_per_ace.get(idx):
+            heads = self._comms_loss_feeds(idx)
+            if heads:
+                return idx, heads[0]
+        # A second unit may have exhausted its reconnect while this timer waited.
+        for other, failed in self._serial_failed_per_ace.items():
+            if (other == idx or not failed or self._connected_per_ace.get(other)
+                    or self._reconnecting_per_ace.get(other)):
                 continue
-            if self._connected_per_ace.get(other):
-                continue
-            if self._reconnecting_per_ace.get(other):
-                continue
-            if not self._comms_loss_feeds(other):
-                continue
-            logging.info('[multiACE] MMU %d comms restored %s, MMU %d still '
-                         'down - pausing for MMU %d'
-                         % (self._raw(idx), when, self._raw(other),
-                            self._raw(other)))
-            return other
-        self._serial_failed_pause_sent = False
-        logging.info('[multiACE] MMU %d comms restored %s - no pause'
-                     % (self._raw(idx), when))
+            heads = self._comms_loss_feeds(other)
+            if heads:
+                return other, heads[0]
         return None
 
     def _reconnect_or_pause(self, idx, err):
@@ -9461,7 +9439,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                                  'pause' % (self._raw(idx),
                                             ','.join(str(self._raw(h))
                                                      for h in sorted(feeds))))
-                    self._schedule_comms_pause(idx, feeds)
+                    self._schedule_comms_pause(idx)
 
     def _on_homing_move_begin(self, hmove):
         self._homing_active = True
@@ -15363,11 +15341,11 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         if self._is_actively_printing():
             raise self._ace_error(
                 gcmd, 'Refusing to release MMU %d while a print is running'
-                      % self._disp(idx), code=205)
+                      % self._disp(idx), code=205, keep_print=True)
         if self._swap_in_progress:
             raise self._ace_error(
                 gcmd, 'Refusing to release MMU %d during a swap'
-                      % self._disp(idx), code=205)
+                      % self._disp(idx), code=205, keep_print=True)
         # A drying cycle we own dies with the flash reboot anyway - end it
         # cleanly so the ownership bookkeeping does not go stale.
         if idx in self._auto_dry_started:
@@ -15429,7 +15407,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         if self._is_actively_printing():
             raise self._ace_error(
                 gcmd, 'Refusing to change the driver of MMU %d while a print '
-                      'is running' % self._disp(idx), code=205)
+                      'is running' % self._disp(idx), code=205, keep_print=True)
         real = os.path.realpath(port)
         ports = [x for x in getattr(self, '_ace2k_ports_cfg', ())
                  if os.path.realpath(x) != real]
@@ -18801,6 +18779,16 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             self._retract(slot, int(redo), self.get_retract_speed(idx),
                           head=head, ace=idx)
 
+    def _bg_staged_serialized(self):
+        data = {}
+        for h, route in (getattr(self, '_bg_staged', {}) or {}).items():
+            row = [int(route[0]), int(route[1])]
+            uid = getattr(self, '_bg_staged_uid', {}).get(h)
+            if isinstance(uid, str) and uid.startswith('uid:'):
+                row.append(uid)
+            data[str(h)] = row
+        return data
+
     def _save_bg_staged(self):
         """Persist the filament STAGED at a toolhead sensor (background
         transport or a bg-load abort after arrival). It has no head_source
@@ -18808,11 +18796,22 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         into a ghost (filament present, nothing recorded) and the resume's
         swap is refused."""
         try:
-            data = {str(h): [int(v[0]), int(v[1])]
-                    for h, v in (getattr(self, '_bg_staged', {}) or {}).items()}
-            self.save_variable(self.VARS_ACE_BG_STAGED, data, write=True)
+            self._save_bg_staged_checked()
         except Exception as e:
             logging.info('[multiACE] bg staged save failed: %s' % e)
+
+    def _save_bg_staged_checked(self):
+        variables = self.save_variables.allVariables
+        missing = object()
+        previous = variables.get(self.VARS_ACE_BG_STAGED, missing)
+        try:
+            self.save_variable(self.VARS_ACE_BG_STAGED, self._bg_staged_serialized(), write=True)
+        except Exception:
+            if previous is missing:
+                variables.pop(self.VARS_ACE_BG_STAGED, None)
+            else:
+                variables[self.VARS_ACE_BG_STAGED] = previous
+            raise
 
     def _restore_bg_staged(self):
         try:
@@ -18827,9 +18826,16 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 h, a, s = int(key), int(val[0]), int(val[1])
             except Exception:
                 continue
-            if not 0 <= h <= 3 or self._head_source.get(h):
+            if not 0 <= h <= 3 or not 0 <= a <= 3 or not 0 <= s <= 3:
+                continue
+            if self._head_source.get(h) and not self._strict_staged_route(a):
                 continue
             self._bg_staged[h] = (a, s)
+            uid = val[2] if len(val) > 2 else None
+            if isinstance(uid, str) and uid.startswith('uid:'):
+                self._bg_staged_uid[h] = uid
+            else:
+                self._bg_staged_uid.pop(h, None)
             self._bg_left_empty.add(h)
             logging.info('[multiACE] Restored STAGED head %d -> MMU %d / '
                          'Slot %d (filament parked at the toolhead sensor)'
@@ -18839,42 +18845,74 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             self._schedule_staged_feed_stop()
 
     def _bg_staged_sweep(self, eventtime):
-        """Drop STAGED records whose toolhead sensor reads free outside a
-        print. Staged filament is parked at the sensor and does not slide
-        back by itself, so a free sensor means it was pulled out by hand;
-        a stale record would refuse the next swap to another slot of the
-        head and skip that swap's unload half. Kept while a print runs or
-        is paused, while a bg op works the head and while the post-restart
-        feed stop is pending (a feed interrupted by the restart can still
-        bring filament to the sensor)."""
-        staged = getattr(self, '_bg_staged', None)
-        if not staged or self._bg_staged_stop_pending:
-            return
+        """Keep ACE2K and unknown records; retain legacy sweep for known drivers."""
         ps = self.printer.lookup_object('print_stats', None)
-        if ps is None:
-            return
-        if ps.get_status(eventtime).get('state') in ('printing', 'paused'):
+        if ps is None or ps.get_status(eventtime).get('state') in ('printing', 'paused'):
             return
         bg = self.printer.lookup_object('ace_bg_swap', None)
         changed = False
-        for h, st in list(staged.items()):
+        for head, route in list(self._bg_staged.items()):
+            if self._strict_staged_route(route[0]):
+                continue
+            if tuple(route) in self._bg_staged_stop_pending:
+                continue
             try:
-                if bg is not None and bg.is_busy(h):
+                if bg is not None and bg.is_busy(head):
                     continue
             except Exception:
                 continue
-            if self._head_sensor_present(h) is not False:
-                continue
-            staged.pop(h, None)
-            self._bg_left_empty.discard(h)
-            changed = True
-            msg = ('[multiACE] head %s: STAGED record MMU %s / Slot %s '
-                   'dropped - toolhead sensor free outside a print'
-                   % (self._disp(h), self._disp(st[0]), self._disp(st[1])))
-            logging.info(msg)
-            self.log_always(msg)
+            if self._head_sensor_present(head) is False:
+                self._bg_staged.pop(head, None)
+                self._bg_left_empty.discard(head)
+                self._bg_staged_identity.pop(head, None)
+                self._bg_staged_uid.pop(head, None)
+                changed = True
         if changed:
             self._save_bg_staged()
+
+    def _strict_staged_route(self, ace):
+        name = getattr(self._protocols.get(ace), 'NAME', '')
+        # Do not treat a not-yet-discovered or unknown device as a legacy one.
+        return name not in ('v1', 'v2', 'cfs')
+
+    def _staged_route_identity_valid(self, head, ace, slot):
+        runtime = self._material_batch
+        saved_uid = getattr(self, '_bg_staged_uid', {}).get(head)
+        if saved_uid:
+            return bool(self._connected_per_ace.get(ace)
+                        and self._unit_key(ace) == saved_uid
+                        and self._serials.get(ace) is not None)
+        previous = self._bg_staged_identity.get(head)
+        if previous is not None:
+            return bool(self._connected_per_ace.get(ace)
+                        and previous == (self._unit_key(ace), self._serials.get(ace))
+                        and previous[0] and previous[1] is not None)
+        attempt = runtime.head_attempt(ace, slot)
+        if attempt is None:
+            return False
+        anchor = runtime.take_staged_park(head, ace, slot)
+        return bool(anchor is not None and anchor.uid == attempt.uid
+                    or runtime._head_recovery_for(ace, slot, attempt.uid))
+
+    def _staged_stop_identity_valid(self, ace, slot):
+        for head, route in self._bg_staged.items():
+            if tuple(route) != (ace, slot):
+                continue
+            previous = self._bg_staged_identity.get(head)
+            saved_uid = getattr(self, '_bg_staged_uid', {}).get(head)
+            if saved_uid:
+                return bool(self._connected_per_ace.get(ace)
+                            and self._unit_key(ace) == saved_uid
+                            and self._serials.get(ace) is not None)
+            if previous is None or not self._connected_per_ace.get(ace):
+                return False
+            key, link = previous
+            if key != self._unit_key(ace):
+                return False
+            # A hardware UID survives reconnect; a port-only identity does not
+            # prove that the same physical unit returned.
+            return bool(key and (key.startswith('uid:') or self._serials.get(ace) is link))
+        return False
 
     def _schedule_staged_feed_stop(self):
         # A restart mid bg-feed leaves the ACE feeding its commanded length
@@ -18888,36 +18926,55 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             self._bg_staged_stop_tick, self.reactor.monotonic() + 1.0)
 
     def _bg_staged_stop_tick(self, eventtime):
-        done = []
         for a, s in list(self._bg_staged_stop_pending):
-            if self._connected_per_ace.get(a, False):
-                done.append((a, s))
-                self.reactor.register_async_callback(
-                    lambda e, a=a, s=s: self._stop_staged_feed(a, s))
-        for pair in done:
-            self._bg_staged_stop_pending.discard(pair)
+            if (self._connected_per_ace.get(a, False)
+                    and (a, s) not in self._bg_staged_stop_inflight
+                    and (not self._strict_staged_route(a)
+                         or self._staged_stop_identity_valid(a, s))):
+                self._bg_staged_stop_inflight.add((a, s))
+                try:
+                    self.reactor.register_async_callback(
+                        lambda e, a=a, s=s: self._stop_staged_feed(a, s))
+                except Exception:
+                    self._bg_staged_stop_inflight.discard((a, s))
+                    logging.exception('[multiACE] failed to schedule staged STOP')
+                    continue
+                if not self._strict_staged_route(a):
+                    # Preserve the legacy driver's original retry/sweep
+                    # behavior; the confirmed-stop hold is ACE2K-specific.
+                    self._bg_staged_stop_pending.discard((a, s))
         if (not self._bg_staged_stop_pending
                 or eventtime >= self._bg_staged_stop_deadline):
+            for a, s in list(self._bg_staged_stop_pending):
+                if not self._strict_staged_route(a):
+                    self._bg_staged_stop_pending.discard((a, s))
             if self._bg_staged_stop_pending:
-                logging.info('[multiACE] staged feed stop: MMU(s) %s never '
-                             'connected within %.0fs - giving up'
+                logging.info('[multiACE] staged feed stop: MMU(s) %s not '
+                             'confirmed within %.0fs - retaining hold'
                              % (sorted(set(a for a, _s in
                                            self._bg_staged_stop_pending)),
                                 BG_STAGED_STOP_WINDOW))
-                self._bg_staged_stop_pending.clear()
             self._bg_staged_stop_timer = None
             return self.reactor.NEVER
         return eventtime + 1.0
 
     def _stop_staged_feed(self, ace_idx, slot):
         try:
+            if (self._strict_staged_route(ace_idx)
+                    and not self._staged_stop_identity_valid(ace_idx, slot)):
+                logging.info('[multiACE] staged STOP skipped: unit identity changed or unknown')
+                return
             ok = self._stop_feeding(slot, idx=ace_idx)
+            if ok:
+                self._bg_staged_stop_pending.discard((ace_idx, slot))
             logging.info('[multiACE] staged feed stop sent to MMU %d slot %d '
                          'after the restart (%s)'
                          % (ace_idx, slot, 'accepted' if ok else 'rejected'))
         except Exception as e:
             logging.info('[multiACE] staged feed stop MMU %d slot %d failed: '
                          '%s' % (ace_idx, slot, e))
+        finally:
+            self._bg_staged_stop_inflight.discard((ace_idx, slot))
 
     def head_is_manual(self, head):
         try:
@@ -20693,6 +20750,8 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         except Exception:
             return
         if cur == 'MANUAL_LOAD':
+            if self._material_batch._owns_head_motion:
+                self._material_batch._head_refused_before_motion = True
             raise self._ace_error(
                 gcmd, self._t('msg.manual_load_running', head=self._disp(head)),
                 code=211)
@@ -20786,6 +20845,8 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         # ACE must not fail (or silently return) because some ACE is absent.
         if self.head_uses_ace(head):
             if ace_index < 0 or not self._ensure_ace_available(ace_index):
+                if self._material_batch._owns_head_motion:
+                    self._material_batch._head_refused_before_motion = True
                 if not self._swap_in_progress and self._is_actively_printing():
                     # A print line (the virtual-tool preload) must not run
                     # on with an unloaded head: pause, resumable.
@@ -20836,13 +20897,20 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         if _staged is not None and self.head_uses_ace(head):
             if int(_staged[0]) == int(ace_index) \
                     and int(_staged[1]) == int(slot):
+                strict_staged = self._strict_staged_route(ace_index)
+                if strict_staged and (ace_index, slot) in self._bg_staged_stop_pending:
+                    raise gcmd.error('[multiACE] STAGED route stop is not confirmed')
+                if strict_staged and not self._staged_route_identity_valid(head, ace_index, slot):
+                    raise gcmd.error('[multiACE] STAGED route identity is unconfirmed; inspect and confirm past Y')
                 staged_park = self._material_batch.take_staged_park(head, ace_index, slot)
-                self._bg_staged.pop(head, None)
-                self._bg_left_empty.discard(head)
-                self._save_bg_staged()
+                if not strict_staged:
+                    self._bg_staged.pop(head, None)
+                    self._bg_left_empty.discard(head)
+                    self._bg_staged_identity.pop(head, None)
+                    self._save_bg_staged()
                 self.log_always(
                     '[multiACE] head %d: continuing the STAGED background '
-                    'load (MMU %d / Slot %d already at the toolhead sensor)'
+                    'load (MMU %d / Slot %d in the path)'
                     % (self._disp(head), self._disp(ace_index),
                        self._disp(slot)))
             else:
@@ -20921,6 +20989,8 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         if self.head_uses_ace(head):
             if ace_index != self._active_device_index:
                 if not self._switch_ace_for_head_target(ace_index):
+                    if self._material_batch._owns_head_motion:
+                        self._material_batch._head_refused_before_motion = True
                     msg = 'Failed to connect to MMU %d' % self._disp(ace_index)
                     if self._swap_in_progress:
                         # The swap around this load reports the failure.
@@ -20935,8 +21005,11 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             # transfer, which reports the real result.
             _gates = self._gate_status_per_ace.get(ace_index)
             _gate = (_gates[slot] if _gates is not None and slot < len(_gates)
-                     else self.gate_status[slot])
+                     else GATE_UNKNOWN if bay_request else self.gate_status[slot])
             if _gate == GATE_EMPTY:
+                if (self._material_batch._owns_head_motion and _gates is not None
+                        and slot < len(_gates) and type(_gate) is int):
+                    self._material_batch._head_refused_before_motion = True
                 self._last_load_ok = False
                 msg = self._t('msg.load_slot_no_filament', ace=self._disp(ace_index), slot=self._disp(slot))
                 if bay_request:
@@ -20965,6 +21038,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                                       code=208, head=head)
 
         module, channel = self.EXTRUDER_MAP[head]
+        head_attempt = self._material_batch.head_attempt(ace_index, slot)
         park_reference = (staged_park if _staged is not None else
                           self._material_batch.capture_load_park(head, ace_index, slot, None))
 
@@ -21117,6 +21191,18 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                         head=self._disp(head), state=_skip_reason),
                 code=206, head=head)
 
+        if _staged is not None and self._strict_staged_route(ace_index):
+            # A silent FEED_AUTO skip or unavailable status is not proof that
+            # an unknown-position strand has reached and loaded the head.
+            try:
+                staged_loaded = (ff is not None
+                                 and ff.config['load_finish'][channel] is True)
+            except (KeyError, IndexError, TypeError, AttributeError):
+                staged_loaded = False
+            if not staged_loaded or self._head_sensor_present(head) is not True:
+                self._last_load_ok = False
+                raise gcmd.error('[multiACE] STAGED load not verified; route remains occupied')
+
         if not self.head_uses_ace(head):
             # Head without ACE (feeder, or manual in any mode): it loaded via
             # the native stock side feeder, NOT an ACE slot. Leave NO ACE
@@ -21154,6 +21240,12 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                     'brand': slot_info.get('brand', 'Generic'),
                 }))
         self._save_head_source()
+        if _staged is not None and self._bg_staged.get(head) == _staged:
+            self._bg_staged.pop(head, None)
+            self._bg_left_empty.discard(head)
+            self._save_bg_staged()
+            self._bg_staged_identity.pop(head, None)
+            self._bg_staged_uid.pop(head, None)
         self._ghost_heads.discard(head)
 
         load_override = self._override_for(ace_index, slot)
@@ -21203,7 +21295,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         self.log_always(self._t('msg.load_head_loaded',
             head=self._disp(head), ace=self._disp(ace_index), slot=self._disp(slot)))
         self._audit_state('LOAD_HEAD', {'head': head, 'ace': ace_index, 'slot': slot})
-        self._material_batch.record_load_park(head, park_reference)
+        self._material_batch.record_load_park(head, park_reference, head_attempt)
 
     cmd_ACE_UNLOAD_HEAD_help = (
         '[multiACE] Unload a toolhead back to its MMU. '
@@ -21264,6 +21356,13 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             selected_source = self._calibration_prepare_unload_source(
                 gcmd, head, requested_ace, requested_slot)
         self._wait_bg_op(head, gcmd)
+        staged_route = getattr(self, '_bg_staged', {}).get(head)
+        if staged_route is not None and self._strict_staged_route(staged_route[0]):
+            # The strand may have moved only a short distance into the Y.
+            # Neither a head sensor nor a normal full-length retract proves
+            # its location. Continue the same load or clear it explicitly.
+            raise gcmd.error('[multiACE] STAGED filament position is unknown; '
+                             'continue its load or inspect and confirm past Y')
         park_selection = None
         try:
             park_selection, retract_override = self._material_batch.head_park_plan(
@@ -21355,6 +21454,8 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
 
             if ace_index != self._active_device_index:
                 if not self._switch_ace_for_head_target(ace_index):
+                    if self._material_batch._owns_head_motion:
+                        self._material_batch._head_refused_before_motion = True
                     msg = ('Failed to connect to MMU %d for unload!'
                            % self._disp(ace_index))
                     if self._swap_in_progress:
@@ -21580,6 +21681,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 self._save_bg_staged()
             self._head_source[head] = None
             self._save_head_source()
+            self._material_batch.record_head_unload(head, park_selection)
             # A verified unload obsoletes any pending bg pick-check state -
             # a stale deficit would make the NEXT (unrelated) load's pick
             # push a pointless extra purge.
@@ -22000,7 +22102,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         if ps is not None and getattr(ps, 'state', '') in ('printing',
                                                             'paused'):
             raise self._ace_error(gcmd, 'tool map cannot change while a '
-                                  'print is running or paused', code=205)
+                                  'print is running or paused', code=205, keep_print=True)
         new_map = dict(self._tool_map)
         if gcmd.get_int('RESET', 0):
             new_map.pop(tool, None)
@@ -23253,18 +23355,86 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         self.dwell(2.0)
         _info('cleanup done: %s' % _snapshot_all())
 
-    cmd_ACE_CLEAR_HEADS_help = '[multiACE] Clear head-to-MMU/slot mapping and display info. Usage: ACE_CLEAR_HEADS [HEAD=0]'
+    cmd_ACE_CLEAR_HEADS_help = ('[multiACE] Clear head mapping. To clear a staged '
+        'route after physically checking the tip is past the Y: ACE_CLEAR_HEADS '
+        'HEAD=0 ACE=0 SLOT=0 SERIAL=uid:... CONFIRM_PAST_Y=1')
+
+    def _clear_confirmed_bg_staged(self, gcmd, head, ace, slot):
+        from .material_batch_runtime import Selection
+        runtime = self._material_batch
+        uid = gcmd.get('SERIAL', None)
+        if (gcmd.get_int('CONFIRM_PAST_Y', 0) != 1
+                or not uid or self._bg_staged.get(head) != (ace, slot)):
+            raise gcmd.error('[multiACE] Confirm exact staged route, UID and tip past Y')
+        staged_uid = self._bg_staged_uid.get(head)
+        identity = self._bg_staged_identity.get(head)
+        if staged_uid is None and identity and identity[0].startswith('uid:'):
+            staged_uid = identity[0]
+        if staged_uid is not None and staged_uid != uid:
+            raise gcmd.error('[multiACE] Staged route belongs to a different unit UID')
+        bg = self.printer.lookup_object('ace_bg_swap', None)
+        if (not runtime._idle() or getattr(self, '_swap_in_progress', False)
+                or head in self._loading_heads or (bg is not None and bg.is_busy(head))
+                or runtime.native.mask(ace) & (1 << slot)
+                or (ace, slot) in self._bg_staged_stop_inflight
+                or self._head_sensor_present(head) is not False):
+            raise gcmd.error('[multiACE] Route must be idle, stopped and head sensor empty')
+        source = self._head_source.get(head)
+        if source and ((source.get('ace_index'), source.get('slot')) != (ace, slot)
+                       or not source.get('load_failed')):
+            raise gcmd.error('[multiACE] Head source conflicts with staged recovery')
+        try:
+            port, link = runtime._identity(ace, slot, uid)
+            selection = Selection(ace, slot, uid, port, link, 'park_reference')
+            runtime._fresh_park_sample(selection, runtime.now(), present=None)
+            if (not runtime._same(selection) or not runtime._idle()
+                    or self._bg_staged.get(head) != (ace, slot)
+                    or self._head_sensor_present(head) is not False
+                    or (ace, slot) in self._bg_staged_stop_inflight
+                    or runtime.native.mask(ace) & (1 << slot)
+                    or head in self._loading_heads
+                    or (bg is not None and bg.is_busy(head))):
+                raise RuntimeError('Route changed during confirmation')
+        except (ValueError, RuntimeError, OSError) as exc:
+            raise gcmd.error(str(exc)) from exc
+        route = self._bg_staged.pop(head)
+        try:
+            self._save_bg_staged_checked()
+        except Exception as exc:
+            self._bg_staged[head] = route
+            raise gcmd.error('[multiACE] Could not save route clearance: %s' % exc) from exc
+        runtime.clear_head_recovery(head, ace, slot, uid)
+        self._bg_staged_stop_pending.discard((ace, slot))
+        self._bg_left_empty.discard(head)
+        runtime._staged_park.pop(head, None)
+        self._bg_staged_identity.pop(head, None)
+        self._bg_staged_uid.pop(head, None)
+
     def cmd_ACE_CLEAR_HEADS(self, gcmd):
         head = gcmd.get_int('HEAD', -1)
+        ace, slot = gcmd.get_int('ACE', None), gcmd.get_int('SLOT', None)
+        if ace is not None or slot is not None or gcmd.get_int('CONFIRM_PAST_Y', 0):
+            if not (0 <= head <= 3 and ace is not None and 0 <= ace <= 3
+                    and slot is not None and 0 <= slot <= 3):
+                raise gcmd.error('[multiACE] Specify HEAD, ACE and SLOT')
+            self._clear_confirmed_bg_staged(gcmd, head, ace, slot)
         if head >= 0:
             if head > 3:
                 raise self._ace_error(gcmd, 'HEAD must be 0-3', code=200)
+            if (head in self._bg_staged
+                    and self._strict_staged_route(self._bg_staged[head][0])):
+                raise gcmd.error('[multiACE] Staged route requires explicit physical confirmation')
             self._head_source[head] = None
             self._clear_filament_display(head)
             self.log_always(self._t('msg.cleared_head_mapping', head=self._disp(head)))
         else:
+            old_sources = self._head_source
             self._head_source = self._new_head_source()
             for h in range(4):
+                if (h in self._bg_staged
+                        and self._strict_staged_route(self._bg_staged[h][0])):
+                    self._head_source[h] = old_sources.get(h)
+                    continue
                 self._clear_filament_display(h)
             self.log_always(self._t('msg.cleared_all_head_mappings'))
         self._save_head_source()

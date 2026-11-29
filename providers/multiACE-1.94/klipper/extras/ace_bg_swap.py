@@ -622,6 +622,11 @@ class AceBgSwap:
         # filament out of the ACE gears.
         return head in self._busy
 
+    def heads_using_unit(self, idx):
+        ops = self._lanes_of_ops()
+        return {head for head in self._busy
+                if any(unit == idx for unit, slot in ops.get(head, ()))}
+
     def lanes_in_use(self):
         """(ace_idx, slot) of every lane a running bg op moves. ace.py lets
         the host act on a lane-concurrent unit while only these lanes hold
@@ -1042,14 +1047,30 @@ class AceBgSwap:
         not only at the op's end, so a Klipper restart mid-feed/grip/prime
         restores the head as STAGED instead of a ghost (filament present,
         nothing recorded, arrival swap refused)."""
-        try:
-            ace._bg_left_empty.add(head)
-            getattr(ace, '_bg_staged', {})[head] = (ace_idx, slot)
-            _sv = getattr(ace, '_save_bg_staged', None)
-            if _sv is not None:
-                _sv()
-        except Exception:
-            pass
+        new = head not in ace._bg_staged
+        if new and ace._strict_staged_route(ace_idx):
+            uid = ace._unit_key(ace_idx)
+            link = ace._serials.get(ace_idx)
+            if not uid or link is None or not ace._connected_per_ace.get(ace_idx):
+                raise RuntimeError('cannot establish staged unit identity')
+            ace._bg_staged_identity[head] = (uid, link)
+            if uid.startswith('uid:'):
+                ace._bg_staged_uid[head] = uid
+        ace._bg_left_empty.add(head)
+        ace._bg_staged[head] = (ace_idx, slot)
+        # Do not start a feed whose ownership cannot survive a restart.
+        if ace._strict_staged_route(ace_idx):
+            try:
+                ace._save_bg_staged_checked()
+            except Exception:
+                if new:
+                    ace._bg_staged.pop(head, None)
+                    ace._bg_left_empty.discard(head)
+                    ace._bg_staged_identity.pop(head, None)
+                    ace._bg_staged_uid.pop(head, None)
+                raise
+        else:
+            ace._save_bg_staged()
 
     def _clear_staged(self, ace, head):
         """Drop the STAGED record: the head is loaded (bookkept with a
@@ -1059,6 +1080,8 @@ class AceBgSwap:
             had = head in getattr(ace, '_bg_staged', {})
             getattr(ace, '_bg_staged', {}).pop(head, None)
             ace._bg_left_empty.discard(head)
+            getattr(ace, '_bg_staged_identity', {}).pop(head, None)
+            getattr(ace, '_bg_staged_uid', {}).pop(head, None)
             if had:
                 _sv = getattr(ace, '_save_bg_staged', None)
                 if _sv is not None:
@@ -2125,7 +2148,11 @@ class AceBgSwap:
         # An unloaded head with filament staged at its toolhead (an earlier
         # transport): the same slot has nothing left to do, another slot
         # must not be fed into the path the staged strand occupies.
-        st = getattr(ace, '_bg_staged', {}).get(head) if un is None else None
+        # A provisional or failed head_source does not supersede a staged
+        # strand, which may still be anywhere in the common tube.
+        st = getattr(ace, '_bg_staged', {}).get(head)
+        if st is not None and un is not None and not ace._strict_staged_route(st[0]):
+            st = None
         if st is not None:
             try:
                 st = (int(st[0]), int(st[1]))
@@ -3375,13 +3402,12 @@ class AceBgSwap:
         if _inh is not None:
             _ident = _inh(head, ace_idx, slot, _ident)
         ace._head_source[head] = _ident
+        # Do not release the staged hold if the loaded source cannot be
+        # persisted. A restart would otherwise forget the strand entirely.
+        ace._save_head_source()
         if park_reference is not None:
             ace._material_batch.remember_loaded_park(head, park_reference)
-        try:
-            ace._save_head_source()
-            ace._ghost_heads.discard(head)
-        except Exception:
-            pass
+        ace._ghost_heads.discard(head)
         # Loaded and recorded: the STAGED record of the feed start is void.
         self._clear_staged(ace, head)
         # Flow is UNVERIFIED: grip/prime ran as stealth moves no sensor can
@@ -3424,6 +3450,15 @@ class AceBgSwap:
         except Exception:
             pass
         st = self._slot_status(ace, ace_idx, slot)
+        staged = getattr(ace, '_bg_staged', {}).get(head)
+        if staged is not None and tuple(staged) != (ace_idx, slot):
+            raise RuntimeError('another filament is staged in this head path')
+        if (staged is not None and ace._strict_staged_route(ace_idx)
+                and not ace._staged_route_identity_valid(head, ace_idx, slot)):
+            raise RuntimeError('staged unit identity is unconfirmed')
+        if (ace._strict_staged_route(ace_idx)
+                and (ace_idx, slot) in getattr(ace, '_bg_staged_stop_pending', set())):
+            raise RuntimeError('staged feed stop is not confirmed')
         try:
             if ace._is_empty_status(st):
                 raise RuntimeError('target slot %d is empty (%s)'
@@ -3487,6 +3522,8 @@ class AceBgSwap:
         # half must find the record (see _mark_staged). Cleared again when
         # nothing moved, or by _load_bookkeeping once the head is loaded.
         self._mark_staged(ace, head, ace_idx, slot)
+        # Only a durably recorded new hold may retain this original anchor.
+        park_runtime.remember_transport_park(head, park_reference)
         # Dwell-fan window 2 (bg twin of the inline bowden-feed window):
         # the feed incl. retries is passive for the head - it just
         # sits docked while the ACE pushes. OFF right after the loop; the
@@ -3524,8 +3561,15 @@ class AceBgSwap:
                 break
             _prev_end = _end
         self._dwell_fan(ace, head, False)
-        if feed_res != 'ok' and not _ever_moved and feed_res != 'partial':
-            # Nothing demonstrably moved: no filament in the path, no record.
+        # A first-attempt stale sensor returns before any command is sent.
+        # It can release only the brand-new hold made by this operation.
+        if (ace._strict_staged_route(ace_idx) and staged is None
+                and feed_res == 'stale' and _attempts == 1 and not _ever_moved):
+            self._clear_staged(ace, head)
+            park_runtime._staged_park.pop(head, None)
+        # Other failures cannot prove that the shared path is empty.
+        if (not ace._strict_staged_route(ace_idx) and feed_res != 'ok'
+                and not _ever_moved and feed_res != 'partial'):
             self._clear_staged(ace, head)
         if feed_res == 'stale':
             self._release_heat(ace, head, heater, pheaters, 'stale latch')

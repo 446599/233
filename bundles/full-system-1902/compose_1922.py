@@ -16,21 +16,21 @@ SCREEN_VERSION = '1.2.0-233.20261129.1922'
 
 def compose(root, previous, output, commit, screen_archive, screen_provenance, *,
             version=VERSION, provider_version=PROVIDER, stage_provider=patch_provider,
-            screen_commit=None):
+            screen_commit=None, screen_version=SCREEN_VERSION):
     screen = json.loads(screen_provenance.read_text())
     expected_screen_commit = screen_commit or commit
     require(screen['integration_commit'] == expected_screen_commit, 'screen integration commit mismatch')
-    verify_screen(screen_archive, screen, SCREEN_VERSION)
+    verify_screen(screen_archive, screen, screen_version)
     compose_park(root, previous, output, commit, version=version,
                  provider_version=provider_version, stage_provider=stage_provider)
     report = json.loads(output.read_text())
 
     old = root / report['screen_archive']
-    new = old.with_name(f'helixscreen-233-{SCREEN_VERSION}.tar.gz')
+    new = old.with_name(f'helixscreen-233-{screen_version}.tar.gz')
     require(not new.exists(), 'screen output already exists')
     shutil.copyfile(screen_archive, new)
     new_archive = str(new.relative_to(root))
-    repin(root, 'helixscreen', report['screen_package_version'], SCREEN_VERSION,
+    repin(root, 'helixscreen', report['screen_package_version'], screen_version,
           report['screen_archive'], new_archive, report['screen_sha256'], screen['sha256'])
     old.unlink()
 
@@ -46,7 +46,7 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, *
     report['unified_web_files'] = sorted(set(report['unified_web_files']).union(web_paths))
     report.update(screen_archive=new_archive, screen_sha256=screen['sha256'],
                   screen_binary_sha256=screen['binary_sha256'],
-                  screen_build_package_version=SCREEN_VERSION, screen_package_version=SCREEN_VERSION,
+                  screen_build_package_version=screen_version, screen_package_version=screen_version,
                   screen_integration_commit=expected_screen_commit,
                   scope='ACE hot flow and tip-form parking compensation, native end-of-motion '
                         'verification, touchscreen material tasks, and live print console.')
