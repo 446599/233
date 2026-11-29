@@ -41,6 +41,7 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance):
     report['runtime_file_sha256'].update({path: sha(root / path) for path in changed})
     report['unified_web_files'] = sorted(set(report['unified_web_files']).union(web_paths))
     report.update(screen_archive=new_archive, screen_sha256=screen['sha256'],
+                  screen_binary_sha256=screen['binary_sha256'],
                   screen_build_package_version=SCREEN_VERSION, screen_package_version=SCREEN_VERSION,
                   screen_integration_commit=commit,
                   scope='ACE hot flow and tip-form parking compensation, native end-of-motion '
