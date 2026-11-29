@@ -148,6 +148,8 @@
       "retract_length": "回抽长度 (mm)",
       "swap_retract_length": "换料回抽长度 (mm)",
       "swap_retract_length_hint": "工具头到 Y 分线器的距离。留空 = 默认 900。0 = 旧版完整回抽。",
+      "auto_bowden_length": "自动识别料管长度",
+      "auto_bowden_length_hint": "ACE2K 从独立支管内的停放点完成进料后，按该槽实测位置退料。缺少实测记录时会阻止自动换料。",
       "debug_logs": "调试日志",
       "per_ace": "单个 MMU 覆盖设置",
       "dryer_temp_override": "烘干温度覆盖",

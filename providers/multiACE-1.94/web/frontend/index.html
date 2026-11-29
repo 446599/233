@@ -2575,6 +2575,11 @@
                  min="0" max="2000" step="1" placeholder="900">
         </div>
         <div class="config-row">
+          <label for="config-auto-bowden">{{ t('ui.config.auto_bowden_length') }}</label>
+          <input id="config-auto-bowden" type="checkbox" v-model="configForm.auto_bowden_length"
+                 :title="t('ui.config.auto_bowden_length_hint')">
+        </div>
+        <div class="config-row">
           <label>{{ t('ui.config.seat_overshoot') }}</label>
           <input type="number" v-model.number="configForm.seat_overshoot_length"
                  min="0" max="100" step="1" placeholder="20">

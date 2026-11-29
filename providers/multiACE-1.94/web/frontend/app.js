@@ -6257,6 +6257,7 @@ createApp({
       retract_length: 1950,
       seat_overshoot_length: '',
       swap_retract_length: '',
+      auto_bowden_length: false,
       swap_purge_length: '',
       dryer_temp: '',
       dryer_duration: '',
@@ -6386,6 +6387,7 @@ createApp({
       configForm.retract_length = num('retract_length');
       configForm.seat_overshoot_length = numOrEmpty(params.seat_overshoot_length);
       configForm.swap_retract_length = numOrEmpty(params.swap_retract_length);
+      configForm.auto_bowden_length = /^(true|yes|on|1)$/i.test(params.auto_bowden_length || '');
       configForm.swap_purge_length = numOrEmpty(params.swap_purge_length);
       configForm.dryer_temp        = numOrEmpty(params.dryer_temp);
       configForm.dryer_duration    = numOrEmpty(params.dryer_duration);
@@ -6427,6 +6429,7 @@ createApp({
         retract_length:     numStr(configForm.retract_length),
         seat_overshoot_length: numStr(configForm.seat_overshoot_length),
         swap_retract_length: numStr(configForm.swap_retract_length),
+        auto_bowden_length: String(configForm.auto_bowden_length),
         dryer_temp:         numStr(configForm.dryer_temp),
         dryer_duration:     numStr(configForm.dryer_duration),
         display_index_base: numStr(configForm.display_index_base),

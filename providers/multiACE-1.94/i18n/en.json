@@ -428,6 +428,8 @@
       "swap_purge_length": "Swap purge length",
       "swap_retract_length": "Swap retract length (mm)",
       "swap_retract_length_hint": "Toolhead → Y-splitter distance. Empty = default 900. 0 = legacy full retract.",
+      "auto_bowden_length": "Automatically measure Bowden length",
+      "auto_bowden_length_hint": "For ACE2K, measure from the lane's parking point to the toolhead on load. Automatic swaps require a measured route.",
       "tipform_add": "Add table",
       "tipform_add_step": "step",
       "tipform_applied": "Applied live - no restart needed.",

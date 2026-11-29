@@ -96,6 +96,7 @@ class MaterialBatchRuntime:
         self._owns_head_motion=False
         self._park_reference=None
         self._loaded_park={}
+        self._staged_park={}
         self._stopped_park={}
         self.thermal_return=None
         self.pending_load_park=None
@@ -114,6 +115,7 @@ class MaterialBatchRuntime:
         self.tickets.clear()
         self._park_reference=None
         self._loaded_park.clear()
+        self._staged_park.clear()
         self._stopped_park.clear()
         self.thermal_return=None
         self.pending_load_park=None
@@ -160,16 +162,24 @@ class MaterialBatchRuntime:
                     or a._loading_heads or a._bg_staged or a._retract_pending
                     or a._calibration_route_occupied())
 
+    def auto_swap_route(self, ace, head, slot):
+        a = self.ace
+        return (a.auto_bowden_length and a._ace_mode == 'multi' and head == slot
+                and a.head_uses_ace(head)
+                and getattr(a._protocols.get(ace), 'NAME', '') == 'ace2k')
+
     def head_park_plan(self,head,requested_ace,requested_slot,override):
         """Resolve the actual source and select its return policy."""
         a=self.ace
-        if (a._ace_mode!='multi' or not a.head_uses_ace(head)
-                or getattr(a,'_swap_in_progress',False)):
+        if a._ace_mode!='multi' or not a.head_uses_ace(head):
             return None,override
         source=a._head_source.get(head)
         staged=a._bg_staged.get(head)
         route=((source.get('ace_index'),source.get('slot'))
                if isinstance(source,dict) else staged)
+        swapping = getattr(a, '_swap_in_progress', False)
+        if swapping and (route is None or not self.auto_swap_route(route[0], head, route[1])):
+            return None, override
         detected=a._head_sensor_present(head)
         if route is None:
             if (detected is False and requested_ace is None
@@ -198,11 +208,13 @@ class MaterialBatchRuntime:
         uid=a._unit_key(ace)
         port,link=self._identity(ace,slot,uid)
         selection=Selection(ace,slot,uid,port,link,'head_unload')
-        if source and self._print_idle() and not override:
+        if source and (swapping or self._print_idle()) and not override:
             captured=self._loaded_park.get(head)
             if (captured is not None and (captured.ace,captured.slot)==(ace,slot)
                     and self._park_link_intact(captured)):
                 return captured,PROBE_MM
+        if swapping:
+            raise RuntimeError('No measured Bowden length for this swap; load the slot from its parking point first')
         length=self._park_length(selection)
         if override not in (0,length):
             raise ValueError('Requested retract length differs from verified ACE park length')
@@ -221,15 +233,27 @@ class MaterialBatchRuntime:
         return (self._same(selection)
                 and (len(gates) <= selection.slot or gates[selection.slot] != 0))
 
-    def capture_load_park(self, head, ace, slot, staged):
+    def take_staged_park(self, head, ace, slot):
+        selection = self._staged_park.pop(head, None)
+        if (selection is not None and (ace, slot) == (selection.ace, selection.slot)
+                and self._park_link_intact(selection)):
+            return selection
+        return None
+
+    def capture_load_park(self, head, ace, slot, staged, *, background=False):
         """Sample at the existing load boundary, before any material moves."""
         self._loaded_park.pop(head, None)
         a = self.ace
-        if (not self._print_idle() or a._swap_in_progress or staged
+        auto = self.auto_swap_route(ace, head, slot)
+        if staged:
+            return self.take_staged_park(head, ace, slot)
+        self._staged_park.pop(head, None)
+        if ((not auto and (background or not self._print_idle() or a._swap_in_progress))
                 or head != slot or not a.head_uses_ace(head)
                 or getattr(a._protocols.get(ace), 'NAME', '') != 'ace2k'
                 or a._head_sensor_present(head) is not False or a._head_source.get(head)
-                or self.native.mask(ace) or a._bg_lanes_on(ace)):
+                or self.native.mask(ace) & (1 << slot)
+                or (not background and a._bg_lanes_on(ace))):
             return None
         uid = a._unit_key(ace)
         previous = self._stopped_park.pop((uid, slot), None)
@@ -258,17 +282,23 @@ class MaterialBatchRuntime:
         selection = self.pending_load_park
         if selection is None or head != selection.slot:
             return
+        if self._park_source_matches(head, selection) and self.ace._head_sensor_present(head) is True:
+            self.pending_load_park = self.sample_load_flow_start(selection)
+
+    def sample_load_flow_start(self, selection):
         try:
-            if (not self._park_source_matches(head, selection)
-                    or self.ace._head_sensor_present(head) is not True):
-                raise RuntimeError('selected head is not seated')
             encoder, _ = self._fresh_park_sample(selection, self.now(), allow_assist=True)
-            self.pending_load_park = replace(selection, flow_start_encoder=encoder)
             logging.info('[multiACE] load before flow check ACE %d slot %d encoder_um=%d',
                          selection.ace, selection.slot, encoder)
+            return replace(selection, flow_start_encoder=encoder)
         except (ValueError, RuntimeError, OSError) as exc:
             logging.warning('[multiACE] no pre-flow encoder for ACE %d slot %d: %s',
                             selection.ace, selection.slot, exc)
+            return None
+
+    def remember_transport_park(self, head, selection):
+        if selection is not None:
+            self._staged_park[head] = selection
 
     def record_load_park(self, head, selection):
         a = self.ace
@@ -284,8 +314,17 @@ class MaterialBatchRuntime:
                 task.state = 'failed'
                 logging.info('[multiACE] cleared load recovery for ACE %d slot %d after verified load',
                              previous.ace + 1, previous.slot + 1)
+        self.remember_loaded_park(head, selection)
+
+    def remember_loaded_park(self, head, selection):
+        self._staged_park.pop(head, None)
         if (selection is not None and selection.flow_start_encoder is not None
                 and self._park_source_matches(head, selection) and self._park_link_intact(selection)):
+            try:
+                encoder_distance_mm(selection.anchor[0], selection.flow_start_encoder)
+            except ValueError as exc:
+                logging.warning('[multiACE] cannot learn Bowden length: %s', exc)
+                return
             self._loaded_park[head] = selection
             logging.info('[multiACE] captured return origin for ACE %d slot %d',
                          selection.ace, selection.slot)
@@ -295,16 +334,34 @@ class MaterialBatchRuntime:
         return ((source.get('ace_index'), source.get('slot')) == (selection.ace, selection.slot)
                 and not source.get('load_failed') and not source.get('gate_empty'))
 
-    def _thermal_route(self, selection, head_has_filament):
+    def _thermal_route(self, selection, head_has_filament, *, background=False):
         slot = selection.slot
-        if (not self._print_idle() or not self._park_link_intact(selection)
+        a = self.ace
+        swapping = (background or a._swap_in_progress) and self.auto_swap_route(selection.ace, slot, slot)
+        if ((not swapping and not self._print_idle()) or not self._park_link_intact(selection)
                 or not self._park_source_matches(slot, selection)
-                or self.ace._head_sensor_present(slot) is not head_has_filament
+                or (head_has_filament is not None
+                    and self.ace._head_sensor_present(slot) is not head_has_filament)
                 or self.native.mask(selection.ace) & (1 << slot)):
             raise RuntimeError('ACE park route or sensor state changed; inspect selected slot')
 
     def start_thermal_return(self, selection):
-        self._thermal_route(selection, True)
+        self.thermal_return = self._begin_thermal_return(selection)
+
+    def background_park_selection(self, head, ace, slot):
+        if not self.auto_swap_route(ace, head, slot):
+            return None
+        selection = self._loaded_park.get(head)
+        if (selection is None or (selection.ace, selection.slot) != (ace, slot)
+                or not self._park_link_intact(selection)):
+            raise RuntimeError('No measured Bowden length for this swap; load the slot from its parking point first')
+        return selection
+
+    def background_park_return(self, selection):
+        return self._begin_thermal_return(selection, background=True)
+
+    def _begin_thermal_return(self, selection, *, background=False):
+        self._thermal_route(selection, True, background=background)
         sample = self._fresh_park_sample(selection, self.now())
         origin, motor = selection.anchor
         flow_start = selection.flow_start_encoder
@@ -322,24 +379,29 @@ class MaterialBatchRuntime:
         if not minimum <= distance <= 5000:
             raise RuntimeError('ACE measured travel cannot safely use the thermal return path')
         park = replace(selection, anchor=(target, motor), flow_start_encoder=None)
-        self.thermal_return = ThermalReturn(park, direction, sample[0])
         logging.info('[multiACE] return ACE %d slot %d flow_start_um=%d loaded_um=%d '
                      'forward_after_flow_start_mm=%.3f target_um=%d',
                      selection.ace, selection.slot, flow_start, sample[0], advance, target)
         self._loaded_park.pop(selection.slot, None)
+        return ThermalReturn(park, direction, sample[0])
 
     @staticmethod
     def _shift_park_target(origin, direction, consumed_mm):
         return ((origin + direction * round(consumed_mm * 1000) + 2**31) % 2**32) - 2**31
 
     def record_tipform_peak(self, head):
-        task = self.thermal_return
+        self._record_return_peak(head, self.thermal_return)
+
+    def record_background_tipform_peak(self, head, task):
+        self._record_return_peak(head, task, background=True)
+
+    def _record_return_peak(self, head, task, *, background=False):
         if task is None or self.ace._head_sensor_present(head) is not True:
             return
         selection = task.selection
         if selection.slot != head:
             raise RuntimeError('ACE park tip form has a different head')
-        self._thermal_route(selection, True)
+        self._thermal_route(selection, True, background=background)
         encoder, _ = self._fresh_park_sample(selection, self.now(), allow_assist=True)
         # Tip-form pulls and retries can refeed the same strand. Count only
         # travel beyond the furthest forward point reached in this return.
@@ -356,6 +418,16 @@ class MaterialBatchRuntime:
     def _thermal_distance(self, task):
         sample = self._fresh_park_sample(task.selection, self.now())
         return (task.direction * encoder_delta_mm(task.selection.anchor[0], sample[0]), sample)
+
+    def background_park_remaining(self, task):
+        self._thermal_route(task.selection, None, background=True)
+        remaining, _ = self._thermal_distance(task)
+        if not 0 < remaining <= 5000:
+            raise RuntimeError('ACE park return position is outside the measured route')
+        return max(0, int(remaining) - 3) if remaining > RETURN_WINDOW_MM else 0
+
+    def verify_background_park(self, task):
+        self._verify_park_endpoint(task, background=True)
 
     def _retract_event(self, selection):
         response = self.ace._tipform_send(selection.ace, {
@@ -464,10 +536,15 @@ class MaterialBatchRuntime:
 
     def verify_thermal_return(self):
         task = self.thermal_return
+        if not task.retract_complete:
+            raise RuntimeError('ACE park return has no verified endpoint')
+        self._verify_park_endpoint(task)
+
+    def _verify_park_endpoint(self, task, *, background=False):
         selection = task.selection
-        self._thermal_route(selection, False)
+        self._thermal_route(selection, False, background=background)
         remaining, sample = self._thermal_distance(task)
-        if not task.retract_complete or not 0 < remaining <= RETURN_WINDOW_MM:
+        if not 0 < remaining <= RETURN_WINDOW_MM:
             raise RuntimeError('ACE park return has no verified endpoint')
         self._stopped_park[selection.uid, selection.slot] = (selection, sample)
         logging.info('[multiACE] parked ACE %d slot %d at %.3f mm from origin',
@@ -858,6 +935,10 @@ class MaterialBatchRuntime:
         for key,(selection,_) in tuple(self._stopped_park.items()):
             if not self._park_link_intact(selection):
                 del self._stopped_park[key]
+        for head, selection in tuple(self._staged_park.items()):
+            if (self.ace._bg_staged.get(head) != (selection.ace, selection.slot)
+                    or not self._park_link_intact(selection)):
+                del self._staged_park[head]
         idle=self._idle()
         own_homing=not idle and self._own_homing()
         for t in tuple(self.tasks.values()):

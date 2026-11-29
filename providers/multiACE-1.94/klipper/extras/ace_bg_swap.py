@@ -2692,6 +2692,9 @@ class AceBgSwap:
         for the caller's failure messaging (past the bulk = treat the
         head as unloaded)."""
         if True:
+            park_runtime = ace._material_batch
+            park_selection = park_runtime.background_park_selection(head, ace_idx, slot)
+            park = None
             # 0. Runout suppression FIRST - the sensor state flip at the end,
             # and any encoder flutter during the pull, must never fire a
             # runout PAUSE for this head mid-print.
@@ -2834,6 +2837,8 @@ class AceBgSwap:
             # (no freewheel) never accumulates bowden slack.
             self._set_state(head, 'PULL')
             self._pull_start_time[head] = self.reactor.monotonic()
+            if park_selection is not None:
+                park = park_runtime.background_park_return(park_selection)
 
             # (the pull table `seq` and `unwind_speed` are built before the
             # heat wait, see above)
@@ -2871,6 +2876,7 @@ class AceBgSwap:
                     self._wait_move(toolhead, pl['end'])
                     pl['end'] = None
                 _ace_ready()
+            park_push_pending = False
             for _ti, tok in enumerate(seq):
                 self._check_docked(toolhead, ext, head)
                 kind = tok[0]
@@ -2935,6 +2941,10 @@ class AceBgSwap:
                 speed = feedrate / 60.
                 net_move += dist
                 if dist < 0.:
+                    if park_push_pending:
+                        _full()
+                        park_runtime.record_background_tipform_peak(head, park)
+                        park_push_pending = False
                     ln = int(round(-dist))
                     if ln < 3:
                         # Cooling-move sized retract (custom tables, e.g.
@@ -2980,6 +2990,7 @@ class AceBgSwap:
                                   'the device - bowden slack accumulating'
                                   % (self._dh(head), ln))
                 else:
+                    park_push_pending = park is not None
                     if not fwd_assist and self._cap(ace, ace_idx,
                                                     'no_freewheel'):
                         # Forward-assist for the purge pushes: stock arms FA
@@ -3012,6 +3023,8 @@ class AceBgSwap:
                              % (head, _ti + 1, len(seq), dist, feedrate,
                                 self.reactor.monotonic() - _pull_t0))
             _full()
+            if park_push_pending:
+                park_runtime.record_background_tipform_peak(head, park)
             if fwd_assist:
                 self._ace_send(ace, ace_idx, {
                     'method': 'stop_feed_assist', 'params': {'index': slot}})
@@ -3041,16 +3054,19 @@ class AceBgSwap:
             # (also override-aware). Was a bug: bg pulled the full retract_length
             # (~1879) even with swap_retract_length=900 -> ~1000mm over-retract.
             self._set_state(head, 'RETRACT')
-            try:
-                _srl = int(ace.get_swap_retract_length(ace_idx, slot))
-            except Exception:
-                _srl = 0
-            try:
-                full = _srl if _srl > 0 else int(
-                    ace.get_retract_length(ace_idx, slot))
-            except Exception:
-                full = 1950
-            rest = max(0, full - int(reclaimed))
+            if park is None:
+                try:
+                    _srl = int(ace.get_swap_retract_length(ace_idx, slot))
+                except Exception:
+                    _srl = 0
+                try:
+                    full = _srl if _srl > 0 else int(
+                        ace.get_retract_length(ace_idx, slot))
+                except Exception:
+                    full = 1950
+                rest = max(0, full - int(reclaimed))
+            else:
+                rest = park_runtime.background_park_remaining(park)
             self._check_docked(toolhead, ext, head)
             # Never send a retract into a still-running rollback: wait idle.
             deadline = self.reactor.monotonic() + 15.0
@@ -3124,7 +3140,9 @@ class AceBgSwap:
                 # reliably it becomes the future V1 gate (log-only for now).
                 self._gpio_diag(head, 'after short retract (expected clear)')
                 # -- rest (committed; _ace_unwind still verifies completion) --
-                rest2 = rest - short
+                rest2 = (rest - short if park is None else
+                         park_runtime.background_park_remaining(park))
+                self._check_docked(toolhead, ext, head)
                 if rest2 > 0:
                     _rk = {'v': False}
                     _rrep = {}
@@ -3172,6 +3190,8 @@ class AceBgSwap:
                         'toolhead still holds filament after the verified '
                         'MMU retract (presence pin) - remnant or stretched '
                         'tail')
+            if park is not None:
+                park_runtime.verify_background_park(park)
             retract_done['v'] = True
 
             # 6. Bookkeeping: mark the head empty through the OFFICIAL paths.
@@ -3322,7 +3342,7 @@ class AceBgSwap:
             self._dwell_fan(ace, head, False)
             self._finish(head)
 
-    def _load_bookkeeping(self, head, ace, ace_idx, slot):
+    def _load_bookkeeping(self, head, ace, ace_idx, slot, park_reference=None):
         """Mark the head loaded through the same fields the inline load
         stamps (head_source shape = filament_feed_ace FEED_ACT_LOAD finish,
         incl. the RFID identity), and set the sensor present via the
@@ -3355,6 +3375,8 @@ class AceBgSwap:
         if _inh is not None:
             _ident = _inh(head, ace_idx, slot, _ident)
         ace._head_source[head] = _ident
+        if park_reference is not None:
+            ace._material_batch.remember_loaded_park(head, park_reference)
         try:
             ace._save_head_source()
             ace._ghost_heads.discard(head)
@@ -3431,6 +3453,9 @@ class AceBgSwap:
             pass
         feed_len = int(ace.get_load_length(ace_idx, slot))
         self._check_docked(toolhead, ext, head)
+        park_runtime = ace._material_batch
+        park_reference = park_runtime.capture_load_park(
+            head, ace_idx, slot, ace._bg_staged.get(head), background=True)
         self._say('head %d: MMU %d slot %d bg feed up to %d mm @%d to the '
                   'toolhead sensor (%s)'
                   % (self._dh(head), self._dh(ace_idx), self._dh(slot),
@@ -3526,6 +3551,7 @@ class AceBgSwap:
                 self._relax_buffer(ace, ace_idx, slot, head)
             raise RuntimeError('feed not confirmed by the device')
 
+        park_runtime.remember_transport_park(head, park_reference)
         if transport_only:
             # Stop at the sensor, exactly the state a pick-abort after
             # arrival leaves behind (lazy cleanup): the arrival swap skips
@@ -3743,6 +3769,9 @@ class AceBgSwap:
                                                  CHOREO_ACCEL)
             self._wait_move(toolhead, _gend)
             gripped = True
+            if park_reference is not None:
+                park_reference = park_runtime.sample_load_flow_start(park_reference)
+            self._check_docked(toolhead, ext, head)
 
             # 4. PRIME through the open dock into the bin (fills the melt
             # zone, proves flow visually - no sensor can measure flow, see
@@ -3882,7 +3911,7 @@ class AceBgSwap:
                              '; the arrival pick tops up the missing '
                              '%d mm' % int(deficit) if deficit > 0.
                              else ' (small blob possible)'))
-                self._load_bookkeeping(head, ace, ace_idx, slot)
+                self._load_bookkeeping(head, ace, ace_idx, slot, park_reference)
                 return
             # Heat/pick abort AFTER a confirmed sensor arrival: LAZY CLEANUP
             # - leave the filament STAGED at the sensor
@@ -3914,7 +3943,7 @@ class AceBgSwap:
             'method': 'stop_feed_assist', 'params': {'index': slot}})
         self._fa_cache_clear(ace, ace_idx, slot)
         self._release_heat(ace, head, heater, pheaters, 'bg load done')
-        self._load_bookkeeping(head, ace, ace_idx, slot)
+        self._load_bookkeeping(head, ace, ace_idx, slot, park_reference)
 
 
 def load_config(config):

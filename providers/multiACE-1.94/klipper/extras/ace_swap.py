@@ -1931,6 +1931,7 @@ class SwapMixin:
                     _src_ace = self._active_device_index
                     _src_slot = head
                 swap_rl = self.get_swap_retract_length(_src_ace, _src_slot)
+                auto_length = self._material_batch.auto_swap_route(_src_ace, head, _src_slot)
                 # Tag the failure BEFORE the exception leaves: the terminal
                 # swap_failed event in the finally reads swap_status, and an
                 # unload that RAISES never reaches the _last_unload_ok check
@@ -1938,7 +1939,12 @@ class SwapMixin:
                 # instead of 'unload_failed' (same gap as the load half). The
                 # re-raise keeps the routing exactly as it was.
                 try:
-                    if swap_rl > 0:
+                    if auto_length:
+                        self.gcode.run_script_from_command(
+                            'ACE_UNLOAD_HEAD HEAD=%d ACE=%d SLOT=%d KEEP_HEAT=%d' % (
+                                head, _src_ace, _src_slot, swap_temp))
+                        logging.info('[multiACE] Swap: unload done (measured Bowden length)')
+                    elif swap_rl > 0:
                         self.gcode.run_script_from_command(
                             'ACE_UNLOAD_HEAD HEAD=%d RETRACT_LENGTH=%d KEEP_HEAT=%d' % (
                                 head, swap_rl, swap_temp))

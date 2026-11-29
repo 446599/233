@@ -1,13 +1,16 @@
 """Exercise behavior at the upstream and 233 integration boundaries."""
 import ast
+from dataclasses import replace
+from importlib import import_module
 import logging
 import os
 from pathlib import Path
 import struct
+import sys
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from compose_1923 import SOURCE
 
@@ -26,6 +29,71 @@ def load_method(filename, name, **namespace):
 
 
 class Provider194Test(unittest.TestCase):
+    def make_bowden_route(self, **settings):
+        package = ModuleType('_provider_194')
+        package.__path__ = [str(SOURCE / 'klipper/extras')]
+        with patch.dict(sys.modules, {package.__name__: package}):
+            runtime = import_module('.material_batch_runtime', package=package.__name__)
+        ace = SimpleNamespace(
+            auto_bowden_length=True, _ace_mode='multi', _swap_in_progress=False,
+            _protocols={0: SimpleNamespace(NAME='ace2k')},
+            _head_source={3: {'ace_index': 0, 'slot': 3}}, _bg_staged={},
+            _unit_key=lambda _: 'uid:test',
+            unload_retry=3,
+            head_uses_ace=lambda _: True, _head_sensor_present=Mock(return_value=True),
+            reactor=SimpleNamespace(monotonic=lambda: 1.0))
+        vars(ace).update(settings)
+        batch = runtime.MaterialBatchRuntime(ace, SimpleNamespace(mask=lambda _: 0))
+        batch._identity = Mock(return_value=('port', object()))
+        batch._park_link_intact = Mock(return_value=True)
+        batch._print_idle = Mock(return_value=False)
+        return batch, runtime.Selection(0, 3, 'uid:test', 'port', object(), 'encoder_unload',
+                                        anchor=(1377367, 0), flow_start_encoder=2938630)
+
+    def test_automatic_swap_uses_current_encoder_after_cold_pull_and_probe(self):
+        for sign in (1, -1):
+            with self.subTest(encoder_direction=sign):
+                batch, selection = self.make_bowden_route()
+                selection = replace(selection, anchor=(sign * 1377367, 0),
+                                    flow_start_encoder=sign * 2938630)
+                batch._fresh_park_sample = Mock(side_effect=[
+                    (sign * 3038630, 10), (sign * 2998630, 20),
+                    (sign * 2848630, 30), (sign * 1481367, 40)])
+                batch.remember_loaded_park(3, selection)
+                task = batch.background_park_return(batch.background_park_selection(3, 0, 3))
+                self.assertEqual(batch.background_park_remaining(task), 1518)
+                self.assertEqual(batch.background_park_remaining(task), 1368)
+                batch.ace._head_sensor_present.return_value = False
+                batch.verify_background_park(task)
+                self.assertIn((selection.uid, 3), batch._stopped_park)
+
+    def test_automatic_swap_requires_verified_parking_before_next_load(self):
+        batch, selection = self.make_bowden_route()
+        batch._fresh_park_sample = Mock(return_value=(2938630, 10))
+        batch.remember_loaded_park(3, selection)
+        task = batch.background_park_return(batch.background_park_selection(3, 0, 3))
+        with self.assertRaisesRegex(RuntimeError, 'sensor state changed'):
+            batch.verify_background_park(task)
+        batch.ace._head_sensor_present.return_value = False
+        batch._fresh_park_sample.return_value = (2038630, 20)
+        with self.assertRaisesRegex(RuntimeError, 'no verified endpoint'):
+            batch.verify_background_park(task)
+
+    def test_automatic_swap_refuses_unmeasured_or_changed_route(self):
+        batch, selection = self.make_bowden_route(_swap_in_progress=True)
+        with self.assertRaisesRegex(RuntimeError, 'No measured Bowden length'):
+            batch.background_park_selection(3, 0, 3)
+        with self.assertRaisesRegex(RuntimeError, 'No measured Bowden length'):
+            batch.head_park_plan(3, 0, 3, 0)
+        batch.remember_loaded_park(3, selection)
+        self.assertEqual(batch.head_park_plan(3, 0, 3, 0), (selection, 150))
+        batch._park_link_intact.return_value = False
+        with self.assertRaisesRegex(RuntimeError, 'No measured Bowden length'):
+            batch.background_park_selection(3, 0, 3)
+        batch.ace.auto_bowden_length = False
+        self.assertIsNone(batch.background_park_selection(3, 0, 3))
+        self.assertEqual(batch.head_park_plan(3, 0, 3, 900), (None, 900))
+
     def test_confirmed_load_keeps_stock_preload_but_clears_completion_flag(self):
         method = engine_method('ace.py', '_cmd_ACE_LOAD_HEAD_body')
         reset = next(node for node in ast.walk(method) if isinstance(node, ast.Try)

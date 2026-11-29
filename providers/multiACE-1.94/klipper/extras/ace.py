@@ -891,6 +891,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         self.swap_default_temp = config.getint('swap_default_temp', 250, minval=180, maxval=300)
 
         self.swap_retract_length = config.getint('swap_retract_length', 0, minval=0, maxval=2000)
+        self.auto_bowden_length = config.getboolean('auto_bowden_length', False)
 
         # Deliberately not in the shipped ace.cfg: the per-swap ANTI_OOZE
         # stamp is the mechanism, this is only the silent BASE for unstamped
@@ -20831,9 +20832,11 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             self._last_load_ok = False
             raise gcmd.error('[multiACE] Head is already loaded from a different bay')
         _staged = getattr(self, '_bg_staged', {}).get(head)
+        staged_park = None
         if _staged is not None and self.head_uses_ace(head):
             if int(_staged[0]) == int(ace_index) \
                     and int(_staged[1]) == int(slot):
+                staged_park = self._material_batch.take_staged_park(head, ace_index, slot)
                 self._bg_staged.pop(head, None)
                 self._bg_left_empty.discard(head)
                 self._save_bg_staged()
@@ -20962,8 +20965,8 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                                       code=208, head=head)
 
         module, channel = self.EXTRUDER_MAP[head]
-        park_reference = self._material_batch.capture_load_park(
-            head, ace_index, slot, _staged)
+        park_reference = (staged_park if _staged is not None else
+                          self._material_batch.capture_load_park(head, ace_index, slot, None))
 
         # Provisional pre-load stamp (routing only) - the inherit keeps the
         # lane's previous identity riding along, so the FINAL stamp after
@@ -24601,6 +24604,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             'spoollink_agent': bool(self._spoollink_agent_present()),
             'quad_first': bool(getattr(self, 'quad_first', False)),
             'swap_phase': self._swap_phase,
+            'auto_bowden_length': self.auto_bowden_length,
             'last_swap_result': self._last_swap_result,
             'event_seq': self._event_seq,
             # str keys: 1.4's status encoder rejects non-str dict keys
