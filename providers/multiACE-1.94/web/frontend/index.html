@@ -197,7 +197,7 @@
                  (that is how the user thinks about it) and mapped to the head
                  this slot actually feeds. -->
             <button class="panel-btn warn"
-                    @click="unloadSlot(panelAce.idx, slot.idx)"
+                    @click="unloadHead(panelSlotHeadLoaded(panelAce.idx, slot.idx), {ACE: panelAce.idx, SLOT: slot.idx})"
                     :disabled="isPrinting || panelSlotHeadLoaded(panelAce.idx, slot.idx) === null"
                     :title="isPrinting ? t('ui.dashboard.blocked_printing') : ''">{{
                 t('ui.dashboard.unload') }}</button>

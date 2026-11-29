@@ -24373,10 +24373,10 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 # filled) and its free display name ('' = none).
                 'unit_place':   self._unit_place_of_idx.get(i, i),
                 'unit_name':    self._unit_name(i),
-                # D11: the unit key filed at this place and whether a
-                # unit is on the bus for it (False = 'absent:' or 'free:').
+                # Keep presence in sync with the Devices view even while
+                # the canonical index and its saved key are retained.
                 'unit_key':     self._unit_key(i),
-                'unit_present': self._unit_is_real(i),
+                'unit_present': self._unit_device_present(i),
                 'unit_removed': self._unit_key(i) in self._unit_excluded,
                 # Model + firmware from the connect handshake (get_info) -
                 # captured in _ace_models since ever, now surfaced so the

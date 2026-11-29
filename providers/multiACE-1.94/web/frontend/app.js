@@ -2447,19 +2447,15 @@ createApp({
         th.filament_at_extruder === false &&
         !toolheadOps.value[th.idx]);
     }
-    function unloadSlot(aceIdx, slotIdx) {
-      if (_blockIfPrinting()) return;
-      const head = panelSlotHeadLoaded(aceIdx, slotIdx);
-      if (head === null) return;
-      if (!_confirmCmd("ui.confirm.unload_head", {head: dispIdx(head)})) return;
-      run("ACE_UNLOAD_HEAD", {HEAD: head, ACE: aceIdx, SLOT: slotIdx});
-    }
-    function unloadHead(idx) {
-      if (_blockIfPrinting()) return;
+    function unloadHead(idx, source = null) {
+      if (idx === null || _blockIfPrinting()) return;
       const th = (state.toolheads || []).find(x => Number(x.idx) === Number(idx));
-      if (th && (th.manual || th.feeder)) return unloadHeadStaged(idx);
+      if (th && (th.manual || th.feeder)) {
+        if (source === null) return unloadHeadStaged(idx);
+        return;
+      }
       if (!_confirmCmd("ui.confirm.unload_head", {head: dispIdx(idx)})) return;
-      run("ACE_UNLOAD_HEAD", {HEAD: idx});
+      run("ACE_UNLOAD_HEAD", {HEAD: idx, ...source});
     }
     // Feeder/manual head: the touchscreen's unload has a "manual
     // intervention" stop between heating and the tip-pull, because the
@@ -10416,7 +10412,7 @@ createApp({
       calibrationClearUndo,
       calibrationVerifyConfigured, calibrationAction, calibrationApply,
       calibrationVerifyValues,
-      panelMode, panelAce, panelAceIdx, unloadSlot, panelPages, panelPage, panelPageId, panelFeederHeads, setPanelPage,
+      panelMode, panelAce, panelAceIdx, panelPages, panelPage, panelPageId, panelFeederHeads, setPanelPage,
       panelSlotHeadLoaded, panelSlotActive, panelSlotLabel, panelSlotOp,
       panelMini, fullUiHref, uiTheme, uiThemeChoice, uiLight, setUiTheme, spoolPct, gaugeColor, thSettingsOpen, slotGaugePct, slotGaugeLabel, headGaugePct, headGaugeText,
       slotTitle, switchAce, loadSlot, slotIsEmpty, aceFlashEngine, aceHasDryer, aceHasDecoder, loadFeederHead, slotLoadedInHead, loadAll, unloadHead, unloadAll, cancelUnloadAll, anyUnloading, setHeadManual, setHeadFeeder, setHeadAce, headToggle, headSelect, aceOptionsForHead, headAceOf, aceProtoTitle, unitDriverLabel, assignUnit, forgetUnit, renameUnit, locateUnit, devNameValue, devNameInput, devNameCommit, deviceStatus, deviceDriver, driverOnlyActive, driverToggle, driverNote, driversRestartNeeded, perAceCount, aceCfwTitle, visibleAces, unwiredAces, gridAces, openHeadPicker, isToolheadOccupied, slotHeadHasNoAce, needsReload, toolheadOps, bgEnabledFor, multiBgPossible, setBgHead, bgMode, setBgMode, setPickupCleaning, setConfirmCommands, setRememberFilament, setPaSync, setAutoDry, autoDryValue, autoDryInput, autoDryCommit, autoDryPairInvalid, autoDryFieldError, autoDryEnable, autoDrySetMaster, autoDryMasters, spoolmanUrl, spoolmanBusy, spoolmanStatusText, saveSpoolmanUrl, setSpoolmanAuto, spoolmanSync,

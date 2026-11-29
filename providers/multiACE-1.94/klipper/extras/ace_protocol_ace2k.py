@@ -1243,12 +1243,13 @@ class Ace2kLink(object):
         elif name == 'ace2k_lane_counters':
             raw = bytes(bytearray(vals.get('encoder_um', b'')))
             fg = bytes(bytearray(vals.get('fg', b'')))
-            self._evidence_enc = ((now, list(struct.unpack('<4i', raw))) if len(raw) == 16 else None)
             self._fg = ((now, list(struct.unpack('<4I', fg))) if len(fg) == 16 else None)
             if len(raw) >= 16:
                 self._enc = (now, [
                     int.from_bytes(raw[4 * i:4 * i + 4], 'little',
                                    signed=True) for i in range(4)])
+            # Native return checks require exactly four current readings.
+            self._evidence_enc = self._enc if len(raw) == 16 else None
         elif name == 'ace2k_rfid_state':
             st = list(bytearray(vals.get('state', b'')))[:4]
             self._rfid = (now, st)
