@@ -5,6 +5,7 @@ driver's request, event and cancellation paths. This file is deliberately not
 installed into the printer or registered as a G-code command.
 """
 from math import isfinite
+import logging
 import struct
 
 from .native_eject_contract import fresh_sample, native_start_fields, outcome, start_gate, terminal_event
@@ -27,6 +28,12 @@ def start_once(link, fields, pack_block, timeout=0.5):
     if written != len(frame):
         raise IOError('partial native UNLOAD start frame')
     answer, heard = link._wait('ace2k_feed_start_response', seq, timeout)
+    if answer is None and heard in (None, link.seq):
+        # The empty Klipper block acknowledges the transport only. The named
+        # response can arrive in the next read on the same RS485 connection.
+        logging.info('[multiACE] native UNLOAD lane=%s seq=%s waiting for named response (transport ACK=%s)',
+                     fields['lane'], fields['seq'], heard)
+        answer, heard = link._wait('ace2k_feed_start_response', seq, timeout)
     if answer is None and heard is not None and heard != link.seq:
         link.seq = heard
     return answer
@@ -112,6 +119,8 @@ class NativeUnloadWire:
             try:
                 reply = start_once(self.link, fields, self.pack_block)
             except Exception as start_error:
+                logging.warning('[multiACE] native UNLOAD lane=%d seq=%d write/response error: %s',
+                                lane, self.op.seq, start_error)
                 self.link._lane_seq[lane] = self.op.seq
                 self.state = 'uncertain'
                 try:
@@ -119,12 +128,27 @@ class NativeUnloadWire:
                 except Exception as stop_error:
                     raise RuntimeError('UNLOAD start and STOP both unconfirmed: %s' % stop_error) from start_error
                 raise
+            if reply is None:
+                # A full frame was written once. The MCU's own fresh report
+                # can establish that this exact operation is already running.
+                feed = self.link._feed
+                if self._same_link() and self.route_valid() and feed and feed[0] > self.start_at:
+                    modes, seqs = feed[1].get('mode', ()), feed[1].get('seq', ())
+                    if (len(modes) == len(seqs) == 4 and modes[lane] == 3
+                            and seqs[lane] == self.op.seq):
+                        self.link._lane_seq[lane] = self.op.seq
+                        self.state = 'running'
+                        logging.info('[multiACE] native UNLOAD lane=%d seq=%d confirmed by MCU feed state',
+                                     lane, self.op.seq)
+                        return 'started'
             if (not isinstance(reply, dict) or type(reply.get('lane')) is not int
                     or reply['lane'] != lane
                     or type(reply.get('accepted')) is not int
                     or reply['accepted'] not in (0, 1)):
                 self.link._lane_seq[lane] = self.op.seq
                 self.state = 'uncertain'
+                logging.warning('[multiACE] native UNLOAD lane=%d seq=%d incomplete start response %r; issuing STOP',
+                                lane, self.op.seq, reply)
                 self._stop()
                 return 'unconfirmed'
             if reply['accepted'] == 0:

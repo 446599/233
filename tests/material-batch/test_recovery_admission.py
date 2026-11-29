@@ -189,6 +189,37 @@ class RecoveryAdmissionTests(unittest.TestCase):
         self.assertEqual(link._in_use_sent[1], 12)
         self.assertEqual(link._native_exit.mask(), 8)
 
+    def test_split_start_response_and_fresh_unload_report_never_repeat_start(self):
+        wire_module = importlib.import_module("batchprod.native_unload_wire")
+        fixture_path = BUNDLE_TESTS / "test_native_unload_wire.py"
+        wire_spec = importlib.util.spec_from_file_location("wire_fixture", fixture_path)
+        wire_fixture = importlib.util.module_from_spec(wire_spec)
+        with unittest.mock.patch.object(sys, "path", sys.path + [str(ROOT / "bundles/multiace-190")]):
+            wire_spec.loader.exec_module(wire_fixture)
+        for proof in ("response", "matching", "other_seq", "other_mode", "stale"):
+            with self.subTest(proof=proof):
+                f = wire_fixture.NativeUnloadWireTest()
+                f.setUp()
+                op = importlib.import_module("batchprod.native_eject_contract").Operation(**vars(f.op))
+                wire = wire_module.NativeUnloadWire(f.link, op, f.guard, f.pack_block)
+                reports = iter([(None,1), ({"lane":2,"accepted":1},None)])
+                def wait(*args):
+                    if proof == "response":
+                        return next(reports)
+                    f.link._feed = (12.0 if proof == "stale" else 12.15,
+                                    {"mode":[0,0,2 if proof=="other_mode" else 3,0],
+                                     "seq":[0,0,18 if proof=="other_seq" else 17,0]})
+                    return None, 1
+                f.link._wait.side_effect = wait
+                result = wire.start(f.a, f.b, **f.kw)
+                f.link._raw.write.assert_called_once()
+                if proof in ("response", "matching"):
+                    self.assertEqual(result, "started")
+                    f.link._send.assert_not_called()
+                else:
+                    self.assertEqual(result, "unconfirmed")
+                    f.link._send.assert_called_once_with("ace2k_feed_stop", lane=2)
+
     def test_released_native_route_requires_original_staged_owner_and_empty_head(self):
         self.missing_loaded_route()
         host = importlib.import_module("batchprod.host_native_exit")

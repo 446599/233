@@ -239,7 +239,10 @@ class HostNativeExit:
                 state=='preparing' and j.claim.state!='reserved'):
             j.state=state
             return
-        self._recover(j,'native exit '+str(state),stop=state not in ('stopped','recovery'))
+        detail = d.get('reason') or (d.get('event') or {}).get('kind')
+        reason = 'native exit '+str(state)
+        self._recover(j,reason if detail is None else reason+' ('+str(detail)+')',
+                      stop=state not in ('stopped','recovery'))
 
     def tick(self,eventtime):
         for j in tuple(self.jobs.values()):
