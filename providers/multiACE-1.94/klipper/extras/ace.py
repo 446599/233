@@ -20992,12 +20992,16 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                         channel, len(ff.channel_state)))
             else:
                 prev_state = ff.channel_state[channel]
-                ff.channel_state[channel] = 'inited'
+                # FEED_AUTO already accepts preload_finish. Keep it for an
+                # independently sampled parked route so stock preheats during
+                # the Bowden feed. Other states still need the normal reset.
+                if park_reference is None or prev_state != 'preload_finish':
+                    ff.channel_state[channel] = 'inited'
                 if 'load_finish' in ff.config:
                     ff.config['load_finish'][channel] = False
                 logging.info(
-                    '[multiACE] channel_state reset: %s ch=%d prev=%s -> inited, load_finish=False' % (
-                        ff_module, channel, prev_state))
+                    '[multiACE] channel_state reset: %s ch=%d prev=%s -> %s, load_finish=False',
+                    ff_module, channel, prev_state, ff.channel_state[channel])
         except Exception as e:
             logging.info('[multiACE] channel_state reset error: %s' % e)
 

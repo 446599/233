@@ -2721,6 +2721,7 @@ class FilamentFeed:
                 self.manual_feeding[ch] = False
                 self.channel_error_state[ch] = FEED_STA_NONE
                 if stage == FEED_UNLOAD_STAGE_PREPARE:
+                    preheat_head = None
                     try:
 
                         self._set_channel_state(ch, FEED_STA_UNLOAD_PREPARE, True)
@@ -2751,6 +2752,21 @@ class FilamentFeed:
                         except:
                             self.channel_error[ch] = FEED_ERR_MOVE_HOME
                             raise
+
+                        thermal_return = (self.ace._material_batch.thermal_return
+                                          if self.ace is not None else None)
+                        if (thermal_return is not None and not self.ace._swap_in_progress
+                                and thermal_return.selection.slot == self.filament_ch[ch]):
+                            # Preheat the confirmed physical head while it is
+                            # picked and moved to the chute. M109 still gates
+                            # tip forming at the original temperature.
+                            preheat_head = self.filament_ch[ch]
+                            try:
+                                self.gcode.run_script_from_command(
+                                    "M104 S%d T%d A0\r\n" % (filament_unload_temp, preheat_head))
+                            except Exception:
+                                self.channel_error[ch] = FEED_ERR_HEAT
+                                raise
 
                         try:
                             self._set_channel_state(ch, FEED_STA_UNLOAD_PICKING)
@@ -2788,6 +2804,14 @@ class FilamentFeed:
                         self._set_channel_state(ch, FEED_STA_UNLOAD_HEAT_FINISH)
 
                     except:
+                        if preheat_head is not None:
+                            # Picking can fail with a different head still
+                            # active. Turn off only the heater we started.
+                            try:
+                                self.gcode.run_script_from_command(
+                                    "M104 S0 T%d A0\r\n" % preheat_head)
+                            except Exception:
+                                logging.exception("[feed][unload] could not cancel preheat")
                         self.toolhead.wait_moves()
                         self.channel_error_state[ch] = self.channel_state[ch]
                         if self.channel_error[ch] == FEED_OK:

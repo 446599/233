@@ -14,6 +14,12 @@ UPSTREAM_COMMIT = 'a23fa7d8ce1277b9d69ebb572dcb8061f692c8f2'
 SCREEN_COMMIT = '94b4de857f8650773a043b44d05b7eb4a0116bb1'
 SCREEN_SHA256 = 'ef8c40720dcfb8a1e3de38b782c7b6632c9878f864a1e8b7242aca32b7aa0019'
 ACTIVATION_HOOK = 'usr/local/share/multiace/common.sh'
+PROFILES = {
+    '1923': (VERSION, PROVIDER,
+             'MultiACE 1.94 merged with the 233 ACE2K motion, parking and Hub adaptations.'),
+    '1924': ('2.1.2-233-1902.24', '1.94-233.20261129-paxx.24',
+             'Overlap nozzle preheating with verified ACE2K load and unload preparation.'),
+}
 
 
 def support_provider_194(hook):
@@ -33,10 +39,11 @@ def stage_provider(provider):
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo', '.DS_Store'))
 
 
-def compose(root, previous, output, commit, screen_archive, screen_provenance):
+def compose(root, previous, output, commit, screen_archive, screen_provenance, profile='1923'):
+    version, provider, scope = PROFILES[profile]
     require(sha(screen_archive) == SCREEN_SHA256, 'expected the deployed 1902.22 screen archive')
     compose_system(root, previous, output, commit, screen_archive, screen_provenance,
-                   version=VERSION, provider_version=PROVIDER, stage_provider=stage_provider,
+                   version=version, provider_version=provider, stage_provider=stage_provider,
                    screen_commit=SCREEN_COMMIT)
     report = json.loads(output.read_text())
     hook = root / ACTIVATION_HOOK
@@ -48,7 +55,7 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance):
         report['route_file_sha256'][path] = sha(SOURCE / path)
     report.update(upstream_commit=UPSTREAM_COMMIT,
                   web_sha256=report['route_file_sha256']['web/backend/main.py'],
-                  scope='MultiACE 1.94 merged with the 233 ACE2K motion, parking and Hub adaptations.')
+                  scope=scope)
     output.write_text(json.dumps(report, indent=2) + '\n')
 
 
@@ -59,4 +66,5 @@ if __name__ == '__main__':
     parser.add_argument('commit')
     for name in ('screen_archive', 'screen_provenance'):
         parser.add_argument(name, type=Path)
+    parser.add_argument('--profile', choices=PROFILES, default='1923')
     compose(**vars(parser.parse_args()))

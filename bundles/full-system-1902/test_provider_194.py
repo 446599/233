@@ -7,6 +7,7 @@ import struct
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock
 
 from compose_1923 import SOURCE
 
@@ -25,6 +26,69 @@ def load_method(filename, name, **namespace):
 
 
 class Provider194Test(unittest.TestCase):
+    def test_confirmed_load_keeps_stock_preload_but_clears_completion_flag(self):
+        method = engine_method('ace.py', '_cmd_ACE_LOAD_HEAD_body')
+        reset = next(node for node in ast.walk(method) if isinstance(node, ast.Try)
+                     and any(isinstance(child, ast.Assign) and
+                             any(isinstance(var, ast.Name) and var.id == 'prev_state'
+                                 for var in child.targets)
+                             for child in ast.walk(node)))
+        code = compile(ast.Module(body=[reset], type_ignores=[]), 'ace.py', 'exec')
+        for old, reference, expected in (
+                ('preload_finish', object(), 'preload_finish'),
+                ('preload_finish', None, 'inited'),
+                ('load_finish', object(), 'inited')):
+            with self.subTest(state=old, measured=reference is not None):
+                feed = SimpleNamespace(channel_state=[old], config={'load_finish': [True]})
+                ace = SimpleNamespace(printer=SimpleNamespace(lookup_object=lambda *args: feed))
+                exec(code, dict(self=ace, channel=0, ff_module='filament_feed left',
+                                park_reference=reference, logging=logging))
+                self.assertEqual(feed.channel_state, [expected])
+                self.assertEqual(feed.config['load_finish'], [False])
+
+    def run_unload_prepare(self, slot, *, swap=False, failed_move=None):
+        method = engine_method('filament_feed_ace.py', '_do_feed')
+        stage = next(node for node in ast.walk(method) if isinstance(node, ast.If)
+                     and ast.unparse(node.test) == 'stage == FEED_UNLOAD_STAGE_PREPARE')
+        code = compile(ast.Module(body=stage.body, type_ignores=[]),
+                       'filament_feed_ace.py', 'exec')
+        commands = []
+        def run(command):
+            command = command.strip()
+            commands.append(command)
+            if command == failed_move:
+                raise RuntimeError('toolhead movement failed')
+        thermal_return = None if slot is None else SimpleNamespace(selection=SimpleNamespace(slot=slot))
+        ace = SimpleNamespace(_material_batch=SimpleNamespace(thermal_return=thermal_return),
+                              _swap_in_progress=swap)
+        feed = SimpleNamespace(ace=ace, filament_ch=[2], gcode=SimpleNamespace(run_script_from_command=run),
+                               channel_state=['inited'], channel_error=['ok'],
+                               channel_error_state=[None], toolhead=Mock(),
+                               _set_channel_state=Mock(), _check_homing_xy=lambda: False)
+        constants = dict(ch=0, filament_unload_temp=245, logging=logging,
+                         FEED_OK='ok', FEED_SWAP_PRECOOL_TEMP=0)
+        for name in ('PREPARE', 'HOMING', 'PICKING', 'HEATING', 'HEAT_FINISH', 'FAIL'):
+            constants['FEED_STA_UNLOAD_' + name] = name
+        for name in ('MOVE_HOME', 'MOVE_SWITCH', 'MOVE', 'HEAT'):
+            constants['FEED_ERR_' + name] = name
+        if failed_move is not None:
+            with self.assertRaisesRegex(RuntimeError, 'movement failed'):
+                exec(code, dict(constants, self=feed))
+        else:
+            exec(code, dict(constants, self=feed))
+        return commands
+
+    def test_unload_preheat_targets_only_the_confirmed_head_and_keeps_the_wait(self):
+        original = ['G28 X Y', 'T2 A0', 'MOVE_TO_DISCARD_FILAMENT_POSITION', 'M109 S245']
+        self.assertEqual(self.run_unload_prepare(2), [original[0], 'M104 S245 T2 A0', *original[1:]])
+        for slot, swap in ((None, False), (1, False), (2, True)):
+            with self.subTest(slot=slot, swap=swap):
+                self.assertEqual(self.run_unload_prepare(slot, swap=swap), original)
+
+    def test_unload_preheat_turns_off_the_target_if_tool_pick_fails(self):
+        self.assertEqual(self.run_unload_prepare(2, failed_move='T2 A0'),
+                         ['G28 X Y', 'M104 S245 T2 A0', 'T2 A0', 'M104 S0 T2 A0'])
+
     def test_unmeasured_retract_reports_failure_for_its_own_operation(self):
         verify = load_method('filament_feed_ace.py', '_unit_retract_short', logging=logging)
         report = {'running': False, 'kind': 'retract', 'slot': 2, 'seq': 7,
