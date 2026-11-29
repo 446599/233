@@ -416,11 +416,16 @@ class MaterialBatchRuntime:
             length = min(segment_limit, int(remaining) - (coarse_reserve if coarse else trim_reserve))
             if length < 5:
                 raise RuntimeError('ACE park return stopped outside the verified window')
+            # Faster only on long coarse moves. Keep the same reserve,
+            # short corrections and final trim near the parking point.
+            speed_limit = 15
+            if coarse:
+                speed_limit = 70 if length >= 500 else 60
+            segment_speed = min(speed, speed_limit)
             self._thermal_route(selection, False)
             previous_seq = self._retract_event(selection)['seq']
             seq = self.ace._move_report_seq(ace, slot)
-            if self.ace._retract(slot, length, min(speed, 60 if coarse else 15),
-                                 head=head, ace=ace) is not True:
+            if self.ace._retract(slot, length, segment_speed, head=head, ace=ace) is not True:
                 raise RuntimeError('ACE park retract did not start')
             report = self.ace._move_report(ace, slot) or {}
             if (self._same(selection) and report.get('seq', 0) > seq
@@ -437,8 +442,8 @@ class MaterialBatchRuntime:
                 raise RuntimeError('ACE park retract did not reach a normal MCU terminal')
             new_remaining, new_sample = self._thermal_distance(task)
             travelled = remaining - new_remaining
-            logging.info('[multiACE] park retract ACE %d slot %d command=%d event=%r remaining=%.3f',
-                         ace, slot, length, event, new_remaining)
+            logging.info('[multiACE] park retract ACE %d slot %d command=%d event=%r remaining=%.3f speed=%d',
+                         ace, slot, length, event, new_remaining, segment_speed)
             if (not 0 < new_remaining < remaining or sample[1] == new_sample[1]
                     or abs(travelled - abs(event['filament_um']) / 1000.) > 2
                     or abs(travelled - length) > 3

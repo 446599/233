@@ -89,6 +89,42 @@ class Provider194Test(unittest.TestCase):
         self.assertEqual(self.run_unload_prepare(2, failed_move='T2 A0'),
                          ['G28 X Y', 'M104 S245 T2 A0', 'T2 A0', 'M104 S0 T2 A0'])
 
+    def test_tipform_pacing_requires_a_new_measured_terminal_on_the_same_lane(self):
+        wait = load_method('ace.py', '_wait_tipform_unwind',
+                           RETRACT_END_POLL=0.2, logging=logging)
+        selection = SimpleNamespace(ace=2, slot=1)
+        terminal = dict(seq=12, slot=1, kind='retract', target=35,
+                        running=False, stop='distance', mm=34.8)
+        for change, connected, expected_end in (
+                ({}, True, 0.4),
+                ({'seq': 11}, True, 1.0),
+                ({'slot': 0}, True, 1.0),
+                ({'target': 5}, True, 1.0),
+                ({'kind': 'feed'}, True, 1.0),
+                ({'running': True}, True, 1.0),
+                ({'stop': 'stuck'}, True, 1.0),
+                ({'stop': 'lost_event'}, True, 1.0),
+                ({'unmeasured': True}, True, 1.0),
+                ({'mm': 20}, True, 1.0),
+                ({}, False, 1.0)):
+            with self.subTest(change=change, connected=connected):
+                clock = [0.]
+
+                def pause(until):
+                    clock[0] = until
+                    return until
+
+                def report(ace, slot):
+                    self.assertEqual((ace, slot), (2, 1))
+                    return dict(terminal, **change) if clock[0] >= 0.4 else None
+
+                controller = SimpleNamespace(
+                    reactor=SimpleNamespace(monotonic=lambda: clock[0], pause=pause),
+                    _material_batch=SimpleNamespace(_park_link_intact=lambda _: connected),
+                    _move_report=report)
+                wait(controller, selection, seq=11, length=35, delay=1.)
+                self.assertAlmostEqual(clock[0], expected_end)
+
     def test_unmeasured_retract_reports_failure_for_its_own_operation(self):
         verify = load_method('filament_feed_ace.py', '_unit_retract_short', logging=logging)
         report = {'running': False, 'kind': 'retract', 'slot': 2, 'seq': 7,

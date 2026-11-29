@@ -19,6 +19,8 @@ PROFILES = {
              'MultiACE 1.94 merged with the 233 ACE2K motion, parking and Hub adaptations.'),
     '1924': ('2.1.2-233-1902.24', '1.94-233.20261129-paxx.24',
              'Overlap nozzle preheating with verified ACE2K load and unload preparation.'),
+    '1925': ('2.1.2-233-1902.25', '1.94-233.20261129-paxx.25',
+             'Continue tip forming on a verified ACE2K terminal and shorten long park retracts.'),
 }
 
 

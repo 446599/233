@@ -20402,6 +20402,28 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             return ''
         return cut
 
+    def _wait_tipform_unwind(self, selection, seq, length, delay):
+        # The paired extruder pull has already drained. Shorten the pacing
+        # only for a completed ACE move on the original lane and connection.
+        now = self.reactor.monotonic()
+        deadline = now + delay
+        while now < deadline:
+            if not self._material_batch._park_link_intact(selection):
+                self.reactor.pause(deadline)
+                return
+            report = self._move_report(selection.ace, selection.slot) or {}
+            if (report.get('seq', 0) > seq and report.get('slot') == selection.slot
+                    and report.get('kind') == 'retract' and report.get('target') == length
+                    and report.get('running') is False and report.get('stop') == 'distance'
+                    and not report.get('unmeasured')
+                    and abs(report.get('mm', -1) - length) <= 2):
+                logging.info('[multiACE] ACE %d slot %d tipform retract %d mm '
+                             'done; skipped %.2fs of pacing',
+                             selection.ace + 1, selection.slot + 1, length,
+                             deadline - now)
+                return
+            now = self.reactor.pause(min(deadline, now + RETRACT_END_POLL))
+
     def _run_tipform(self, head, temp, soft, nozzle_diameter):
         self._check_calibration_unload_cancel()
         cut = self.unload_cut_macro_for(head)
@@ -20520,7 +20542,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             return self._tipform_fa_start(ace_idx, slot)
 
         def _tf_unwind(ln):
-            for _a in range(3):
+            for attempt in range(3):
                 self._check_calibration_unload_cancel()
                 self._tipform_send(ace_idx, {
                     'method': 'stop_feed_assist', 'params': {'index': slot}})
@@ -20530,16 +20552,21 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                                'speed': int(unwind_speed)}})
                 if not self._tipform_rejected(resp):
                     self._feed_assist_per_ace[ace_idx] = -1
-                    return True
+                    return attempt
                 self.reactor.pause(self.reactor.monotonic() + 2.0)
-            return False
+            return None
 
         try:
             run('MOVE_TO_DISCARD_FILAMENT_POSITION')
             run('M109 S%d' % int(temp))
             self._check_calibration_unload_cancel()
             run('M83')
-            track_park = self._material_batch.thermal_return is not None
+            thermal_return = self._material_batch.thermal_return
+            track_park = thermal_return is not None
+            park_selection = thermal_return.selection if track_park else None
+            measured_lane = (park_selection is not None
+                             and park_selection.slot == head
+                             and (park_selection.ace, park_selection.slot) == (ace_idx, slot))
             pushed = False
             for tok in table:
                 self._check_calibration_unload_cancel()
@@ -20570,15 +20597,19 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                         run('M400')
                         ln = int(round(-mm))
                         fwd_armed = False
-                        if not _tf_unwind(ln):
+                        seq = self._move_report_seq(ace_idx, slot) if measured_lane else None
+                        attempt = _tf_unwind(ln)
+                        if attempt is None:
                             logging.info('[multiACE] tipform: unwind %dmm '
                                          'rejected - bowden slack (V2 will '
                                          'brake)' % ln)
                         run('G1 E%.3f F%d' % (mm, feed))
                         run('M400')
-                        self.reactor.pause(
-                            self.reactor.monotonic()
-                            + max(1.0, ln / max(unwind_speed, 1) + 0.5))
+                        delay = max(1.0, ln / max(unwind_speed, 1) + 0.5)
+                        if measured_lane and attempt == 0:
+                            self._wait_tipform_unwind(park_selection, seq, ln, delay)
+                        else:
+                            self.reactor.pause(self.reactor.monotonic() + delay)
                     else:
                         run('G1 E%.3f F%d' % (mm, feed))
                 elif kind == 'pause':

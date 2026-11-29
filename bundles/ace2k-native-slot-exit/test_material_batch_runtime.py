@@ -164,8 +164,8 @@ class MaterialRuntimeTests(unittest.TestCase):
         self.a.gcode.run_script_from_command.assert_not_called()
 
     def test_first_load_enables_ordinary_unload_and_preserves_next_load_origin(self):
-        for direction in (1,-1):
-            with self.subTest(direction=direction):
+        for direction, speed in ((1, 80), (-1, 80), (1, 45)):
+            with self.subTest(direction=direction, speed=speed):
                 self.setUp()
                 a=self.a
                 a._swap_in_progress=False
@@ -216,12 +216,13 @@ class MaterialRuntimeTests(unittest.TestCase):
                 a._move_report_seq=lambda *args:len(moves)
                 a._move_report=lambda *args:{'seq':len(moves),'running':False,
                                             'kind':'retract','stop':'distance'}
-                runtime.thermal_retract(2,1,2,80)
+                runtime.thermal_retract(2,1,2,speed)
                 # A later ready report can differ from the last retract
                 # sample and still place the tip in the parking window.
                 sample = (sample[0] + direction * 100, sample[1] + 1)
                 runtime.verify_thermal_return()
-                self.assertEqual(moves,[(1500,60),(149,60),(57,15)])
+                self.assertEqual(moves, [(1500, min(speed, 70)),
+                                         (149, min(speed, 60)), (57, 15)])
                 a._head_source[2]=None
                 # The FG counter may change without moving the strand.
                 sample = (sample[0], sample[1] + 1)
@@ -248,7 +249,7 @@ class MaterialRuntimeTests(unittest.TestCase):
                 self.sensors[2] = False
                 shifted_origin = compensated[0] + direction * 493_000
                 sample = (shifted_origin + direction * 1_709_000, 430)
-                runtime.thermal_retract(2, 1, 2, 80)
+                runtime.thermal_retract(2, 1, 2, speed)
                 final_sample = sample
                 sample = (sample[0] + direction * 3000, sample[1] + 1)
                 with self.assertRaisesRegex(RuntimeError, 'no verified endpoint'):
