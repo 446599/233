@@ -1048,6 +1048,8 @@ class AceBgSwap:
         restores the head as STAGED instead of a ghost (filament present,
         nothing recorded, arrival swap refused)."""
         new = head not in ace._bg_staged
+        getattr(ace, '_released_eject_anchor', {}).pop(head, None)
+        getattr(ace, "_released_eject_anchor", {}).pop(head, None)
         if new and ace._strict_staged_route(ace_idx):
             uid = ace._unit_key(ace_idx)
             link = ace._serials.get(ace_idx)

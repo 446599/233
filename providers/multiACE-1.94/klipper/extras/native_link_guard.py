@@ -130,7 +130,7 @@ class NativeExitLinkGuard:
                 and bytes(link.uid) == hold.uid and wire.op.connection_epoch == self.epoch
                 and wire.op.device_uid == wire.uid_key and wire.route_valid())
 
-    def reserve(self, wire):
+    def reserve(self, wire, *, released_head=None):
         """Hold only the requested lane, acknowledge the MCU mask, then sample anew.
 
         Caller has already established actual route and persistent ownership;
@@ -148,7 +148,12 @@ class NativeExitLinkGuard:
             group = op.lane
             pair = (op.lane,)
             mask = 1 << op.lane
-            if any(self.blocked(lane) for lane in pair) or link._in_use & mask or any(
+            # A verified head release hands its own host in-use bit to
+            # this operation without ever unmasking RFID at the MCU.
+            if released_head is not None and (type(released_head) is not int or released_head != op.lane):
+                raise RuntimeError('incorrect released head')
+            occupied = link._in_use & mask and released_head is None
+            if any(self.blocked(lane) for lane in pair) or occupied or any(
                     lane in owners for lane in pair for owners in (
                         link._jobs, link._follow, link._follow_want, link._tag_reads,
                         link._sessions, getattr(link, '_native_unload_owners', {}))):

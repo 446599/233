@@ -94,6 +94,7 @@ class HostNativeExit:
             if (a._bg_staged.get(p.slot) != (p.ace,p.slot)
                     or a._bg_staged_uid.get(p.slot) != p.uid
                     or not a._staged_route_identity_valid(p.slot,p.ace,p.slot)
+                    or any(h != p.slot and route == (p.ace, p.slot) for h, route in a._bg_staged.items())
                     or a._head_source.get(p.slot) is not None
                     or a._head_sensor_present(p.slot) is not False):
                 return False
@@ -126,8 +127,10 @@ class HostNativeExit:
         claim=self.owner.reserve(Route(p.uid,p.port,p.slot,'',()))
         j=HostJob(claim,p,speed,prepare_deadline=self.now()+15,issued_at=self.now())
         self.jobs[claim.token]=j
-        self._send(j,'prepare',dict(token=claim.token,uid=p.uid,index=p.slot,
-                                    park_anchor=[p.encoder,p.motor]))
+        params = dict(token=claim.token, uid=p.uid, index=p.slot, park_anchor=[p.encoder,p.motor])
+        if isinstance(p, ReleasedHeadProof):
+            params['released_head'] = p.slot
+        self._send(j,'prepare',params)
         return claim.token
 
     def _matches(self, j, data):
@@ -188,6 +191,16 @@ class HostNativeExit:
     def _reply(self,j,verb,response):
         if not self._same(j.proof):
             self._recover(j,'connection changed',stop=False)
+            return
+        if isinstance(response,dict) and response.get('code') not in (None,0):
+            detail = str(response.get('msg') or 'request refused')[:150]
+            if verb == 'prepare' and j.claim.state == 'reserved':
+                # PREPARE has no wire START. A definite refusal leaves any
+                # released strand under its existing durable staged owner.
+                self.owner.abandon_before_dispatch(j.claim)
+                j.state, j.reason = 'cancelled', 'Native prepare refused: '+detail
+            else:
+                self._recover(j, 'Native '+verb+' refused: '+detail)
             return
         if (not isinstance(response,dict) or response.get('code')!=0
                 or not self._matches(j,response.get('result'))):

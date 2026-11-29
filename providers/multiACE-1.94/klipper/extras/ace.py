@@ -1914,6 +1914,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         # Link identity itself is always local to this process.
         self._bg_staged_identity = {}
         self._bg_staged_uid = {}
+        self._released_eject_anchor = {}
         # (ace, slot) pairs of STAGED heads restored after a restart whose
         # feed may still run on the device (the host stop never came):
         # stopped once the unit is connected (_bg_staged_stop_tick).
@@ -18790,6 +18791,9 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             uid = getattr(self, '_bg_staged_uid', {}).get(h)
             if isinstance(uid, str) and uid.startswith('uid:'):
                 row.append(uid)
+                anchor = getattr(self, '_released_eject_anchor', {}).get(h)
+                if anchor and anchor[:3] == (route[0], route[1], uid):
+                    row.append(list(anchor[3:]))
             data[str(h)] = row
         return data
 
@@ -18838,6 +18842,9 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             uid = val[2] if len(val) > 2 else None
             if isinstance(uid, str) and uid.startswith('uid:'):
                 self._bg_staged_uid[h] = uid
+                counters = val[3] if len(val) == 4 else None
+                if isinstance(counters, list) and len(counters) == 2 and all(type(n) is int for n in counters):
+                    self._released_eject_anchor[h] = (a, s, uid, *counters)
             else:
                 self._bg_staged_uid.pop(h, None)
             self._bg_left_empty.add(h)
@@ -22993,6 +23000,8 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             # response IS the device's own JSON - no per-slot request and
             # nothing filtered on the way in.
             self._v2_dispatch_and_wait(gcmd, idx, 'get_status', {})
+            if name == 'ace2k' and gcmd.get_int('LANE_STATE', 0):
+                self._v2_dispatch_and_wait(gcmd, idx, 'get_lane_state', {'index': slot})
             if name == 'ace2k' and gcmd.get_int('LAST_EVENT', 0):
                 self._v2_dispatch_and_wait(gcmd, idx, 'get_last_feed_event', {'index': slot})
 
@@ -23452,6 +23461,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         runtime._staged_park.pop(head, None)
         self._bg_staged_identity.pop(head, None)
         self._bg_staged_uid.pop(head, None)
+        getattr(self, '_released_eject_anchor', {}).pop(head, None)
 
     def cmd_ACE_CLEAR_HEADS(self, gcmd):
         head = gcmd.get_int('HEAD', -1)

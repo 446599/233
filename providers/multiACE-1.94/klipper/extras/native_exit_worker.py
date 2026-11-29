@@ -76,7 +76,10 @@ class NativeExitWorker:
         job = Job(token, wire, anchor=tuple(anchor) if anchor is not None else None)
         self.jobs[lane] = job
         try:
-            job.hold = self.guard.reserve(wire)
+            released_head = p.get('released_head')
+            if released_head is not None and (type(released_head) is not int or released_head != lane):
+                raise ValueError('released head differs from the physical lane')
+            job.hold = self.guard.reserve(wire, released_head=released_head)
         except Exception:
             del self.jobs[lane]
             raise

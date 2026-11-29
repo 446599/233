@@ -85,6 +85,8 @@ class RecoveryAdmissionTests(unittest.TestCase):
         self.sensors[3] = True
         self.runtime._park_store().forget("uid:unit1", 3)
         self.device._bg_staged_uid = {}
+        self.device._released_eject_anchor = {}
+        self.device._save_bg_staged_checked = Mock()
         self.n.begin_released = self.n.begin_parked
 
     def test_explicit_eject_releases_known_head_then_requires_native_completion(self):
@@ -138,6 +140,54 @@ class RecoveryAdmissionTests(unittest.TestCase):
         self.reactor.callbacks.pop(0)(10)
         self.assertEqual(self.runtime.tasks[batch["tasks"][0]].state, "recovery")
         self.assertEqual(self.started, [])
+
+    def test_retry_released_lane_requires_identical_stationary_counters(self):
+        self.missing_loaded_route()
+        self.device._bg_staged[3] = (1, 3)
+        self.device._bg_staged_uid[3] = "uid:unit1"
+        self.device._head_source[3] = None
+        self.sensors[3] = False
+        row = [self.row(1, 3)]
+        self.assertFalse(self.preview("eject", row)["ticket"])
+        self.device._released_eject_anchor[3] = (1, 3, "uid:unit1", *self.counters[1,3])
+        preview = self.preview("eject", row)
+        self.assertTrue(preview["ticket"])
+        self.assertFalse(preview["needs_parking_confirmation"])
+        self.start(preview, False)
+        self.runtime.tick(10)
+        self.assertEqual(len(self.started), 1)
+        self.assertIsInstance(self.started[0], batch_runtime.ReleasedHeadProof)
+        self.device.gcode.run_script_from_command.assert_not_called()
+        self.runtime.tasks.clear()
+        self.counters[1,3] = (500, 600)
+        self.assertFalse(self.preview("eject", row)["ticket"])
+
+    def test_native_guard_transfers_only_the_released_lanes_in_use_bit(self):
+        guard_module = importlib.import_module("batchprod.native_link_guard")
+        worker_cls = importlib.import_module("batchprod.native_exit_worker").NativeExitWorker
+        link_cls = importlib.import_module("batchprod.ace_protocol_ace2k").Ace2kLink
+        from struct import pack
+        link = link_cls(types.SimpleNamespace(is_open=True), clock=lambda: 10.)
+        link._ready = True
+        link.uid = pack("<3I", 1, 2, 3)
+        link.dictionary = types.SimpleNamespace(has=lambda name: True, constant=lambda name, default: default)
+        link._in_use = 12
+        link._feed = (10., {"mode": bytes(4), "seq": bytes(4)})
+        link._send = Mock(return_value=True)
+        link._native_exit = guard_module.NativeExitLinkGuard(link)
+        worker = worker_cls(link, None)
+        request = dict(token="a", uid="uid:00000001-00000002-00000003", index=3, park_anchor=[1, 2])
+        with self.assertRaisesRegex(RuntimeError, "in use"):
+            worker.request("native_exit_prepare", request)
+        with self.assertRaises(ValueError):
+            worker.request("native_exit_prepare", dict(request, released_head=2))
+        link._follow_want.add(3)
+        with self.assertRaisesRegex(RuntimeError, "in use"):
+            worker.request("native_exit_prepare", dict(request, released_head=3))
+        link._follow_want.clear()
+        self.assertEqual(worker.request("native_exit_prepare", dict(request, released_head=3))["state"], "preparing")
+        self.assertEqual(link._in_use_sent[1], 12)
+        self.assertEqual(link._native_exit.mask(), 8)
 
     def test_released_native_route_requires_original_staged_owner_and_empty_head(self):
         self.missing_loaded_route()

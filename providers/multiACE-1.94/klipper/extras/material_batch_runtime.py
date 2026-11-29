@@ -748,6 +748,10 @@ class MaterialBatchRuntime:
             if cal:
                 raise ValueError('Finish path calibration before loading')
             return 'head_load'
+        if (action=='eject' and selected and source is None and detected is False
+                and self._released_anchor(ace,slot) is not None
+                and a._staged_route_identity_valid(slot,ace,slot)):
+            return 'released_eject'
         if action=='unload' or selected:
             if not selected or detected is not True:
                 raise ValueError('Selected spool is not a verified source in the head')
@@ -830,7 +834,7 @@ class MaterialBatchRuntime:
                 if continuation is not None and route!='inspect_parked':
                     raise ValueError('Head unload has not finished')
                 s=Selection(ace,slot,uid,port,link,route)
-                if route=='inspect_parked':
+                if route in ('inspect_parked','released_eject'):
                     pending[(ace,slot)]=s
                 else:
                     selections.append(s)
@@ -853,7 +857,9 @@ class MaterialBatchRuntime:
                 if not self._same(s) or self._route(s.ace,s.slot,action)!=s.route:
                     raise ValueError('Selected route changed during preview')
                 anchor=self._sample(data.get(key),s.slot)
-                selections.append(Selection(s.ace,s.slot,s.uid,s.port,s.link,s.route,anchor))
+                if s.route=='released_eject' and self._released_anchor(s.ace,s.slot) != anchor:
+                    raise ValueError('Filament moved since the verified head release')
+                selections.append(replace(s,anchor=anchor))
             except ValueError as e:
                 rejected.append(dict(ace=s.ace,slot=s.slot,state='rejected',detail=str(e)))
         if not selections:
@@ -862,7 +868,7 @@ class MaterialBatchRuntime:
         token=uuid4().hex
         self.tickets[token]=(self.now()+self.TICKET_TTL,action,tuple(selections),continuation)
         return dict(ticket=token,needs_parking_confirmation=any(s.route=='inspect_parked' for s in selections),
-                    slots=[dict(ace=s.ace,slot=s.slot,state=('head_unload' if s.route=='head_eject' else s.route)) for s in selections]+rejected)
+                    slots=[dict(ace=s.ace,slot=s.slot,state={'head_eject':'head_unload','released_eject':'native'}.get(s.route,s.route)) for s in selections]+rejected)
 
     def preview(self,body):
         if set(body)!= {'action','slots'}:
@@ -915,6 +921,12 @@ class MaterialBatchRuntime:
             raise ValueError('No selected task remains available')
         return dict(batch=batch,tasks=accepted)
 
+    def _released_anchor(self, ace, slot):
+        anchor = getattr(self.ace, '_released_eject_anchor', {}).get(slot)
+        if anchor and anchor[:3] == (ace, slot, self.ace._unit_key(ace)):
+            return tuple(anchor[3:])
+        return None
+
     def _native_begin(self,t):
         s=t.selection
         if s.anchor is None:
@@ -932,13 +944,19 @@ class MaterialBatchRuntime:
                 t.state='queued'
                 return
             try:
-                if not runtime._same(s) or runtime._route(s.ace,s.slot,'eject')!='inspect_parked':
+                if not runtime._same(s) or runtime._route(s.ace,s.slot,'eject')!=s.route:
                     raise ValueError('Route changed after preview')
                 if runtime._sample(response,s.slot)!=s.anchor:
                     raise ValueError('Filament moved after preview; check its position again')
                 speed=int(round(runtime.ace.get_retract_speed(s.ace)*1000))
-                proof=ParkedProof(s.ace,s.slot,s.uid,s.port,s.link,*s.anchor,runtime.now())
-                t.token=runtime.native.begin_parked(proof,speed)
+                if s.route=='released_eject':
+                    if runtime._released_anchor(s.ace,s.slot) != s.anchor:
+                        raise ValueError('Released filament reference changed')
+                    proof=ReleasedHeadProof(s.ace,s.slot,s.uid,s.port,s.link,*s.anchor,runtime.now())
+                    t.token=runtime.native.begin_released(proof,speed)
+                else:
+                    proof=ParkedProof(s.ace,s.slot,s.uid,s.port,s.link,*s.anchor,runtime.now())
+                    t.token=runtime.native.begin_parked(proof,speed)
                 t.state='native'
             except Exception as e:
                 t.state='rejected';t.detail=str(e)[:200]
@@ -1000,6 +1018,14 @@ class MaterialBatchRuntime:
                         if not self._same(s):
                             raise RuntimeError('ACE changed after park verification')
                         if s.route == 'head_eject':
+                            if a._bg_staged.get(s.slot) != (s.ace, s.slot) or a._bg_staged_uid.get(s.slot) != s.uid:
+                                raise RuntimeError('Released head no longer owns the selected lane')
+                            a._released_eject_anchor[s.slot] = (s.ace, s.slot, s.uid, *counters)
+                            try:
+                                a._save_bg_staged_checked()
+                            except Exception:
+                                a._released_eject_anchor.pop(s.slot, None)
+                                raise
                             if t.cancel_requested:
                                 t.state = 'cancelled'
                                 t.detail = 'Head released; filament still occupies the shared tube'
@@ -1057,7 +1083,7 @@ class MaterialBatchRuntime:
                 if job is None:
                     t.state='recovery';t.detail='Native task missing'
                 elif job.state in ('complete','cancelled','recovery'):
-                    if job.state == 'complete' and t.selection.route == 'head_eject':
+                    if job.state == 'complete' and t.selection.route in ('head_eject','released_eject'):
                         s = t.selection
                         try:
                             if (not self._same(s) or self.ace._head_sensor_present(s.slot) is not False
@@ -1075,7 +1101,7 @@ class MaterialBatchRuntime:
             return eventtime+.25
         # Parked work must not be delayed by a queued toolhead command.
         for t in tuple(self.tasks.values()):
-            if t.state!='queued' or t.selection.route!='inspect_parked':
+            if t.state!='queued' or t.selection.route not in ('inspect_parked','released_eject'):
                 continue
             try:
                 if not self._same(t.selection): raise ValueError('Connection changed')
