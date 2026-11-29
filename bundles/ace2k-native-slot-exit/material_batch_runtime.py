@@ -50,7 +50,7 @@ class Selection:
     link: object
     route: str
     anchor: tuple = None
-    seated_encoder: int = None
+    flow_start_encoder: int = None
 
 
 @dataclass
@@ -78,6 +78,7 @@ class Task:
 class ThermalReturn:
     selection: Selection
     direction: int
+    tipform_peak_encoder: int
     result: tuple = None
     exit_confirmed: bool = False
 
@@ -252,8 +253,8 @@ class MaterialBatchRuntime:
                             ace, slot, exc)
             return None
 
-    def mark_load_seated(self, head):
-        """Capture the seated tip before the flush starts consuming filament."""
+    def mark_load_flow_start(self, head):
+        """Sample after seating, before the hot flow verification and flush."""
         selection = self.pending_load_park
         if selection is None or head != selection.slot:
             return
@@ -261,19 +262,16 @@ class MaterialBatchRuntime:
             if (not self._park_source_matches(head, selection)
                     or self.ace._head_sensor_present(head) is not True):
                 raise RuntimeError('selected head is not seated')
-            first = self._fresh_park_sample(selection, self.now(), allow_assist=True)
-            second = self._fresh_park_sample(selection, self.now(), allow_assist=True)
-            if first[0] != second[0]:
-                raise RuntimeError('filament was still moving before flush')
-            self.pending_load_park = replace(selection, seated_encoder=second[0])
-            logging.info('[multiACE] load seated ACE %d slot %d encoder_um=%d',
-                         selection.ace, selection.slot, second[0])
+            encoder = self._stationary_park_encoder(selection)
+            self.pending_load_park = replace(selection, flow_start_encoder=encoder)
+            logging.info('[multiACE] load before flow check ACE %d slot %d encoder_um=%d',
+                         selection.ace, selection.slot, encoder)
         except (ValueError, RuntimeError, OSError) as exc:
-            logging.warning('[multiACE] no seated encoder for ACE %d slot %d: %s',
+            logging.warning('[multiACE] no pre-flow encoder for ACE %d slot %d: %s',
                             selection.ace, selection.slot, exc)
 
     def record_load_park(self, head, selection):
-        if selection is None or selection.seated_encoder is None:
+        if selection is None or selection.flow_start_encoder is None:
             return
         a = self.ace
         if (a._last_load_ok is True and a._head_sensor_present(head) is True
@@ -294,6 +292,15 @@ class MaterialBatchRuntime:
             raise RuntimeError('ACE park counters have not settled')
         return after
 
+    def _stationary_park_encoder(self, selection):
+        # With feed assist armed, require the strand to stop even if the
+        # motor still takes up slack.
+        first = self._fresh_park_sample(selection, self.now(), allow_assist=True)
+        second = self._fresh_park_sample(selection, self.now(), allow_assist=True)
+        if first[0] != second[0]:
+            raise RuntimeError('ACE filament encoder has not settled')
+        return second[0]
+
     def _thermal_route(self, selection, head_has_filament):
         slot = selection.slot
         if (not self._print_idle() or not self._park_link_intact(selection)
@@ -306,29 +313,51 @@ class MaterialBatchRuntime:
         self._thermal_route(selection, True)
         sample = self._settled_park_sample(selection)
         origin, motor = selection.anchor
-        seated = selection.seated_encoder
-        if seated is None:
-            raise RuntimeError('ACE return has no seated encoder reference')
-        seating_travel = encoder_delta_mm(origin, seated)
-        direction = 1 if seating_travel > 0 else -1
-        # Forward travel after seating feeds the nozzle rather than extending
-        # the path to the tip. Account for it in the current encoder frame.
-        # A retraction after seating cannot give consumed filament back.
-        advance = direction * encoder_delta_mm(seated, sample[0])
-        consumed = max(0., advance)
-        consumed_um = direction * round(consumed * 1000)
-        target = ((origin + consumed_um + 2**31) % 2**32) - 2**31
+        flow_start = selection.flow_start_encoder
+        if flow_start is None:
+            raise RuntimeError('ACE return has no pre-flow encoder reference')
+        load_travel = encoder_delta_mm(origin, flow_start)
+        direction = 1 if load_travel > 0 else -1
+        # Account for the hot flow check, flush and any subsequent printing
+        # in the encoder frame used for this return.
+        advance = direction * encoder_delta_mm(flow_start, sample[0])
+        target = self._shift_park_target(origin, direction, max(0., advance))
         distance = direction * encoder_delta_mm(target, sample[0])
         # Leave room for the stock tip-form and its bounded short probes.
         minimum = 200 + PROBE_MM * self.ace.unload_retry
         if not minimum <= distance <= 5000:
             raise RuntimeError('ACE measured travel cannot safely use the thermal return path')
-        park = replace(selection, anchor=(target, motor), seated_encoder=None)
-        self.thermal_return = ThermalReturn(park, direction)
-        logging.info('[multiACE] return ACE %d slot %d seated_um=%d loaded_um=%d '
-                     'forward_after_seat_mm=%.3f target_um=%d',
-                     selection.ace, selection.slot, seated, sample[0], advance, target)
+        park = replace(selection, anchor=(target, motor), flow_start_encoder=None)
+        self.thermal_return = ThermalReturn(park, direction, sample[0])
+        logging.info('[multiACE] return ACE %d slot %d flow_start_um=%d loaded_um=%d '
+                     'forward_after_flow_start_mm=%.3f target_um=%d',
+                     selection.ace, selection.slot, flow_start, sample[0], advance, target)
         self._loaded_park.pop(selection.slot, None)
+
+    @staticmethod
+    def _shift_park_target(origin, direction, consumed_mm):
+        return ((origin + direction * round(consumed_mm * 1000) + 2**31) % 2**32) - 2**31
+
+    def record_tipform_peak(self, head):
+        task = self.thermal_return
+        if task is None or self.ace._head_sensor_present(head) is not True:
+            return
+        selection = task.selection
+        if selection.slot != head:
+            raise RuntimeError('ACE park tip form has a different head')
+        self._thermal_route(selection, True)
+        encoder = self._stationary_park_encoder(selection)
+        # Tip-form pulls and retries can refeed the same strand. Count only
+        # travel beyond the furthest forward point reached in this return.
+        advance = task.direction * encoder_delta_mm(task.tipform_peak_encoder, encoder)
+        if advance <= 0.:
+            return
+        origin, motor = selection.anchor
+        target = self._shift_park_target(origin, task.direction, advance)
+        task.selection = replace(selection, anchor=(target, motor))
+        task.tipform_peak_encoder = encoder
+        logging.info('[multiACE] return ACE %d slot %d tipform_forward_mm=%.3f target_um=%d',
+                     selection.ace, selection.slot, advance, target)
 
     def _thermal_distance(self, task):
         sample = self._settled_park_sample(task.selection)

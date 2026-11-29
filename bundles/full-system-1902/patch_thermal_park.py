@@ -49,6 +49,33 @@ def patch_engine(source):
                         park_selection, self.reactor.monotonic())
 ''')
     source = source[:start] + load + '    def cmd_ACE_UNLOAD_HEAD(self, gcmd):' + unload + source[end:]
+    start = source.index('    def _tipform_pre_prime(')
+    end = source.index('    cmd_ACE_LOAD_HEAD_help', start)
+    tipform = source[start:end]
+    anchor = '''        run('G1 E%.3f F%d' % (float(mm), pfeed))
+        run('M400')
+'''
+    tipform = replace_checked(tipform, anchor, anchor + '''        self._material_batch.record_tipform_peak(head)
+''')
+    anchor = '            for tok in table:\n'
+    tipform = replace_checked(tipform, anchor, '''            track_park = self._material_batch.thermal_return is not None
+            pushed = False
+''' + anchor)
+    anchor = '                    mm, feed = float(tok[1]), int(tok[2])\n'
+    tipform = replace_checked(tipform, anchor, anchor + '''                    if track_park:
+                        if pushed and mm < 0.:
+                            run('M400')
+                            self._material_batch.record_tipform_peak(head)
+                            pushed = False
+                        elif mm > 0.:
+                            pushed = True
+''')
+    anchor = "                    run('M106 S%d' % int(tok[1]))\n"
+    tipform = replace_checked(tipform, anchor, anchor + '''            if pushed:
+                run('M400')
+                self._material_batch.record_tipform_peak(head)
+''')
+    source = source[:start] + tipform + source[end:]
     compile(source, 'ace.py', 'exec')
     return source
 
@@ -66,9 +93,10 @@ def patch_feed(source):
                                                     '[multiACE] Head sensor triggered but ACE feed stop was not confirmed')
                                             self.channel_error[ch] = FEED_OK
 ''')
-    anchor = '                        self.gcode.run_script_from_command(_flush_cmd + "\\r\\n")\n'
-    source = replace_checked(source, anchor, '''                        if self.ace is not None:
-                            self.ace._material_batch.mark_load_seated(self.filament_ch[ch])
+    anchor = '                        for retry in range(extrude_max):\n'
+    source = replace_checked(source, anchor, '''                        if self.ace is not None and self.ace._material_batch.pending_load_park is not None:
+                            self.toolhead.wait_moves()
+                            self.ace._material_batch.mark_load_flow_start(self.filament_ch[ch])
 ''' + anchor)
     anchor = '                                _rest = _full_retract - _short_retract\n'
     source = replace_checked(source, anchor, anchor + '''                                if self.ace._material_batch.thermal_return is not None:
