@@ -3344,9 +3344,25 @@
              if (!token.expired() && exporting_ && mounted_ && !active_job_) send_export("/exports/start", body);
          });
  }
+--- a/src/ui/wizard/ui_wizard.cpp
++++ b/src/ui/wizard/ui_wizard.cpp
+@@ -1079,10 +1079,10 @@
+     auto* settings = Config::get_instance();
+     if (helix::ui::is_u1_legal_device() && !settings->get<bool>("/u1_terms_accepted", false)) {
+         helix::ui::ConfirmOptions options;
+-        options.cancel_text = "查看完整条款";
++        options.cancel_text = lv_tr("View full terms");
+         options.on_cancel = [] { helix::ui::show_u1_terms(); };
+-        helix::ui::modal_confirm("首次使用协议", "请阅读 Snapmaker 的使用条款与隐私政策。确认同意后完成本机设置。",
+-            ModalSeverity::Info, "我已阅读并同意", [] {
++        helix::ui::modal_confirm(lv_tr("First-use agreement"), lv_tr("Read Snapmaker's terms of use and privacy policy. Confirm your agreement to complete setup."),
++            ModalSeverity::Info, lv_tr("I have read and agree"), [] {
+                 Config::get_instance()->set<bool>("/u1_terms_accepted", true);
+                 ui_wizard_complete();
+             }, options);
 --- a/translations/zh.yml
 +++ b/translations/zh.yml
-@@ -4990,3 +4990,876 @@
+@@ -4990,3 +4990,880 @@
    "Network, display and hardware are grouped here. Advanced Settings keeps all eight firmware groups and reviews old and new values before applying and reading them back.": "网络、显示和硬件在这里分类。高级设置包含固件的八组功能；应用前确认新旧值，完成后读取实际值。"
    "More tools and records": "更多工具与记录"
    "Find print history, messages and the available print queue under Tools. Calibration and System have their own tabs. Replay this guide from Help and About.": "工具页提供打印历史、消息和可用的打印队列。校准、系统各有分类。可在帮助与关于中重看本指引。"
@@ -4223,6 +4239,10 @@
 +  "Resonance & bed": "振动测试与调平"
 +  "Tools & logs": "工具与记录"
 +  "Tune PA": "压力提前微调"
++  "First-use agreement": "首次使用协议"
++  "I have read and agree": "我已阅读并同意"
++  "Read Snapmaker's terms of use and privacy policy. Confirm your agreement to complete setup.": "请阅读 Snapmaker 的使用条款与隐私政策。确认同意后完成本机设置。"
++  "View full terms": "查看完整条款"
 --- a/ui_xml/about_settings_overlay.xml
 +++ b/ui_xml/about_settings_overlay.xml
 @@ -4,13 +4,13 @@
@@ -6499,7 +6519,7 @@
            <lv_obj width="100%" height="content" flex_flow="row" style_pad_all="0" style_flex_cross_place="center" scrollable="false" style_flex_track_place="center" hidden="true">
 --- a/ui_xml/translations/zh.xml
 +++ b/ui_xml/translations/zh.xml
-@@ -4805,4 +4805,874 @@
+@@ -4805,4 +4805,878 @@
    <translation tag="Failed to set fan speed: {}" zh="设置风扇速度失败：{}"/>
    <translation tag="Stop Print" zh="停止打印"/>
    <translation tag="Nozzle {} target temperature" zh="喷头 {} 目标温度"/>
@@ -7373,6 +7393,10 @@
 +  <translation tag="Resonance &amp; bed" zh="振动测试与调平"/>
 +  <translation tag="Tools &amp; logs" zh="工具与记录"/>
 +  <translation tag="Tune PA" zh="压力提前微调"/>
++  <translation tag="First-use agreement" zh="首次使用协议"/>
++  <translation tag="I have read and agree" zh="我已阅读并同意"/>
++  <translation tag="Read Snapmaker's terms of use and privacy policy. Confirm your agreement to complete setup." zh="请阅读 Snapmaker 的使用条款与隐私政策。确认同意后完成本机设置。"/>
++  <translation tag="View full terms" zh="查看完整条款"/>
  </translations>
 --- a/ui_xml/u1_account_overlay.xml
 +++ b/ui_xml/u1_account_overlay.xml
