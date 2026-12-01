@@ -3,12 +3,13 @@
 面向 **Snapmaker U1 + Anycubic ACE Pro / ACE 2 Pro** 的集成固件工程。以 **PAXX 12 Extended Firmware** 为系统底座，深度整合 **MultiACE（233 定制分支）** 与 **自制 480×320 原生触屏界面（HelixScreen 233）**，支持多台 ACE 混插（含原厂 / OpenACE / `ace2k` Klipper-MCU 固件）与最多 16 槽多色供料管理。
 
 > **官网介绍页**：[https://446599.github.io/snapfxxker-os/](https://446599.github.io/snapfxxker-os/)（含实机 480×320 界面交互预览与原厂功能对比）  
-> **最新预发布固件**：`2.1.2-233-paxx8d8af0d.2`（[前往 Releases 下载](https://github.com/446599/snapfxxker-os/releases)）
-> **开发分支 ACE 固件刷写**：MultiACE flow.15.113 在网页里为每台 ACE 2 Pro 提供 ACE2-Open V1.2.04O 与 ace2k 0.16.0-233b 两个刷写选项。[组件、构建与使用说明](bundles/multiace-firmware-selector/README.md)。
+> **最新预发布固件**：[`2.1.2-233-1902.28`](https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.28)（MultiACE 1.94 + 233 适配；组件来源、功能、验证范围和已知限制见发布说明）。  
+> **1902.28 构建源码**：[build/u1-1928-current-snapshot](https://github.com/446599/snapfxxker-os/tree/c0b4181b322407b8733165351baf515de1f1a423)。下文的 `.15.112` 组件说明保留为历史版本资料。
+> **历史开发分支 ACE 固件刷写**：MultiACE flow.15.113 在网页里为每台 ACE 2 Pro 提供 ACE2-Open V1.2.04O 与 ace2k 0.16.0-233b 两个刷写选项。[组件、构建与使用说明](bundles/multiace-firmware-selector/README.md)。
 
 ---
 
-## 核心特性
+## 历史版本核心特性（.15.112）
 
 ### 1. PAXX 12 扩展固件底座（`2.1.2-paxx12-develop-8d8af0d`）
 - 基于官方 `2.1.2.159_20261110113009` 与 PAXX 12 `extended-multiace` 构建。
@@ -34,7 +35,7 @@
 
 ---
 
-## 当前组件基线（`2.1.2-233-paxx8d8af0d.2`）
+## 历史组件基线（`2.1.2-233-paxx8d8af0d.2`）
 
 | 组件 | 来源 / 上游 | 当前版本 / 提交 |
 | --- | --- | --- |
