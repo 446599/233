@@ -41,7 +41,15 @@
  #include "ui_drag_surface.h"
  #include "ui_error_reporting.h"
  #include "ui_fan_arc_resize.h"
-@@ -203,6 +204,13 @@
+@@ -18,6 +19,7 @@
+ #include "config.h"
+ #include "core/observer_factory.h"
+ #include "display_settings_manager.h"
++#include "enclosure_top.h"
+ #include "format_utils.h"
+ #include "helix-xml/src/xml/lv_xml.h"
+ #include "i_moonraker_api.h"
+@@ -203,6 +205,13 @@
  
  void FanControlOverlay::on_activate() {
      OverlayBase::on_activate();
@@ -55,16 +63,22 @@
  
      // Subscribe to fans_version subject for structural changes (fan discovery)
      // Using observer factory for type-safe lambda observer
-@@ -372,7 +380,7 @@
+@@ -372,7 +381,13 @@
      const auto& fans = printer_state_.fan_state().get_fans();
      const auto& hardware = printer_state_.get_discovery();
      const bool compact = uses_compact_fan_list();
 -    const bool chamber_air_available = !compact && printer_state_.chamber_air().available();
 +    const bool chamber_air_available = printer_state_.chamber_air().available();
++    if (auto* missing = lv_obj_find_by_name(overlay_root_, "chamber_air_missing")) {
++        const bool show = compact && helix::enclosure_top::firmware_reports_enclosure_top(hardware) &&
++                          !chamber_air_available &&
++                          lv_subject_get_int(printer_state_.network_state().get_nav_buttons_enabled_subject());
++        lv_obj_set_hidden(missing, !show);
++    }
      if (auto* row = lv_obj_find_by_name(overlay_root_, "chamber_air_row")) {
          using helix::chamber_air::AirMode;
          using helix::chamber_air::offers;
-@@ -401,18 +409,21 @@
+@@ -401,18 +416,21 @@
      for (const auto& fan : fans) {
          if (fan.is_controllable) {
              const bool bed_aux = fan.object_name == kBedAuxFan;
@@ -406,7 +420,7 @@
          lv_obj_t* card = lv_obj_get_parent(dial_arc(root, "Model Fan"));
          REQUIRE(card != nullptr);
          lv_obj_t* toggle = lv_obj_find_by_name(card, "onoff_switch");
-@@ -242,7 +244,7 @@
+@@ -242,9 +244,14 @@
  
      tools.set_backend_active_tool(-1);
      settle();
@@ -414,7 +428,14 @@
 +    CHECK(fan_cards(root) == 3);
      CHECK_FALSE(has_label(root, "Model Fan"));
      CHECK(has_label(root, "Aux Bed Fan"));
++    refit(false);
++    auto* missing = lv_obj_find_by_name(root, "chamber_air_missing");
++    REQUIRE(missing != nullptr);
++    CHECK_FALSE(lv_obj_has_flag(missing, LV_OBJ_FLAG_HIDDEN));
++    CHECK(lv_obj_has_flag(lv_obj_find_by_name(root, "chamber_air_row"), LV_OBJ_FLAG_HIDDEN));
  }
+ 
+ TEST_CASE_METHOD(LVGLUITestFixture,
 --- a/tests/unit/test_u1_home_source_color.cpp
 +++ b/tests/unit/test_u1_home_source_color.cpp
 @@ -94,3 +94,27 @@
@@ -459,11 +480,16 @@
      <!-- Main Content Area - minimal padding for maximum card space -->
      <lv_obj name="overlay_content" width="100%" height="0" flex_grow="1" scrollable="true" scroll_dir="ver" scrollbar_mode="auto" flex_flow="column" style_flex_main_place="start" style_flex_cross_place="center" style_pad_all="#u1_page_pad" style_pad_gap="#u1_card_gap">
        <text_body name="fan_connection_status" text="Waiting for device connection" width="100%" style_text_align="center">
-@@ -22,7 +22,7 @@
+@@ -22,7 +22,12 @@
                         style_pad_column="#u1_card_gap" style_pad_row="#u1_card_gap">
          <bind_flag_if_not_eq subject="nav_buttons_enabled" flag="hidden" ref_value="1"/>
        </responsive_grid>
 -      <!-- FanControlOverlay shows this row only outside the U1 compact list,
++      <lv_obj name="chamber_air_missing" hidden="true" width="100%" height="content" flex_flow="row" style_pad_all="#u1_card_pad" style_pad_gap="#u1_card_gap" scrollable="false">
++        <style name="styles.u1_card"/>
++        <text_body text="Top Cover" translation_tag="Top Cover" style_text_font="#u1_aux_font"/>
++        <text_body text="Not detected" translation_tag="Not detected" style_text_font="#u1_aux_font"/>
++      </lv_obj>
 +      <!-- FanControlOverlay shows this row when the accessory is fitted,
             when at least one mode is offered and its accessory is fitted. A printer that
             reports its active mode highlights it (chamber_air_mode: 0
