@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: 7936a45bdfa3686c3873fbab58b5935117baf7cf
-          fetch-depth: 0
+          fetch-depth: 1
       - name: Verify both component builds and source identity
         env:
           GH_TOKEN: ${{ github.token }}
