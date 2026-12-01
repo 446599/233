@@ -85,7 +85,13 @@ def package(source,binaries,output,commit,started,version=SCREEN_VERSION):
                     'include/u1_filament_overview.h','include/screen_batch_selection.h',
                     'src/ui/filament/u1_filament_overview.cpp',
                     'src/printer/ams_backend_multiace.cpp',
-                    'src/ui/print/ui_panel_print_status.cpp', *COMPACT_FILES)},
+                    'src/ui/print/ui_panel_print_status.cpp',
+                    'src/ui/home/u1_home_overview.cpp',
+                    'src/ui/panel_widgets/tool_switcher_widget.cpp',
+                    'src/ui/controls/ui_fan_control_overlay.cpp',
+                    'src/ui/settings/ui_firmware_settings.cpp',
+                    'src/system/cjk_font_manager.cpp',
+                    'ui_xml/fan_control_overlay.xml', *COMPACT_FILES)},
                 bytes=output.stat().st_size,hardware_verified=False)
     verify_screen(output,record,version)
     output.with_suffix('.json').write_text(json.dumps(record,indent=2)+'\n')

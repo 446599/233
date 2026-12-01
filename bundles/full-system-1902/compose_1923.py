@@ -29,6 +29,8 @@ PROFILES = {
              'Package the verified 1902.25 live screen and current MultiACE field updates.'),
     '1929': ('2.1.2-233-1902.29', '1.94-233.20261201-paxx.28',
              'Rebuild the 233 touchscreen with Chinese and English display support.'),
+    '1930': ('2.1.2-233-1902.30', '1.94-233.20261201-paxx.28',
+             'Fix loaded head colors, top cover controls, and multilingual screen text.'),
 }
 
 
@@ -51,9 +53,10 @@ def stage_provider(provider):
 
 def compose(root, previous, output, commit, screen_archive, screen_provenance, profile='1923'):
     version, provider, scope = PROFILES[profile]
-    rebuild_screen = profile in ('1926', '1927', '1929')
+    rebuild_screen = profile in ('1926', '1927', '1929', '1930')
     screen_commit = commit if rebuild_screen else SCREEN_COMMIT
-    screen_version = ('1.2.0-233.20261201.1929' if profile == '1929' else
+    screen_version = ('1.2.0-233.20261201.1930' if profile == '1930' else
+                      '1.2.0-233.20261201.1929' if profile == '1929' else
                       f'1.2.0-233.20261130.{profile}' if rebuild_screen else SCREEN_VERSION)
     if not rebuild_screen:
         require(sha(screen_archive) == SCREEN_SHA256, 'expected the deployed 1902.22 screen archive')

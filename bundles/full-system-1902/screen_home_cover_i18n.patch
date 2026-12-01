@@ -1,0 +1,523 @@
+--- a/include/u1_home_overview.h
++++ b/include/u1_home_overview.h
+@@ -87,6 +87,9 @@
+     ObserverGuard remaining_observer_;
+     ObserverGuard active_tool_observer_;
+     ObserverGuard tools_observer_;
++    ObserverGuard filament_slots_observer_;
++    ObserverGuard filament_revision_observer_;
++    ObserverGuard filament_network_observer_;
+     std::array<ObserverGuard, kNozzleCount> nozzle_temp_observers_;
+     std::array<ObserverGuard, 6> preview_observers_;
+ };
+--- a/scripts/translations/provider_ui_messages.json
++++ b/scripts/translations/provider_ui_messages.json
+@@ -11,5 +11,5 @@
+     "device-service/device_service.py"
+   ],
+   "description": "CJK characters from user-visible provider string literals. Includes formatted-string literal parts.",
+-  "characters": "·—…、。一上下不与且个中为主久之了于云互交享人仅仍他代令件任份优会传位低余作使供侧保信修值停像先入全公共关其具兼内再写冲净准出击分列删别到制刷前剩力功加务动助勿包化匹区升单占卡印卷卸厂原参及反发取受变叠口另可台号同后向否含启告命和品响喷器四回围固在地址均块型基填处备复外多大失头如始字存安完定实容对寻导将小少尚就尾屏展工差已带帧常幕干平并床库应度延建开异式强当录影往径待得必志态恒恢息意感成或截户所扇手打执扩找抓护报拒拔择持指按换据授排接控推提插握摄摸操支收改放故效敏数整文料斥断新方无日旧时明是普暂更替最有服期未本机权材束条来板果查标校核格检槽模次止正此步段每求没沿法流测消清温湿源滚满激灵点烘热照片版牌物状独率现理生用由电画界留登的盖盘目相看知短码础硬确示离移程稳空立端符等答签算管类精系级线组终经绑结络绝统继绪续维缓编缺网置考耗联能脚自至致舱节芯范荐荷获行衡补表被装要视解触订认记设访证识诊试话询该误说请读调象败账质超越足路跳身车轮载辅输达过运近返这进远连退送适选逐通速道部配重量锁错长门闭问闲间阅阶际降限除险随隔隙障集需面页顶项须预频额风馈首驱验高默（），：；"
++  "characters": "·—…、。一上下不与且个中为主久之了于云互交享人仅仍他代令件任份优会传位低余作使供侧保信修值停像先入全公共关其具兼内再写冲净准出击分列删别到制刷前剩力功加务动助勿包化匹区升单占卡印卷卸厂原参及反发取受变叠口另可台号同后向否含启告命和品响喷器四回围固在地址均块型基填处备复外多大失头如始字存安完定实容对寻导将小少尚就尾屏展工差已带帧常幕干平并床库应度延建开异式强当录影往径待得必志态恒恢息意感成或截户所扇手打执扩找抓护报拒拔择持指按换据授排接控推提插握摄摸操支收改放故效敏数整文料斥断新方无日旧时明是普暂更替最有服期未本机权材束条来板果查标校核格检槽模次止正此步段每求没沿法流测消清温湿源滚满激灵点烘热照片版牌物状独率现理生用由电画界留登的盖盘目相看知短码础硬确示离移程稳空立端符等答签算管类精系级线组终经绑结络绝统继绪续维缓编缺网置考耗联能脚自至致舱节芯范荐荷获行衡补表被装要视解触订认记设访证识诊试话询该误说请读调象败账质超越足路跳身车轮载辅输达过运近返这进远连退送适选逐通速道部配重量锁错长门闭问闲间阅阶际降限除险随隔隙障集需面页顶项须预频额风馈首驱验高黄默（），：；"
+ }
+--- a/src/system/cjk_font_manager.cpp
++++ b/src/system/cjk_font_manager.cpp
+@@ -128,7 +128,8 @@
+ }
+ 
+ bool CjkFontManager::needs_cjk(const std::string& lang) {
+-    return lang == "zh" || lang == "ja";
++    // Device-supplied names and diagnostics may contain Chinese in English mode.
++    return lang == "zh" || lang == "ja" || lang == "en";
+ }
+ 
+ void CjkFontManager::on_language_changed(const std::string& lang) {
+--- a/src/ui/controls/ui_fan_control_overlay.cpp
++++ b/src/ui/controls/ui_fan_control_overlay.cpp
+@@ -4,6 +4,7 @@
+ #include "ui_fan_control_overlay.h"
+ 
+ #include "ui_callback_helpers.h"
++#include "ui_button.h"
+ #include "ui_drag_surface.h"
+ #include "ui_error_reporting.h"
+ #include "ui_fan_arc_resize.h"
+@@ -203,6 +204,13 @@
+ 
+ void FanControlOverlay::on_activate() {
+     OverlayBase::on_activate();
++    // button_group_item forwards literal text, so translate its buttons on each visit.
++    for (const auto& [name, text] : {std::pair{"btn_chamber_air_recirculate", "Circulate"},
++                                     std::pair{"btn_chamber_air_exhaust", "Exhaust"},
++                                     std::pair{"btn_chamber_air_off", "Close"}}) {
++        if (auto* button = lv_obj_find_by_name(overlay_root_, name))
++            ui_button_set_text(button, lv_tr(text));
++    }
+ 
+     // Subscribe to fans_version subject for structural changes (fan discovery)
+     // Using observer factory for type-safe lambda observer
+@@ -372,7 +380,7 @@
+     const auto& fans = printer_state_.fan_state().get_fans();
+     const auto& hardware = printer_state_.get_discovery();
+     const bool compact = uses_compact_fan_list();
+-    const bool chamber_air_available = !compact && printer_state_.chamber_air().available();
++    const bool chamber_air_available = printer_state_.chamber_air().available();
+     if (auto* row = lv_obj_find_by_name(overlay_root_, "chamber_air_row")) {
+         using helix::chamber_air::AirMode;
+         using helix::chamber_air::offers;
+@@ -401,18 +409,21 @@
+     for (const auto& fan : fans) {
+         if (fan.is_controllable) {
+             const bool bed_aux = fan.object_name == kBedAuxFan;
+-            if (compact && !bed_aux && !is_mounted_model_fan(fan.object_name)) {
++            const auto role = owned_role_of(fan.object_name);
++            if (compact && !bed_aux && !role && !is_mounted_model_fan(fan.object_name)) {
+                 continue;
+             }
+-            const auto role = owned_role_of(fan.object_name);
+             if (role && !chamber_air_available) {
+                 continue;
+             }
+             AnimatedFanDial afd;
+             afd.object_name = fan.object_name;
+             afd.owned_role = role;
+-            const std::string name = compact ? (bed_aux ? lv_tr("Aux Bed Fan") : lv_tr("Model Fan"))
+-                                             : fan.display_name;
++            const std::string name = compact && role
++                ? (*role == helix::chamber_air::FanRole::Exhaust ? lv_tr("Exhaust fan")
++                                                                  : lv_tr("Recirculation fan"))
++                : compact ? (bed_aux ? lv_tr("Aux Bed Fan") : lv_tr("Model Fan"))
++                          : fan.display_name;
+             afd.dial = std::make_unique<FanDial>(fans_container_, name, fan.object_name,
+                                                  fan.speed_known ? fan.speed_percent : -1, false, true);
+ 
+--- a/src/ui/home/u1_home_overview.cpp
++++ b/src/ui/home/u1_home_overview.cpp
+@@ -8,6 +8,8 @@
+ #include "ui_print_tune_overlay.h"
+ 
+ #include "app_globals.h"
++#include "ams_state.h"
++#include "src/ui/panel_widgets/tool_switcher_widget.h"
+ #include "core/gcode_filename.h"
+ #include "core/observer_factory.h"
+ #include "led/led_controller.h"
+@@ -94,6 +96,9 @@
+     remaining_observer_.reset();
+     active_tool_observer_.reset();
+     tools_observer_.reset();
++    filament_slots_observer_.reset();
++    filament_revision_observer_.reset();
++    filament_network_observer_.reset();
+     for (auto& observer : nozzle_temp_observers_) {
+         observer.reset();
+     }
+@@ -124,6 +129,7 @@
+     update_remaining();
+     update_nozzles();
+     update_active_tool();
++    tool_switcher_publish_home_colors();
+ }
+ 
+ void U1HomeOverview::language_changed(lv_event_t* event) {
+@@ -185,6 +191,7 @@
+             [](U1HomeOverview* self, int) {
+                 self->update_nozzles();
+                 self->update_active_tool();
++                tool_switcher_publish_home_colors();
+             },
+             lifetime);
+     } else {
+@@ -192,6 +199,16 @@
+         update_nozzles();
+     }
+ 
++    auto& ams = AmsState::instance();
++    const auto update_colors = [](U1HomeOverview*, int) { tool_switcher_publish_home_colors(); };
++    filament_slots_observer_ = ui::observe<int>(ams.get_slots_version_subject(), this, update_colors,
++                                                 ams.get_subjects_lifetime());
++    filament_revision_observer_ = ui::observe<int>(ams.get_ams_data_revision_subject(), this,
++                                                    update_colors, ams.get_subjects_lifetime());
++    filament_network_observer_ = ui::observe<int>(
++        printer_state_.network_state().get_nav_buttons_enabled_subject(), this, update_colors,
++        printer_state_.get_subjects_lifetime());
++
+     auto& print = printer_state_.print_state();
+     const auto print_lifetime = printer_state_.get_subjects_lifetime();
+     const auto changed = [](U1HomeOverview* self, int) { self->schedule_preview(); };
+--- a/src/ui/panel_widgets/tool_switcher_widget.cpp
++++ b/src/ui/panel_widgets/tool_switcher_widget.cpp
+@@ -431,6 +431,22 @@
+ } // namespace
+ 
+ namespace helix {
++
++void tool_switcher_publish_home_colors() {
++    tool_switcher_widget_init_subjects();
++    const auto& heads = ToolState::instance().physical_heads();
++    constexpr size_t count = 4;
++    s_seg_color.ensure_size(count);
++    s_seg_colors.ensure_size(count);
++    s_seg_has_color.ensure_size(count);
++    for (size_t i = 0; i < count; ++i) {
++        HeadFilament filament;
++        if (i < heads.size()) filament = head_filament(head_tool(heads, static_cast<int>(i)));
++        if (filament.has_color) set_color_if_changed(s_seg_color.at(i), filament.color_rgb);
++        ui::copy_string_if_changed(s_seg_colors.at(i), filament.colors.c_str());
++        set_int_if_changed(s_seg_has_color.at(i), filament.has_color ? 1 : 0);
++    }
++}
+ 
+ void register_tool_switcher_widget() {
+     register_widget_factory("tool_switcher", [](const std::string&) {
+--- a/src/ui/panel_widgets/tool_switcher_widget.h
++++ b/src/ui/panel_widgets/tool_switcher_widget.h
+@@ -20,6 +20,9 @@
+ 
+ class PrinterState;
+ class ToolSwitcherTestAccess;
++
++/// Publish actual loaded-head colours even when no switcher tile is mounted.
++void tool_switcher_publish_home_colors();
+ struct ToolInfo;
+ 
+ /// Draws its own measured layout (decide_tool_switcher_layout()), so it takes no
+--- a/src/ui/settings/ui_firmware_settings.cpp
++++ b/src/ui/settings/ui_firmware_settings.cpp
+@@ -11,6 +11,7 @@
+ #include "material_workspace.h"
+ #include "printer_state.h"
+ #include "runtime_config.h"
++#include "system_settings_manager.h"
+ 
+ #include <spdlog/fmt/fmt.h>
+ #include <algorithm>
+@@ -19,6 +20,45 @@
+ namespace helix::ui {
+ using json_util::safe_bool;
+ using json_util::safe_string;
++namespace {
++bool english() { return SystemSettingsManager::instance().get_language() == "en"; }
++std::string group_label(const nlohmann::json& group) {
++    if (!english()) return safe_string(group, "label");
++    static const std::pair<const char*, const char*> names[] = {
++        {"printing", "Print & leveling"}, {"materials", "Filament & ID"},
++        {"camera", "Camera & video"}, {"motion", "Motion & motors"},
++        {"remote", "Network & access"}, {"interface", "Interface & apps"},
++        {"maintenance", "Maintenance"}, {"updates", "Firmware updates"}};
++    const auto id = safe_string(group, "id");
++    for (const auto& [key, label] : names) if (id == key) return label;
++    return safe_string(group, "label");
++}
++std::string setting_label(const nlohmann::json& obj) {
++    if (!english()) return safe_string(obj, "label", safe_string(obj, "name"));
++    const auto source = safe_string(obj, "source_label");
++    if (!source.empty() && std::all_of(source.begin(), source.end(),
++            [](unsigned char c) { return c < 128; })) return source;
++    if (safe_string(obj, "id") == "gui") return "Touchscreen interface";
++    const auto value = safe_string(obj, "value");
++    if (value == "snapmaker") return "Snapmaker interface";
++    if (value == "helixscreen") return "233 interface";
++    return safe_string(obj, "label", safe_string(obj, "name"));
++}
++std::string setting_description(const nlohmann::json& setting) {
++    if (english() && safe_string(setting, "id") == "gui")
++        return "Choose the U1 touchscreen interface. The 233 interface includes themes, the filament workspace and advanced settings.";
++    return safe_string(setting, "description");
++}
++std::string option_warning(const nlohmann::json& setting, const nlohmann::json& option) {
++    if (english() && safe_string(setting, "id") == "gui") {
++        if (safe_string(option, "value") == "snapmaker")
++            return "Switch to the Snapmaker interface? Printer and filament settings are retained. The printer will restart.";
++        if (safe_string(option, "value") == "helixscreen")
++            return "Switch to the 233 interface? The included package is used without downloading. The printer will restart.";
++    }
++    return safe_string(option, "confirm");
++}
++} // namespace
+ 
+ FirmwareSettings::~FirmwareSettings() {
+     object_lifetime_.invalidate();
+@@ -125,7 +165,7 @@
+     if (options != setting.end() && options->is_array())
+         for (const auto& option : *options)
+             if (safe_string(option, "value") == value)
+-                return safe_string(option, "label", value);
++                return setting_label(option);
+     return value.empty() ? lv_tr("Unknown") : value;
+ }
+ 
+@@ -195,7 +235,7 @@
+ void FirmwareSettings::rebuild_groups() {
+     group_labels_.ensure_size(groups_.size());
+     for (size_t i = 0; i < groups_.size(); ++i)
+-        group_labels_.set_string(i, safe_string(groups_[i], "label"));
++        group_labels_.set_string(i, group_label(groups_[i]));
+     lv_subject_set_int(&group_count_, static_cast<int>(groups_.size()));
+ }
+ 
+@@ -210,11 +250,11 @@
+     setting_values_.ensure_size(visible_settings_.size());
+     for (size_t i = 0; i < visible_settings_.size(); ++i) {
+         const auto& setting = settings_[visible_settings_[i]];
+-        setting_labels_.set_string(i, safe_string(setting, "label"));
++        setting_labels_.set_string(i, setting_label(setting));
+         setting_values_.set_string(i, current_label(setting));
+     }
+     lv_subject_set_int(&setting_count_, static_cast<int>(visible_settings_.size()));
+-    set_page(1, safe_string(groups_[index], "label"));
++    set_page(1, group_label(groups_[index]));
+ }
+ 
+ void FirmwareSettings::choose_setting(int index) {
+@@ -228,7 +268,7 @@
+     option_labels_.ensure_size(options_.size());
+     int current_index = -1;
+     for (size_t i = 0; i < options_.size(); ++i) {
+-        option_labels_.set_string(i, safe_string(options_[i], "label"));
++        option_labels_.set_string(i, setting_label(options_[i]));
+         if (safe_string(options_[i], "value") == safe_string(setting, "current"))
+             current_index = static_cast<int>(i);
+     }
+@@ -236,9 +276,9 @@
+     lv_subject_set_int(&selected_option_, -1);
+     lv_subject_set_int(&input_count_, 0);
+     lv_subject_set_int(&dirty_, 0);
+-    lv_subject_copy_string(&description_, safe_string(setting, "description").c_str());
++    lv_subject_copy_string(&description_, setting_description(setting).c_str());
+     lv_subject_copy_string(&current_, (lv_tr("Current: ") + current_label(setting)).c_str());
+-    set_page(2, safe_string(setting, "label"));
++    set_page(2, setting_label(setting));
+     if (current_index >= 0) choose_option(current_index);
+ }
+ 
+@@ -250,7 +290,7 @@
+     input_labels_.ensure_size(inputs_.size());
+     input_values_.ensure_size(inputs_.size());
+     for (size_t i = 0; i < inputs_.size(); ++i) {
+-        input_labels_.set_string(i, safe_string(inputs_[i], "label", safe_string(inputs_[i], "name")));
++        input_labels_.set_string(i, setting_label(inputs_[i]));
+         input_values_.set_string(i, safe_string(inputs_[i], "value", safe_string(inputs_[i], "default")));
+     }
+     lv_subject_set_int(&selected_option_, index);
+@@ -275,7 +315,7 @@
+     for (size_t i = 0; i < inputs_.size(); ++i) {
+         const auto value = input(fmt::format("firmware_input_{}", i));
+         if (safe_bool(inputs_[i], "required", true) && value.empty()) {
+-            lv_subject_copy_string(&status_, (lv_tr("Enter: ") + safe_string(inputs_[i], "label")).c_str());
++            lv_subject_copy_string(&status_, (lv_tr("Enter: ") + setting_label(inputs_[i])).c_str());
+             return;
+         }
+         const auto name = safe_string(inputs_[i], "name");
+@@ -285,14 +325,14 @@
+                             name.find("PASSWORD") != std::string::npos ||
+                             name.find("TOKEN") != std::string::npos ||
+                             name.find("API_KEY") != std::string::npos;
+-        input_summary += "\n" + safe_string(inputs_[i], "label", name) + "\n" +
++        input_summary += "\n" + setting_label(inputs_[i]) + "\n" +
+                          (secret ? lv_tr("Entered") : value) + "\n";
+     }
+     pending_ = {{"id", safe_string(setting, "id")}, {"value", safe_string(option, "value")},
+                 {"inputs", values}, {"confirm", true}};
+-    const std::string warning = safe_string(option, "confirm");
+-    const auto review = fmt::format("{}\n{} → {}\n{}\n{}{}", safe_string(setting, "label"),
+-                                    current_label(setting), safe_string(option, "label"), input_summary,
++    const std::string warning = option_warning(setting, option);
++    const auto review = fmt::format("{}\n{} → {}\n{}\n{}{}", setting_label(setting),
++                                    current_label(setting), setting_label(option), input_summary,
+                                     warning.empty() ? lv_tr("Settings apply immediately; related services may restart.") : warning,
+                                     warning.empty() ? "" : lv_tr("\n\nDevice status will be read again after applying."));
+     lv_subject_copy_string(&review_, review.c_str());
+--- a/tests/unit/test_cjk_font_manager.cpp
++++ b/tests/unit/test_cjk_font_manager.cpp
+@@ -23,9 +23,9 @@
+     REQUIRE_FALSE(CjkFontManager::instance().is_loaded());
+ }
+ 
+-TEST_CASE_METHOD(CjkFontManagerFixture, "CjkFontManager: English does not load CJK", "[cjk_font]") {
++TEST_CASE_METHOD(CjkFontManagerFixture, "CjkFontManager: English provides CJK fallback for device text", "[cjk_font]") {
+     CjkFontManager::instance().on_language_changed("en");
+-    REQUIRE_FALSE(CjkFontManager::instance().is_loaded());
++    REQUIRE(CjkFontManager::instance().is_loaded());
+ }
+ 
+ TEST_CASE_METHOD(CjkFontManagerFixture, "CjkFontManager: German does not load CJK", "[cjk_font]") {
+@@ -43,13 +43,13 @@
+     REQUIRE(CjkFontManager::instance().is_loaded());
+ }
+ 
+-TEST_CASE_METHOD(CjkFontManagerFixture, "CjkFontManager: switching zh to en unloads",
++TEST_CASE_METHOD(CjkFontManagerFixture, "CjkFontManager: switching zh to en retains fallback",
+                  "[cjk_font]") {
+     CjkFontManager::instance().on_language_changed("zh");
+     REQUIRE(CjkFontManager::instance().is_loaded());
+ 
+     CjkFontManager::instance().on_language_changed("en");
+-    REQUIRE_FALSE(CjkFontManager::instance().is_loaded());
++    REQUIRE(CjkFontManager::instance().is_loaded());
+ }
+ 
+ TEST_CASE_METHOD(CjkFontManagerFixture, "CjkFontManager: double load is idempotent", "[cjk_font]") {
+@@ -125,7 +125,7 @@
+     CjkFontManager::instance().on_language_changed("zh");
+     REQUIRE(noto_sans_14.fallback != nullptr);
+ 
+-    CjkFontManager::instance().on_language_changed("en");
++    CjkFontManager::instance().on_language_changed("de");
+     REQUIRE(noto_sans_14.fallback == nullptr);
+ }
+ 
+@@ -158,9 +158,9 @@
+                  "[cjk_font][integration]") {
+     auto& mgr = CjkFontManager::instance();
+ 
+-    // Start with English
++    // English keeps CJK for device-supplied names and messages.
+     mgr.on_language_changed("en");
+-    REQUIRE_FALSE(mgr.is_loaded());
++    REQUIRE(mgr.is_loaded());
+ 
+     // Switch to Chinese
+     mgr.on_language_changed("zh");
+--- a/tests/unit/test_fan_overlay_chamber_air.cpp
++++ b/tests/unit/test_fan_overlay_chamber_air.cpp
+@@ -214,12 +214,14 @@
+     REQUIRE(root != nullptr);
+     settle();
+ 
+-    CHECK(fan_cards(root) == 2);
++    CHECK(fan_cards(root) == 4);
+     CHECK(has_label(root, "Aux Bed Fan"));
+     CHECK(has_label(root, "Model Fan"));
++    CHECK(has_label(root, "Exhaust fan"));
++    CHECK(has_label(root, "Recirculation fan"));
+     CHECK_FALSE(has_label(root, "Part Cooling Fan"));
+     REQUIRE(lv_obj_find_by_name(root, "chamber_air_row") != nullptr);
+-    CHECK(lv_obj_has_flag(lv_obj_find_by_name(root, "chamber_air_row"), LV_OBJ_FLAG_HIDDEN));
++    CHECK_FALSE(lv_obj_has_flag(lv_obj_find_by_name(root, "chamber_air_row"), LV_OBJ_FLAG_HIDDEN));
+ 
+     const std::array<const char*, 4> commands = {"M106 S255", "FAN=e1_fan", "FAN=e2_fan",
+                                                   "FAN=e3_fan"};
+@@ -227,7 +229,7 @@
+         CAPTURE(head);
+         tools.set_backend_active_tool(head);
+         settle();
+-        CHECK(fan_cards(root) == 2);
++        CHECK(fan_cards(root) == 4);
+         lv_obj_t* card = lv_obj_get_parent(dial_arc(root, "Model Fan"));
+         REQUIRE(card != nullptr);
+         lv_obj_t* toggle = lv_obj_find_by_name(card, "onoff_switch");
+@@ -242,7 +244,7 @@
+ 
+     tools.set_backend_active_tool(-1);
+     settle();
+-    CHECK(fan_cards(root) == 1);
++    CHECK(fan_cards(root) == 3);
+     CHECK_FALSE(has_label(root, "Model Fan"));
+     CHECK(has_label(root, "Aux Bed Fan"));
+ }
+--- a/tests/unit/test_u1_home_source_color.cpp
++++ b/tests/unit/test_u1_home_source_color.cpp
+@@ -94,3 +94,27 @@
+     process_lvgl(30);
+     CHECK(std::string(lv_subject_get_string(badge)).find("空") != std::string::npos);
+ }
++
++TEST_CASE_METHOD(LVGLUITestFixture,
++                 "U1 home publishes actual head colors without a switcher widget",
++                 "[tool_switcher][u1_home][headless]") {
++    ToolChangerRig rig(4, 8);
++    rig.backend->report_head_inventory = true;
++    rig.backend->physical_presence[0] = true;
++    rig.backend->spool_sources = {4, -1, -1, -1};
++    lv_subject_set_int(get_printer_state().network_state().get_nav_buttons_enabled_subject(), 1);
++    auto source = rig.backend->get_slot_info(4);
++    source.color_rgb = 0x1248EC;
++    source.material = "PLA";
++    REQUIRE(helix::test::apply_edit(*rig.backend, 4, source).success());
++    tool_switcher_publish_home_colors();
++    auto* color = lv_xml_get_subject(nullptr, "tool_switcher_seg_0_color");
++    auto* has_color = lv_xml_get_subject(nullptr, "tool_switcher_seg_0_has_color");
++    REQUIRE(color != nullptr);
++    REQUIRE(has_color != nullptr);
++    CHECK(lv_subject_get_int(has_color) == 1);
++    CHECK((lv_color_to_u32(lv_subject_get_color(color)) & 0xFFFFFF) == 0x1248EC);
++    rig.backend->physical_presence[0] = false;
++    tool_switcher_publish_home_colors();
++    CHECK(lv_subject_get_int(has_color) == 0);
++}
+--- a/ui_xml/fan_control_overlay.xml
++++ b/ui_xml/fan_control_overlay.xml
+@@ -9,9 +9,9 @@
+     <px name="u1_fan_min_col_width" value="190"/>
+   </consts>
+   <api>
+-    <prop name="title" type="string" default="风扇"/>
++    <prop name="title" type="string" default="Fans"/>
+   </api>
+-  <view name="fan_control_overlay" extends="overlay_panel" title="$title" bg_color="#screen_bg">
++  <view name="fan_control_overlay" extends="overlay_panel" title="$title" title_tag="Fans" bg_color="#screen_bg">
+     <!-- Main Content Area - minimal padding for maximum card space -->
+     <lv_obj name="overlay_content" width="100%" height="0" flex_grow="1" scrollable="true" scroll_dir="ver" scrollbar_mode="auto" flex_flow="column" style_flex_main_place="start" style_flex_cross_place="center" style_pad_all="#u1_page_pad" style_pad_gap="#u1_card_gap">
+       <text_body name="fan_connection_status" text="Waiting for device connection" width="100%" style_text_align="center">
+@@ -22,7 +22,7 @@
+                        style_pad_column="#u1_card_gap" style_pad_row="#u1_card_gap">
+         <bind_flag_if_not_eq subject="nav_buttons_enabled" flag="hidden" ref_value="1"/>
+       </responsive_grid>
+-      <!-- FanControlOverlay shows this row only outside the U1 compact list,
++      <!-- FanControlOverlay shows this row when the accessory is fitted,
+            when at least one mode is offered and its accessory is fitted. A printer that
+            reports its active mode highlights it (chamber_air_mode: 0
+            Recirculate, 1 Exhaust, 2 Off, -1 not reported); on one that does
+--- /dev/null
++++ b/tests/ui/test_u1_home_cover_i18n.py
+@@ -0,0 +1,50 @@
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""U1 home and cover controls with a mocked printer, never a live device."""
++import json
++import time
++
++import pytest
++from helix.app import HelixApp
++from conftest import BINARY
++
++
++@pytest.mark.parametrize('language,group', [('en', 'Print & leveling'), ('zh', '打印与调平')])
++def test_u1_home_and_cover(language, group, tmp_path):
++    if not BINARY.exists():
++        pytest.skip('screen simulator has not been built')
++    (tmp_path / 'settings-test.json').write_text(json.dumps({
++        'printers': {'default': {'chamber_air': {'first_fit_shown': True}}},
++        'display': {'animations_enabled': False, 'theme': 'u1-warm'},
++        'language': language,
++    }))
++    with HelixApp(BINARY, tmp_path / 'control.sock', tmp_path / 'app.log',
++                  extra_args=['-s', '480x320', '--display', '0', '--light'],
++                  extra_env={'HELIX_CONFIG_DIR': str(tmp_path),
++                             'HELIX_MOCK_PRINTER': 'snapmaker_u1',
++                             'HELIX_MOCK_AMS': 'multiace',
++                             'HELIX_MOCK_MULTIACE_MODE': 'multi',
++                             'HELIX_MOCK_MULTIACE_UNITS': '2',
++                             'HELIX_MOCK_AUTO_PRINT': '0',
++                             'SDL_RENDER_DRIVER': 'software'}) as app:
++        app.wait_for('tool_switcher_seg_0_has_color', 1, timeout=20)
++        app.click('u1_fan_card')
++        app.wait_for('chamber_air_available', 1)
++        assert not app.state('chamber_air_row')['flags']['hidden']
++        for button in ('btn_chamber_air_recirculate', 'btn_chamber_air_exhaust',
++                       'btn_chamber_air_off'):
++            app.click(button)
++            time.sleep(.15)
++        app.go_back()
++        app.navigate('settings')
++        app.click('row_firmware_settings')
++        app.wait_for('firmware_ready', 1)
++        assert app.get('firmware_group_label_0')['value'] == group
++        app.click('firmware_group_0')
++        if language == 'en':
++            assert app.get('firmware_setting_label_0')['value'] == 'Force Bed Mesh Calibration'
++            app.click('firmware_setting_0')
++            assert app.get('firmware_option_label_0')['value'] == 'Disabled'
++    log = (tmp_path / 'app.log').read_text()
++    for command in ('SET_PURIFIER_MODE MODE=3', 'SET_PURIFIER_MODE MODE=1',
++                    'SET_PURIFIER_MODE MODE=0'):
++        assert command in log
