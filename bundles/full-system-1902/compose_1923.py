@@ -31,6 +31,8 @@ PROFILES = {
              'Rebuild the 233 touchscreen with Chinese and English display support.'),
     '1930': ('2.1.2-233-1902.30', '1.94-233.20261201-paxx.28',
              'Fix loaded head colors, top cover controls, and multilingual screen text.'),
+    '1931': ('2.1.2-233-1902.31', '1.94-233.20261201-paxx.28',
+             'Support legacy MultiACE head color evidence with top cover and multilingual fixes.'),
 }
 
 
@@ -53,9 +55,10 @@ def stage_provider(provider):
 
 def compose(root, previous, output, commit, screen_archive, screen_provenance, profile='1923'):
     version, provider, scope = PROFILES[profile]
-    rebuild_screen = profile in ('1926', '1927', '1929', '1930')
+    rebuild_screen = profile in ('1926', '1927', '1929', '1930', '1931')
     screen_commit = commit if rebuild_screen else SCREEN_COMMIT
-    screen_version = ('1.2.0-233.20261201.1930' if profile == '1930' else
+    screen_version = ('1.2.0-233.20261201.1931' if profile == '1931' else
+                      '1.2.0-233.20261201.1930' if profile == '1930' else
                       '1.2.0-233.20261201.1929' if profile == '1929' else
                       f'1.2.0-233.20261130.{profile}' if rebuild_screen else SCREEN_VERSION)
     if not rebuild_screen:

@@ -4,8 +4,8 @@ on:
     branches: [fix/u1-screen-home-cover-i18n]
   workflow_dispatch:
 env:
-  U1_PROFILE: '1930'
-  SCREEN_VERSION: '1.2.0-233.20261201.1930'
+  U1_PROFILE: '1931'
+  SCREEN_VERSION: '1.2.0-233.20261201.1931'
 permissions:
   contents: read
   actions: read
@@ -125,7 +125,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: U1-1930-screen-build
+          name: U1-1931-screen-build
           path: screen-input/
       - name: Install image assembly tools
         run: sudo apt-get update -qq && sudo apt-get install -y build-essential libssl-dev squashfs-tools
@@ -135,12 +135,12 @@ jobs:
         run: gh api /repos/446599/snapfxxker-os/actions/artifacts/15254096265/zip > "$RUNNER_TEMP/base-1916.zip"
       - name: Compose and verify complete candidate image
         run: |
-          sudo bash bundles/full-system-1902/build_1916.sh "$RUNNER_TEMP/base-1916.zip" output 1930 screen-input/screen.tar.gz screen-input/screen.tar.json
+          sudo bash bundles/full-system-1902/build_1916.sh "$RUNNER_TEMP/base-1916.zip" output 1931 screen-input/screen.tar.gz screen-input/screen.tar.json
           (cd output && sha256sum -c SHA256SUMS.txt)
           cat output/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: U1-233-1930-screen-i18n-candidate
+          name: U1-233-1931-screen-i18n-candidate
           path: output/
           if-no-files-found: error
           compression-level: 0
