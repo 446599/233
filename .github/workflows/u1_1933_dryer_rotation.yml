@@ -137,16 +137,29 @@ jobs:
         run: |
           set -euo pipefail
           make -C "$RUNNER_TEMP/ace2k/firmware" -j4 test-c
-          make -C "$RUNNER_TEMP/ace2k/firmware" -j4 build ACE2K_VERSION=0.17.0-233r1
+          make -C "$RUNNER_TEMP/ace2k/firmware" -j4 build ACE2K_VERSION=0.17.0-r1
           mkdir -p "$RUNNER_TEMP/mcu-output"
-          cp "$RUNNER_TEMP/ace2k/firmware/build/ace2k-0.17.0-233r1.bin" "$RUNNER_TEMP/mcu-output/"
+          cp "$RUNNER_TEMP/ace2k/firmware/build/ace2k-0.17.0-r1.bin" "$RUNNER_TEMP/mcu-output/"
       - name: Test and build J3 all-slot compensated ACE2K
         run: |
           set -euo pipefail
           git -C "$RUNNER_TEMP/ace2k" apply "$GITHUB_WORKSPACE/bundles/ace2k-empty-rotation-experiment/j3e2-calibration.patch"
           make -C "$RUNNER_TEMP/ace2k/firmware" -j4 test-c
-          make -C "$RUNNER_TEMP/ace2k/firmware" -j4 build ACE2K_VERSION=0.17.0-233r1-j3e2
-          cp "$RUNNER_TEMP/ace2k/firmware/build/ace2k-0.17.0-233r1-j3e2.bin" "$RUNNER_TEMP/mcu-output/"
+          make -C "$RUNNER_TEMP/ace2k/firmware" -j4 build ACE2K_VERSION=0.17.0-jr1
+          cp "$RUNNER_TEMP/ace2k/firmware/build/ace2k-0.17.0-jr1.bin" "$RUNNER_TEMP/mcu-output/"
+          # The stock bootloader accepts at most 11 characters in the update
+          # announcement; verify both the embedded version and on-wire name.
+          PYTHONPATH="$RUNNER_TEMP/ace2k/firmware/tools" python3 - "$RUNNER_TEMP/mcu-output" <<'PY'
+          from pathlib import Path
+          import sys
+          from ace2k_flash.image import load_image
+          directory = Path(sys.argv[1])
+          versions = ('0.17.0-r1', '0.17.0-jr1')
+          for version in versions:
+              image = load_image(directory / f'ace2k-{version}.bin', None)
+              assert image.kind == 'ace2k' and image.version == image.announce == version
+          assert len({version[:11] for version in versions}) == len(versions)
+          PY
           (cd "$RUNNER_TEMP/mcu-output" && sha256sum *.bin > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
