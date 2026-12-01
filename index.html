@@ -708,6 +708,10 @@
       .gallery-grid { grid-template-columns: 1fr; }
       .download-box { padding: 24px; }
     }
+    @media (max-width: 640px) {
+      .nav-actions > a:not([hreflang]) { display: none; }
+      .nav-actions { flex-shrink: 0; }
+    }
   </style>
 </head>
 <body>
@@ -728,6 +732,7 @@
         <a href="#download">固件下载</a>
       </nav>
       <div class="nav-actions">
+        <a class="btn btn-ghost" href="en.html" lang="en" hreflang="en" aria-label="Switch to English">English</a>
         <a class="btn btn-ghost" href="https://github.com/446599/snapfxxker-os" target="_blank" rel="noopener">GitHub</a>
         <a class="btn btn-primary" href="#download">获取 v2.1.2</a>
       </div>
@@ -781,7 +786,7 @@
         <div class="bezel-card">
           <div class="bezel-shell">
             <div class="bezel-bar">
-              <span class="bezel-led">SNAPMAKER U1 · 480×320 LIVE UI</span>
+              <span class="bezel-led">SNAPMAKER U1 · 480×320 SCREENSHOTS</span>
               <span>点击画面放大</span>
             </div>
             <div class="screen-viewport" id="heroScreenBox" title="点击放大查看实机截图">

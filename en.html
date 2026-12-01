@@ -1,0 +1,721 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f7f4ee"><meta name="description" content="233 firmware for Snapmaker U1: MultiACE, touchscreen controls, and web print management."><title>233 Firmware · Snapmaker U1</title>
+  <style>
+    :root {
+      --bg: #FAF7F2;
+      --bg-soft: #F3ECE2;
+      --card: #FFFFFF;
+      --ink: #241F1C;
+      --ink-muted: #665B54;
+      --line: #E8DFD4;
+      --amber: #F59E2D;
+      --amber-deep: #D97706;
+      --amber-soft: #FFF3DF;
+      --terra: #B4532A;
+      --terra-soft: #FBECE5;
+      --ok: #1F7A4C;
+      --ok-soft: #E9F7EF;
+      --shadow-sm: 0 2px 10px rgba(36, 31, 28, 0.05);
+      --shadow-md: 0 12px 32px rgba(36, 31, 28, 0.09);
+      --shadow-lg: 0 24px 60px rgba(36, 31, 28, 0.14);
+      --radius: 18px;
+      --radius-sm: 12px;
+      --max: 1140px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(900px 420px at 85% -80px, rgba(245, 158, 45, 0.14), transparent 65%),
+        radial-gradient(700px 380px at 10% 10%, rgba(180, 83, 42, 0.07), transparent 60%),
+        var(--bg);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; text-decoration: none; }
+    img { display: block; max-width: 100%; }
+
+    .wrap {
+      width: min(100% - 32px, var(--max));
+      margin: 0 auto;
+    }
+
+    /* Header */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: saturate(180%) blur(14px);
+      -webkit-backdrop-filter: saturate(180%) blur(14px);
+      background: rgba(250, 247, 242, 0.86);
+      border-bottom: 1px solid rgba(232, 223, 212, 0.8);
+    }
+    .topbar-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      height: 66px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 17px;
+      letter-spacing: -0.02em;
+    }
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--amber), var(--terra));
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-size: 13px;
+      font-weight: 900;
+      box-shadow: 0 6px 14px rgba(180, 83, 42, 0.25);
+    }
+    .brand small {
+      color: var(--ink-muted);
+      font-weight: 600;
+      font-size: 12px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--bg-soft);
+      border: 1px solid var(--line);
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+    .nav a:hover { color: var(--ink); }
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 700;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn-primary {
+      background: linear-gradient(135deg, #F59E2D, #E07B1E);
+      color: #fff;
+      box-shadow: 0 8px 20px rgba(224, 123, 30, 0.28);
+    }
+    .btn-primary:hover { box-shadow: 0 12px 26px rgba(224, 123, 30, 0.36); }
+    .btn-ghost {
+      background: var(--card);
+      color: var(--ink);
+      border-color: var(--line);
+      box-shadow: var(--shadow-sm);
+    }
+    .btn-ghost:hover { border-color: #D2C3B2; background: #FFFDF9; }
+    .btn-lg { padding: 13px 24px; font-size: 15px; border-radius: 14px; }
+
+    /* Hero */
+    .hero {
+      padding: 58px 0 48px;
+    }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1.04fr 1fr;
+      gap: 44px;
+      align-items: center;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--amber-soft);
+      border: 1px solid rgba(245, 158, 45, 0.35);
+      color: #9A5208;
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 18px;
+    }
+    .eyebrow-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--amber);
+      box-shadow: 0 0 0 4px rgba(245, 158, 45, 0.22);
+    }
+    h1 {
+      margin: 0 0 18px;
+      font-size: clamp(32px, 4.4vw, 48px);
+      line-height: 1.16;
+      letter-spacing: -0.03em;
+      font-weight: 850;
+    }
+    .gradient-text {
+      background: linear-gradient(120deg, #D97706, #B4532A);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .hero-desc {
+      margin: 0 0 26px;
+      font-size: 16.5px;
+      color: var(--ink-muted);
+      max-width: 540px;
+    }
+    .hero-cta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 28px;
+    }
+    .hero-stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .stat {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 12px 12px 11px;
+      box-shadow: var(--shadow-sm);
+    }
+    .stat strong {
+      display: block;
+      font-size: 18px;
+      line-height: 1.2;
+      color: var(--ink);
+    }
+    .stat span {
+      display: block;
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    /* Interactive U1 Bezel Simulator */
+    .bezel-card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      padding: 20px;
+      box-shadow: var(--shadow-lg);
+    }
+    .bezel-shell {
+      background: linear-gradient(180deg, #272320, #1A1715);
+      border-radius: 18px;
+      padding: 14px 14px 12px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.08), 0 12px 28px rgba(0,0,0,0.22);
+    }
+    .bezel-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #B4A99E;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      margin-bottom: 10px;
+      padding: 0 4px;
+      text-transform: uppercase;
+    }
+    .bezel-led {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .bezel-led::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #4ADE80;
+      box-shadow: 0 0 8px rgba(74, 222, 128, 0.8);
+    }
+    .screen-viewport {
+      position: relative;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #FAF7F2;
+      aspect-ratio: 480 / 320;
+      cursor: zoom-in;
+    }
+    .screen-viewport img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: opacity 0.18s ease;
+    }
+    .screen-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+    }
+    .screen-tab {
+      flex: 1 1 auto;
+      min-width: 74px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--ink-muted);
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .screen-tab:hover { border-color: var(--amber); color: var(--ink); }
+    .screen-tab.active {
+      background: var(--amber-soft);
+      border-color: var(--amber);
+      color: #8E4A06;
+    }
+    .screen-caption {
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      font-size: 13.5px;
+      color: var(--ink-muted);
+    }
+    .screen-caption strong { color: var(--ink); }
+
+    /* Sections */
+    section { padding: 54px 0; }
+    .section-head {
+      max-width: 720px;
+      margin-bottom: 30px;
+    }
+    .section-kicker {
+      display: inline-block;
+      font-size: 12.5px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--terra);
+      margin-bottom: 8px;
+    }
+    h2 {
+      margin: 0 0 10px;
+      font-size: clamp(24px, 3vw, 34px);
+      line-height: 1.24;
+      letter-spacing: -0.02em;
+    }
+    .section-sub {
+      margin: 0;
+      font-size: 15.5px;
+      color: var(--ink-muted);
+    }
+
+    /* Ease of Use 4 Pillars */
+    .pillars {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .pillar {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      gap: 16px;
+      align-items: flex-start;
+    }
+    .pillar-icon {
+      flex: 0 0 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: var(--amber-soft);
+      border: 1px solid rgba(245, 158, 45, 0.35);
+      color: var(--terra);
+      display: grid;
+      place-items: center;
+      font-size: 20px;
+      font-weight: 800;
+    }
+    .pillar h3 {
+      margin: 0 0 6px;
+      font-size: 17px;
+      line-height: 1.3;
+    }
+    .pillar p {
+      margin: 0;
+      font-size: 14.5px;
+      color: var(--ink-muted);
+    }
+    .tag-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 12px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: var(--bg-soft);
+      color: var(--ink);
+    }
+    .chip-ok { background: var(--ok-soft); color: var(--ok); }
+
+    /* Daily workflow strip */
+    .workflow-strip {
+      margin-top: 22px;
+      background: linear-gradient(135deg, #FFFDF9, #FFF4E3);
+      border: 1px solid rgba(245, 158, 45, 0.35);
+      border-radius: var(--radius);
+      padding: 22px 24px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .wf-item strong {
+      display: block;
+      font-size: 15px;
+      margin-bottom: 4px;
+    }
+    .wf-item .steps-pill {
+      display: inline-block;
+      margin-bottom: 6px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--amber);
+      color: #fff;
+      font-size: 11.5px;
+      font-weight: 800;
+    }
+    .wf-item p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--ink-muted);
+    }
+
+    /* Comparison Table */
+    .table-card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+    }
+    .table-scroll { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 720px;
+      font-size: 14px;
+    }
+    thead th {
+      text-align: left;
+      padding: 15px 18px;
+      background: var(--bg-soft);
+      color: var(--ink);
+      font-weight: 800;
+      border-bottom: 1px solid var(--line);
+    }
+    thead th.col-new {
+      background: var(--amber-soft);
+      color: #8E4A06;
+    }
+    tbody td {
+      padding: 15px 18px;
+      border-bottom: 1px solid #F0E8DE;
+      vertical-align: top;
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody td:first-child {
+      font-weight: 800;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+    td.col-stock { color: var(--ink-muted); }
+    td.col-new {
+      background: rgba(255, 243, 223, 0.32);
+      color: var(--ink);
+    }
+    .badge-new {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 800;
+      background: var(--ok-soft);
+      color: var(--ok);
+      margin-right: 6px;
+      vertical-align: 1px;
+    }
+
+    /* Gallery */
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .shot-card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: var(--shadow-sm);
+      cursor: zoom-in;
+      transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+      display: flex;
+      flex-direction: column;
+    }
+    .shot-card:hover {
+      transform: translateY(-3px);
+      box-shadow: var(--shadow-md);
+      border-color: var(--amber);
+    }
+    .shot-thumb {
+      background: #EFE7DC;
+      padding: 10px 10px 0;
+    }
+    .shot-thumb img {
+      border-radius: 8px 8px 0 0;
+      border: 1px solid rgba(36,31,28,0.08);
+      border-bottom: none;
+      aspect-ratio: 480 / 320;
+      width: 100%;
+      object-fit: cover;
+    }
+    .shot-body {
+      padding: 13px 14px 15px;
+    }
+    .shot-body h3 {
+      margin: 0 0 4px;
+      font-size: 14.5px;
+    }
+    .shot-body p {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      line-height: 1.5;
+    }
+
+    /* Ecosystem cards */
+    .eco-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .eco-card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 22px;
+      box-shadow: var(--shadow-sm);
+    }
+    .eco-card h3 { margin: 0 0 8px; font-size: 17px; }
+    .eco-card p { margin: 0 0 12px; font-size: 14px; color: var(--ink-muted); }
+    .eco-list {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 13.5px;
+      color: var(--ink);
+    }
+    .eco-list li { margin-bottom: 5px; }
+
+    /* Download Box */
+    .download-box {
+      background: linear-gradient(135deg, #27221E, #3B2D24);
+      color: #FFF9F2;
+      border-radius: 24px;
+      padding: 36px;
+      box-shadow: var(--shadow-lg);
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 32px;
+      align-items: center;
+    }
+    .download-box h2 { color: #FFF9F2; }
+    .download-box .section-sub { color: #D7C8B9; }
+    .sha-bar {
+      margin-top: 18px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: #FDE7C3;
+      word-break: break-all;
+    }
+    .copy-btn {
+      flex: 0 0 auto;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(255, 255, 255, 0.12);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .copy-btn:hover { background: rgba(255, 255, 255, 0.22); }
+    .download-links {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .dl-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      transition: background 0.16s ease, transform 0.16s ease;
+    }
+    .dl-item:hover {
+      background: rgba(255, 255, 255, 0.15);
+      transform: translateY(-1px);
+    }
+    .dl-item strong { display: block; font-size: 14.5px; color: #fff; }
+    .dl-item small { color: #D7C8B9; font-size: 12px; }
+    .dl-arrow {
+      font-size: 18px;
+      font-weight: 800;
+      color: var(--amber);
+    }
+
+    /* Footer */
+    footer {
+      padding: 36px 0 54px;
+      color: var(--ink-muted);
+      font-size: 13px;
+      border-top: 1px solid var(--line);
+      margin-top: 28px;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 14px;
+      align-items: center;
+    }
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      font-weight: 600;
+    }
+    .footer-links a:hover { color: var(--ink); }
+
+    /* Lightbox */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(24, 20, 17, 0.84);
+      backdrop-filter: blur(6px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox-box {
+      max-width: 780px;
+      width: 100%;
+      background: var(--card);
+      border-radius: 20px;
+      padding: 18px;
+      box-shadow: var(--shadow-lg);
+    }
+    .lightbox-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      gap: 12px;
+    }
+    .lightbox-top strong { font-size: 16px; }
+    .lightbox-close {
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--ink);
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      font-size: 18px;
+      cursor: pointer;
+    }
+    .lightbox-img {
+      width: 100%;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      image-rendering: auto;
+    }
+    .lightbox-desc {
+      margin: 12px 0 0;
+      font-size: 14px;
+      color: var(--ink-muted);
+    }
+
+    /* Responsive */
+    @media (max-width: 960px) {
+      .hero-grid, .download-box { grid-template-columns: 1fr; }
+      .gallery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .eco-grid, .workflow-strip { grid-template-columns: 1fr; }
+      .nav { display: none; }
+    }
+    @media (max-width: 640px) {
+      .hero { padding-top: 34px; }
+      .pillars { grid-template-columns: 1fr; }
+      .hero-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .gallery-grid { grid-template-columns: 1fr; }
+      .download-box { padding: 24px; }
+    }
+    @media (max-width: 640px) {
+      .nav-actions > a:not([hreflang]) { display: none; }
+      .nav-actions { flex-shrink: 0; }
+    }
+  </style>
+</head><body>
+<header class="topbar"><div class="wrap topbar-inner"><a class="brand" href="#top"><span class="brand-mark">233</span><span>snapfxxker-os</span><small>U1 · PAXX</small></a><nav class="nav" aria-label="Main navigation"><a href="#ease">Features</a><a href="#screens">Screen</a><a href="#compare">Compare</a><a href="#download">Download</a></nav><div class="nav-actions"><a class="btn btn-ghost" href="index.html" lang="zh-CN" hreflang="zh-CN">中文</a><a class="btn btn-ghost" href="https://github.com/446599/snapfxxker-os">GitHub</a><a class="btn btn-primary" href="#download">Get 1902.28</a></div></div></header>
+<main id="top"><section class="hero"><div class="wrap hero-grid"><div><div class="eyebrow"><span class="eyebrow-dot"></span> 1902.28 PRERELEASE · PAXX + MULTIACE 1.94 + 233 SCREEN</div><h1>Multi-material control<br><span class="gradient-text">within reach.</span></h1><p class="hero-desc"><strong>snapfxxker-os</strong> brings MultiACE and a 480 × 320 touchscreen interface to the Snapmaker U1. Manage compatible ACE units and filament paths on screen or through the web console.</p><div class="hero-cta"><a class="btn btn-primary btn-lg" href="https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.28">Download prerelease</a><a class="btn btn-ghost btn-lg" href="#ease">Explore features</a></div><div class="hero-stats"><div class="stat"><strong>4 × 4</strong><span>ACE units and slots</span></div><div class="stat"><strong>1.94</strong><span>MultiACE base</span></div><div class="stat"><strong>480 × 320</strong><span>Touchscreen</span></div><div class="stat"><strong>Web</strong><span>Print management</span></div></div></div>
+<div id="screens" class="bezel-card"><div class="bezel-shell"><div class="bezel-bar"><span class="bezel-led">SNAPMAKER U1 · 480 × 320 SCREENSHOTS</span><span>Device captures in Chinese</span></div><div class="screen-viewport"><img id="en-screen" src="assets/screen-home.png" alt="233 Screen home, device screenshot in Chinese"></div></div><div class="screen-tabs" aria-label="Screen capture selection"><button class="screen-tab active" type="button" data-image="assets/screen-home.png" data-caption="Home: temperatures and material status.">Home</button><button class="screen-tab" type="button" data-image="assets/screen-materials-ace.png" data-caption="Materials: view lanes by ACE unit.">By ACE</button><button class="screen-tab" type="button" data-image="assets/screen-materials-head.png" data-caption="Materials: view lanes by toolhead.">By toolhead</button><button class="screen-tab" type="button" data-image="assets/screen-color-picker.png" data-caption="Choose filament colors.">Color</button><button class="screen-tab" type="button" data-image="assets/screen-control-overview.png" data-caption="Temperature and motion controls.">Controls</button></div><div class="screen-caption" id="en-caption">Home: temperatures and material status.</div></div></div></section>
+<section id="ease"><div class="wrap"><div class="section-head"><span class="section-kicker">1902.28 FEATURES</span><h2>Material management, on the screen and web.</h2><p class="section-sub">Combines upstream MultiACE 1.94 with 233 touchscreen and ACE2K adaptations.</p></div><div class="pillars"><article class="pillar"><div class="pillar-icon">⇄</div><div><h3>Confirmed filament paths</h3><p>Record confirmed ACE2K parking positions. Unload from the toolhead to return filament, or explicitly exit ACE to eject it from the entrance. Optional tube measurement and background swaps depend on your configuration.</p></div></article><article class="pillar"><div class="pillar-icon">▦</div><div><h3>Touchscreen material tasks</h3><p>View slots by ACE or toolhead, select multiple slots, reopen active batch progress, and highlight the loaded slot.</p></div></article><article class="pillar"><div class="pillar-icon">◉</div><div><h3>Material information</h3><p>Read compatible RFID tags and manage material and color on the device. Supported features depend on the ACE firmware and configuration.</p></div></article><article class="pillar"><div class="pillar-icon">▣</div><div><h3>Print from the web</h3><p>View print details, model previews, camera and screen feeds. Select an object in the preview to skip it.</p></div></article></div></div></section>
+<section id="compare"><div class="wrap"><div class="section-head"><span class="section-kicker">STOCK U1 AND 233</span><h2>What does 233 add?</h2><p class="section-sub">A comparison of common workflows. Actual capabilities depend on hardware, firmware and configuration.</p></div><div class="table-card"><div class="table-scroll"><table><thead><tr><th>Feature</th><th>Stock U1</th><th class="col-new">233 firmware</th><th>Purpose</th></tr></thead><tbody><tr><td>Material units</td><td class="col-stock">Stock U1 spool holders and feeders</td><td class="col-new">MultiACE support for up to four compatible ACE units and 16 slots</td><td>Expanded material selection</td></tr><tr><td>Touchscreen</td><td class="col-stock">Stock material and print controls</td><td class="col-new">View by ACE or toolhead, batch tasks and source-aware unload</td><td>Manage paths on the device</td></tr><tr><td>RFID and drying</td><td class="col-stock">Stock compatible hardware</td><td class="col-new">Compatible tag reading and ACE drying controls</td><td>Manage supported material units</td></tr><tr><td>Web controls</td><td class="col-stock">Snapmaker App and Orca</td><td class="col-new">Unified print details, preview, camera and screen feeds</td><td>Monitor and control on the local network</td></tr></tbody></table></div></div></div></section>
+<section id="ecosystem"><div class="wrap"><div class="section-head"><span class="section-kicker">SOURCES &amp; VALIDATION</span><h2>Open-source foundations.</h2><p class="section-sub">Built from upstream projects and the 233 integration.</p></div><div class="eco-grid"><div class="eco-card"><h3>Upstream</h3><ul class="eco-list"><li><a href="https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware">PAXX Extended Firmware</a></li><li><a href="https://github.com/decay71/multiACE">MultiACE</a> 1.94</li><li><a href="https://github.com/prestonbrown/helixscreen">HelixScreen</a> and <a href="https://github.com/tobecwb/ace2k">ACE2K</a></li></ul></div><div class="eco-card"><h3>Validation</h3><p>Cloud contract tests, image build and readback passed. This version booted on one U1 with four ACE units online.</p><p>Some load, unload and swap paths were tested. A full 16-slot hardware regression remains outstanding.</p></div><div class="eco-card"><h3>Before upgrading</h3><p>Back up configuration and calibration, confirm the printer is idle, and check the release notes. A system upgrade does not automatically flash ACE MCU firmware.</p><p>Some bootloaders require 1,000,000 baud; the default web flasher may not connect.</p></div></div></div></section>
+<section id="download"><div class="wrap"><div class="download-box"><div><span class="section-kicker" style="color:#F59E2D">Latest prerelease · 2.1.2-233-1902.28</span><h2>Get the firmware</h2><p class="section-sub">Verify the SHA-256 before installing.</p><div class="sha-bar"><span>SHA-256: ee633488904d724f8f9f13aeebf808b6b1e9366eee97f550a2c1bdd6dca7f79f</span></div></div><div class="download-links"><a class="dl-item" href="https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.28/U1_233_2.1.2-233-1902.28_upgrade.bin"><div><strong>U1 upgrade image</strong><small>PAXX + MultiACE 1.94 + 233 Screen · about 289 MiB</small></div><span class="dl-arrow">↓</span></a><a class="dl-item" href="https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.28/SHA256SUMS.txt"><div><strong>SHA-256 checksums</strong><small>Firmware and provenance files</small></div><span class="dl-arrow">↓</span></a><a class="dl-item" href="https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.28"><div><strong>Release notes</strong><small>Sources, changes and limitations</small></div><span class="dl-arrow">→</span></a></div></div></div></section>
+</main><footer><div class="wrap footer-inner"><div><strong>snapfxxker-os</strong> · Community firmware for Snapmaker U1.</div><div class="footer-links"><a href="https://github.com/446599/snapfxxker-os">GitHub</a><a href="https://github.com/446599/snapfxxker-os/releases">Releases</a></div></div></footer>
+<script>document.querySelectorAll('.screen-tab').forEach(tab => tab.addEventListener('click', () => { document.querySelectorAll('.screen-tab').forEach(t => t.classList.remove('active')); tab.classList.add('active'); const img=document.getElementById('en-screen'); img.src=tab.dataset.image; img.alt=tab.dataset.caption+' Device screenshot in Chinese.'; document.getElementById('en-caption').textContent=tab.dataset.caption; }));</script>
+</body></html>
