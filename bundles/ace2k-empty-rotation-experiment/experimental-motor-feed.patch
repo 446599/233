@@ -127,7 +127,7 @@
  };
  
  enum ace2k_feed_kind {
-@@ -738,6 +740,12 @@
+@@ -738,6 +740,14 @@
  /* Runs one 10 ms tick, after the lane's tick.  Interrupt context. */
  void ace2k_feed_tick(struct ace2k_feed *self, uint32_t now_ms, const struct ace2k_feed_inputs *in);
  
@@ -136,6 +136,8 @@
 +enum ace2k_feed_refusal ace2k_feed_dry_rotate(struct ace2k_feed *self, uint8_t lane,
 +                                              uint32_t length_um, uint32_t speed_um_s,
 +                                              uint8_t seq, uint32_t now_ms);
++bool ace2k_feed_dry_rotate_stop(struct ace2k_feed *self, uint8_t lane, uint8_t seq,
++                                 uint32_t now_ms);
 +
  /* Starts a motion command.
   * - length_um: the length for a feed or a rollback.  The budget for an unload, where 0 means the
@@ -150,7 +152,7 @@
          return true;
      default:
          return false;
-@@ -199,6 +200,29 @@
+@@ -199,6 +200,38 @@
      };
  }
  
@@ -177,10 +179,19 @@
 +    return ACE2K_FEED_ACCEPTED;
 +}
 +
++bool ace2k_feed_dry_rotate_stop(struct ace2k_feed *self, uint8_t lane, uint8_t seq,
++                                 uint32_t now_ms)
++{
++    if (lane >= ACE2K_LANE_COUNT || seq == 0 || self->l[lane].seq != seq ||
++        self->l[lane].mode != ACE2K_FEED_DRY_ROTATING) return false;
++    ace2k_feed_finish(self, lane, ACE2K_FEED_STOPPED, now_ms);
++    return true;
++}
++
  /* An error with the motor already stopped, by the lane core, whose result brought us here, or by
   * ace2k_feed_fail.  The event goes out with the mode it happened in and the odometers of the mode.
   * Then the lane stays in error until clear (rule 8). */
-@@ -229,7 +253,8 @@
+@@ -229,7 +262,8 @@
          enter_error(self, lane, ACE2K_FEED_UNLOAD_INCOMPLETE, now_ms);
          return true;
      }
@@ -190,7 +201,7 @@
          ace2k_feed_notice(self, lane, ACE2K_FEED_DONE);
          go_idle(self, lane, now_ms);
          return true;
-@@ -533,6 +558,10 @@
+@@ -533,6 +567,10 @@
      bool judged = (bool)(self->primed && !self->insert_was_unknown && !in->insert_unknown);
      bool fell = insert_fell(judged, l->insert_last, insert);
      bool rose = insert_rose(judged, l->insert_last, insert);
@@ -201,7 +212,7 @@
      /* An edge during a mode belongs to that mode.  A rollback that brings a piece back to the bay
       * entrance on the tick it ends must not load it again.  So the automatic load reads the mode as
       * it was before the result of this tick could end it. */
-@@ -557,6 +586,7 @@
+@@ -557,6 +595,7 @@
          return;
      }
      ace2k_feed_auto_tick(self, lane, in, load_edge, now_ms);
@@ -260,6 +271,26 @@
                                      "ace2k_feed_start: mode out of range");
      // The host chooses the seq.  Any value 0..255 is accepted, and the events of the mode echo it.
      // The host never sends 0, which marks a motion that the firmware started on its own.  A seq
+@@ -418,6 +419,19 @@
+     // else in it.
+ }
+ DECL_COMMAND(ace2k_feed_cmd_stop, "ace2k_feed_stop lane=%c");
++
++// A stale dryer stop must never stop a later user filament operation.
++void ace2k_feed_cmd_dry_rotate_stop(uint32_t *args)
++{
++    ensure_ready();
++    uint8_t lane = ACE2K_ARG_LANE(args[0], "ace2k_dry_rotate_stop: lane out of range");
++    uint8_t seq = ACE2K_ARG_U8(args[1], "ace2k_dry_rotate_stop: seq out of range");
++    irqstatus_t flag = irq_save();
++    bool stopped = ace2k_feed_dry_rotate_stop(&ace2k_feed_instance, lane, seq, ace2k_tick_now_ms());
++    irq_restore(flag);
++    sendf("ace2k_dry_rotate_stop_response lane=%c seq=%c stopped=%c", lane, seq, stopped ? 1 : 0);
++}
++DECL_COMMAND(ace2k_feed_cmd_dry_rotate_stop, "ace2k_dry_rotate_stop lane=%c seq=%c");
+ 
+ // The last final event of the lane's host start, as the host asks for it when a final event was
+ // lost on the link.  Same fields as the event, all zero before any host start has ended.  The copy
 --- /dev/null
 +++ b/tests/lane/test_dry_motor.c
 @@ -0,0 +1,77 @@
@@ -342,7 +373,7 @@
 +int main(int argc, char **argv) { return TEST_MAIN(argc, argv); }
 --- /dev/null
 +++ b/tests/feed/test_dry_rotate_proof.c
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,157 @@
 +#include "test.h"
 +#include "fake_feed_world.h"
 +
@@ -479,6 +510,24 @@
 +    ASSERT_TRUE(pop(&w, &event));
 +    ASSERT_EQ(event.kind, ACE2K_FEED_STOPPED);
 +    ASSERT_EQ(event.seq, 41);
++    ASSERT_TRUE(!ace2k_feed_dry_rotate_stop(&w.feed, 0, 41, w.now));
++    ASSERT_EQ(ace2k_feed_mode(&w.feed, 0), ACE2K_FEED_ROLLING_BACK);
++    ASSERT_TRUE(w.run[0]);
++}
++
++TEST(scoped_stop_requires_the_current_rotation_sequence)
++{
++    struct world w;
++    world_init(&w);
++    w.in.insert = 0;
++    w.in.in_use_valid = true;
++    step(&w, 0, 0);
++    ASSERT_EQ(ace2k_feed_start(&w.feed, 0, ACE2K_FEED_CMD_DRY_ROTATE,
++                               5000, 9000, 41, w.now), ACE2K_FEED_ACCEPTED);
++    ASSERT_TRUE(!ace2k_feed_dry_rotate_stop(&w.feed, 0, 42, w.now));
++    ASSERT_TRUE(w.run[0]);
++    ASSERT_TRUE(ace2k_feed_dry_rotate_stop(&w.feed, 0, 41, w.now));
++    ASSERT_TRUE(!w.run[0]);
 +}
 +
 +int main(int argc, char **argv) { return TEST_MAIN(argc, argv); }
