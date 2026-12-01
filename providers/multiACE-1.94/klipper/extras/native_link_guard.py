@@ -49,7 +49,11 @@ class NativeExitLinkGuard:
 
     def blocked(self, lane):
         return (type(lane) is int and 0 <= lane < 4
-                and (lane in self._holds or lane in self._quiet or bool(self.recovery_mask & (1 << lane))))
+                and (self.reserved(lane) or bool(self.recovery_mask & (1 << lane))))
+
+    def reserved(self, lane):
+        """An active operation owns the lane; an old recovery record alone does not."""
+        return type(lane) is int and 0 <= lane < 4 and (lane in self._holds or lane in self._quiet)
 
     def mask(self):
         return (sum(1 << lane for lane in self._holds)

@@ -132,12 +132,11 @@
      /* The retry key of the read with motion (see ace2k_feed_search_retry).  search_seq is the
       * host's seq of the read that started the lane's last search, 0 for none.  search_on holds
       * while the mode that read entered runs, and search_end_ms is when it ended.  Any later entry
-@@ -738,6 +745,15 @@
+@@ -738,6 +745,14 @@
  /* Runs one 10 ms tick, after the lane's tick.  Interrupt context. */
  void ace2k_feed_tick(struct ace2k_feed *self, uint32_t now_ms, const struct ace2k_feed_inputs *in);
  
-+/* Experimental primitive: caller supplies a bounded command only for a lane
-+ * whose inlet is known empty and whose full path has been checked by the host. */
++/* Experimental primitive: bounded rotation only while the inlet is known empty. */
 +enum ace2k_feed_refusal ace2k_feed_dry_rotate(struct ace2k_feed *self, uint8_t lane,
 +                                              uint32_t length_um, uint32_t speed_um_s,
 +                                              uint8_t seq, uint32_t token_hi, uint32_t token_lo,
@@ -176,7 +175,7 @@
      end_mode(self, lane, end_ms);
      self->l[lane].mode = ACE2K_FEED_IDLE;
      reset_mode_state(&self->l[lane]);
-@@ -199,6 +202,58 @@
+@@ -199,6 +202,55 @@
      };
  }
  
@@ -202,9 +201,6 @@
 +        ace2k_feed_start_refusal(self, lane, ACE2K_FEED_CMD_ROLLBACK);
 +    if (verdict != ACE2K_FEED_ACCEPTED) return verdict;
 +    if (ace2k_feed_bit(self->last.insert, lane)) return ACE2K_FEED_REFUSED_BUSY;
-+    if (!self->last.in_use_valid) return ACE2K_FEED_REFUSED_SENSORS_STALE;
-+    if (ace2k_feed_bit(self->last.in_use, lane))
-+        return ACE2K_FEED_REFUSED_BUSY;
 +    int rc = ace2k_lane_move_motor(self->lane, lane, ACE2K_LANE_REVERSE,
 +                                   length_um, speed_um_s, now_ms);
 +    if (rc != 0) return rc == -ACE2K_EREFUSED ? ACE2K_FEED_REFUSED_BUSY : ACE2K_FEED_REFUSED_BOUNDS;
@@ -235,7 +231,7 @@
  /* An error with the motor already stopped, by the lane core, whose result brought us here, or by
   * ace2k_feed_fail.  The event goes out with the mode it happened in and the odometers of the mode.
   * Then the lane stays in error until clear (rule 8). */
-@@ -229,7 +284,8 @@
+@@ -229,7 +281,8 @@
          enter_error(self, lane, ACE2K_FEED_UNLOAD_INCOMPLETE, now_ms);
          return true;
      }
@@ -245,18 +241,17 @@
          ace2k_feed_notice(self, lane, ACE2K_FEED_DONE);
          go_idle(self, lane, now_ms);
          return true;
-@@ -533,6 +589,10 @@
+@@ -533,6 +586,9 @@
      bool judged = (bool)(self->primed && !self->insert_was_unknown && !in->insert_unknown);
      bool fell = insert_fell(judged, l->insert_last, insert);
      bool rose = insert_rose(judged, l->insert_last, insert);
-+    if (l->mode == ACE2K_FEED_DRY_ROTATING &&
-+        (insert || in->insert_unknown || !in->in_use_valid || ace2k_feed_bit(in->in_use, lane))) {
++    if (l->mode == ACE2K_FEED_DRY_ROTATING && (insert || in->insert_unknown)) {
 +        ace2k_feed_finish(self, lane, ACE2K_FEED_STOPPED, now_ms);
 +    }
      /* An edge during a mode belongs to that mode.  A rollback that brings a piece back to the bay
       * entrance on the tick it ends must not load it again.  So the automatic load reads the mode as
       * it was before the result of this tick could end it. */
-@@ -557,6 +617,7 @@
+@@ -557,6 +613,7 @@
          return;
      }
      ace2k_feed_auto_tick(self, lane, in, load_edge, now_ms);
@@ -286,12 +281,11 @@
  // The unload's tail, its travel past the bay entrance.  The host's unload wait counts it.
  DECL_CONSTANT("ACE2K_FEED_UNLOAD_TAIL_UM", ACE2K_FEED_UNLOAD_TAIL_UM);
  // The clear of an unload: its default and bounds.  The host checks its key against them before it
-@@ -419,6 +420,39 @@
+@@ -419,6 +420,38 @@
  }
  DECL_COMMAND(ace2k_feed_cmd_stop, "ace2k_feed_stop lane=%c");
  
-+// Experimental bounded rotation command. The host still has to establish that
-+// the whole downstream route is unoccupied; the inlet is not sufficient.
++// Experimental bounded rotation command; a known empty inlet is required.
 +void ace2k_feed_cmd_dry_rotate_start(uint32_t *args)
 +{
 +    ensure_ready();
@@ -427,7 +421,7 @@
 +int main(int argc, char **argv) { return TEST_MAIN(argc, argv); }
 --- /dev/null
 +++ b/tests/feed/test_dry_rotate_proof.c
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,181 @@
 +#include "test.h"
 +#include "fake_feed_world.h"
 +
@@ -477,40 +471,21 @@
 +    ASSERT_TRUE(!w.run[0]);
 +}
 +
-+TEST(rotation_stops_when_in_use_or_inlet_sensor_becomes_unknown)
++TEST(empty_inlet_rotates_regardless_of_downstream_ownership_report)
 +{
 +    struct world w;
 +    world_init(&w);
 +    w.in.insert = 0;
 +    w.in.in_use_valid = true;
++    w.in.in_use = 1;
 +    step(&w, 0, 0);
 +    ASSERT_EQ(ace2k_feed_dry_rotate(&w.feed, 0, 5000, 9000, 41, 1234, 41, w.now), ACE2K_FEED_ACCEPTED);
-+    w.in.in_use = 1;
 +    step(&w, 2, 0);
-+    ASSERT_TRUE(!w.run[0]);
-+    ASSERT_EQ(ace2k_feed_mode(&w.feed, 0), ACE2K_FEED_IDLE);
-+    ASSERT_EQ(ace2k_feed_dry_rotate(&w.feed, 0, 5000, 9000, 42, 1234, 42, w.now), ACE2K_FEED_REFUSED_BUSY);
-+    w.in.in_use = 0;
-+    step(&w, 0, 0);
-+    ASSERT_EQ(ace2k_feed_dry_rotate(&w.feed, 0, 5000, 9000, 43, 1234, 43, w.now), ACE2K_FEED_ACCEPTED);
-+    w.in.insert_unknown = true;
-+    step(&w, 2, 0);
-+    ASSERT_TRUE(!w.run[0]);
-+    ASSERT_EQ(ace2k_feed_mode(&w.feed, 0), ACE2K_FEED_IDLE);
-+}
-+
-+TEST(rotation_requires_valid_ownership_and_stops_if_it_is_lost)
-+{
-+    struct world w;
-+    world_init(&w);
-+    w.in.insert = 0;
-+    step(&w, 0, 0);
-+    ASSERT_EQ(ace2k_feed_dry_rotate(&w.feed, 0, 5000, 9000, 41, 1234, 41, w.now),
-+              ACE2K_FEED_REFUSED_SENSORS_STALE);
-+    w.in.in_use_valid = true;
-+    step(&w, 0, 0);
-+    ASSERT_EQ(ace2k_feed_dry_rotate(&w.feed, 0, 5000, 9000, 42, 1234, 42, w.now), ACE2K_FEED_ACCEPTED);
++    ASSERT_TRUE(w.run[0]);
 +    w.in.in_use_valid = false;
++    step(&w, 2, 0);
++    ASSERT_TRUE(w.run[0]);
++    w.in.insert_unknown = true;
 +    step(&w, 2, 0);
 +    ASSERT_TRUE(!w.run[0]);
 +    ASSERT_EQ(ace2k_feed_mode(&w.feed, 0), ACE2K_FEED_IDLE);

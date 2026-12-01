@@ -1618,7 +1618,7 @@ class Ace2kLink(object):
         return self._motion(method, request.get('params') or {}, rid)
 
     def _dry_rotation_request(self, method, params, rid):
-        """Experimental bounded empty-lane move; the host owns path checks."""
+        """Experimental bounded move when the selected inlet is empty."""
         def reply(code, msg, result=None):
             return {'id': rid, 'code': code, 'msg': msg, 'result': result or {}}
 
@@ -1643,15 +1643,19 @@ class Ace2kLink(object):
             if self._dryer_state() not in DRYER_RUNNING:
                 return reply(FAILED, 'dryer_not_running')
             if attempt is None:
-                sample = native_sample(self._evidence_sensors, self._feed,
-                                       self._evidence_enc, self._fg, lane, self._now())
-                if (sample is None or sample.present or sample.state != 'ready'
-                        or self._in_use is None or self._in_use & (1 << lane)
+                sensors, feed = self._evidence_sensors, self._feed
+                if not self._fresh(sensors) or not self._fresh(feed):
+                    return reply(FAILED, 'lane_unavailable')
+                switches = sensors[1]
+                modes = feed[1].get('mode', ()) if isinstance(feed[1], dict) else ()
+                if (type(switches) is not int or not 0 <= switches <= 0xffff
+                        or switches & (1 << lane)
+                        or not isinstance(modes, (bytes, bytearray, tuple, list))
+                        or len(modes) != 4 or modes[lane] != 0
                         or lane in self._jobs or lane in self._follow
                         or lane in self._tag_reads or lane in self._sessions
-                        or self._native_exit.blocked(lane)):
+                        or self._native_exit.reserved(lane)):
                     return reply(FAILED, 'lane_unavailable')
-                self._lanes_tick(self._now())
                 attempt = {'token': token, 'seq': self._next_seq(lane)}
                 self._dry_rotations[lane] = attempt
             command, response = 'ace2k_dry_rotate_start', 'ace2k_dry_rotate_start_response'

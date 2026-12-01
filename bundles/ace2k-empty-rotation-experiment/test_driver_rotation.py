@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 import types
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 extras = Path(__file__).resolve().parents[2] / 'providers/multiACE-1.94/klipper/extras'
 pkg = types.ModuleType('rotation_driver_tests')
@@ -24,14 +24,12 @@ class DriverRotationTest(unittest.TestCase):
         self.link._dryer_state = Mock(return_value=2)
         self.link._in_use = 0
         self.link._native_exit = Mock()
-        self.link._native_exit.blocked.return_value = False
+        self.link._native_exit.reserved.return_value = False
         self.link._lanes_tick = Mock()
         self.link._next_seq = Mock(return_value=17)
-        self.sample = types.SimpleNamespace(present=False, state='ready')
+        self.link._evidence_sensors = (1., 0)
+        self.link._feed = (1., {'mode': bytes([0, 0, 0, 0])})
         self.params = {'index': 0, 'token_hi': 10, 'token_lo': 20}
-        self.sample_patch = patch.object(driver, 'native_sample', return_value=self.sample)
-        self.sample_patch.start()
-        self.addCleanup(self.sample_patch.stop)
 
     @staticmethod
     def answer(command, response, **kw):
@@ -43,12 +41,26 @@ class DriverRotationTest(unittest.TestCase):
         self.assertNotEqual(self.link._dry_rotation_request('dry_rotate_start', self.params, 1)['code'], 0)
         self.link._call.assert_not_called()
 
-    def test_filament_or_in_use_is_never_rotated(self):
+    def test_present_inlet_is_never_rotated(self):
         self.link._call = Mock()
-        self.sample.present = True
+        self.link._evidence_sensors = (1., 1)
         self.assertNotEqual(self.link._dry_rotation_request('dry_rotate_start', self.params, 1)['code'], 0)
-        self.sample.present = False
+        self.link._call.assert_not_called()
+
+    def test_empty_inlet_allows_rotation_despite_recorded_downstream_source(self):
         self.link._in_use = 1
+        self.link._call = Mock(side_effect=self.answer)
+        self.assertEqual(self.link._dry_rotation_request('dry_rotate_start', self.params, 1)['code'], 0)
+
+    def test_old_recovery_record_does_not_block_empty_inlet(self):
+        self.link._native_exit.blocked.return_value = True
+        self.link._native_exit.reserved.return_value = False
+        self.link._call = Mock(side_effect=self.answer)
+        self.assertEqual(self.link._dry_rotation_request('dry_rotate_start', self.params, 1)['code'], 0)
+
+    def test_active_lane_operation_is_not_interrupted(self):
+        self.link._native_exit.reserved.return_value = True
+        self.link._call = Mock()
         self.assertNotEqual(self.link._dry_rotation_request('dry_rotate_start', self.params, 1)['code'], 0)
         self.link._call.assert_not_called()
 
