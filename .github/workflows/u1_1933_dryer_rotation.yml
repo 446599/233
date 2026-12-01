@@ -55,6 +55,16 @@ jobs:
       - name: Compose and verify complete candidate image
         run: |
           sudo bash bundles/full-system-1902/build_1916.sh "$RUNNER_TEMP/base-1916.zip" output 1933 screen-input/screen.tar.gz screen-input/screen.tar.json
+          sudo chown -R "$(id -u):$(id -g)" output
+          cp mcu-input/*.bin output/
+          cat > output/COMPONENT_PROVENANCE.txt <<'EOF'
+          System source and screen integration commit: 7936a45bdfa3686c3873fbab58b5935117baf7cf
+          Screen build and contract tests: https://github.com/446599/snapfxxker-os/actions/runs/46736548932
+          ACE2K build commit: a5a8454c5585fe88432c5a3ed956024fca45c992
+          ACE2K tests and build: https://github.com/446599/snapfxxker-os/actions/runs/46740373506
+          The two source trees differ only in the GitHub Actions toolchain setup.
+          EOF
+          (cd output && sha256sum ace2k-*.bin COMPONENT_PROVENANCE.txt >> SHA256SUMS.txt)
           (cd output && sha256sum -c SHA256SUMS.txt)
           cat output/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
