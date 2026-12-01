@@ -839,7 +839,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         self.load_length = config.getint('load_length', 2000)
         self.load_retry = config.getint('load_retry', 3)
         self.load_retry_retract = config.getint('load_retry_retract', 50)
-        self.max_dryer_temperature = config.getint('max_dryer_temperature', 55)
+        self.max_dryer_temperature = min(65, config.getint('max_dryer_temperature', 65))
         # Deprecated: extra_purge_length used to extrude extra filament AFTER
         # the stock flush (additive only, could not reduce poop). No longer
         # applied - kept here so existing configs don't error. Use
@@ -965,7 +965,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         self.swap_cool_probe = config.getboolean('swap_cool_probe', True)
         self.swap_probe_temp = config.getint('swap_probe_temp', 175, minval=170, maxval=250)
         self.swap_probe_push = config.getint('swap_probe_push', 5, minval=1, maxval=20)
-        self.dryer_temp = config.getint('dryer_temp', 55, minval=30, maxval=70)
+        self.dryer_temp = min(self.max_dryer_temperature, config.getint('dryer_temp', 55, minval=30, maxval=70))
         self.dryer_duration = config.getint('dryer_duration', 240, minval=10, maxval=480)
 
         self.head_feed_length = {}
@@ -1074,7 +1074,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         self.ace_dryer_temp = {}
         self.ace_dryer_duration = {}
         for i in range(4):
-            self.ace_dryer_temp[i] = config.getint('dryer_temp_%d' % i, self.dryer_temp)
+            self.ace_dryer_temp[i] = min(self.max_dryer_temperature, config.getint('dryer_temp_%d' % i, self.dryer_temp))
             self.ace_dryer_duration[i] = config.getint('dryer_duration_%d' % i, self.dryer_duration)
 
         def _parse_idx_list(key):
@@ -1232,8 +1232,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             # Own drying temperature per unit, master AND follower: it is
             # visible on each card, so it belongs to the card. A follower no
             # longer inherits its master's temp.
-            'temp': config.getint('auto_dry_temp', 50, minval=35,
-                                  maxval=self.max_dryer_temperature),
+            'temp': min(self.max_dryer_temperature, config.getint('auto_dry_temp', 50, minval=35)),
             # FOLLOWER side (ACE Pro): which ACE 2 drives this unit, -1 =
             # none. This replaces the old boolean "I am master of every
             # Pro" on the ACE 2: the relation is now declared where it is
@@ -16687,6 +16686,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         the [ace] defaults."""
         cfg = dict(self.auto_dry_default)
         cfg.update(self._auto_dry_cfg.get(str(idx), {}))
+        cfg['temp'] = min(self.max_dryer_temperature, cfg['temp'])
         return cfg
 
     def _is_v2(self, idx):
@@ -23101,6 +23101,8 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
     def cmd_A_DRY(self, gcmd):
         idx = self._v2_resolve_ace(gcmd)
         temp = gcmd.get_int('TEMP', 50)
+        if temp < 0 or temp > self.max_dryer_temperature:
+            raise self._ace_error(gcmd, 'Wrong temperature', code=200)
         duration = gcmd.get_int('DURATION', 120)
         auto_roll = bool(gcmd.get_int(
             'AUTO_ROLL', 1 if self.dry_auto_roll else 0))
@@ -23118,6 +23120,8 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
     def cmd_A_DRYTEMP(self, gcmd):
         idx = self._v2_resolve_ace(gcmd)
         temp = gcmd.get_int('TEMP')
+        if temp < 0 or temp > self.max_dryer_temperature:
+            raise self._ace_error(gcmd, 'Wrong temperature', code=200)
         self._v2_dispatch_and_wait(gcmd, idx, 'set_dry_temp', {'temp': temp})
 
     cmd_A_FAN_help = '[multiACE] V2 cmd 71 SET_FAN. Usage: A_FAN [ACE=0] [SPEED=0] [FAN1=0] [FAN2=0]'
@@ -24667,6 +24671,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                                  self._auto_dry_for(i).items()},
                 'auto_dry_running': i in getattr(self, '_auto_dry_started', ()),
                 'dryer_status': info.get('dryer_status', {}),
+                'dryer_max_temp': self.max_dryer_temperature,
                 'gate_status':  self._gate_status_per_ace.get(i, []),
                 'feed_assist':  self._feed_assist_per_ace.get(i, -1),
                 # Gen-1 tag tunnel (own store, never _info_per_ace):

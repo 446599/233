@@ -1,0 +1,275 @@
+--- a/include/ams_state.h
++++ b/include/ams_state.h
+@@ -290,7 +290,7 @@
+     static constexpr int DEFAULT_DRYER_TEMP_C = 55;        ///< Default dryer temp (PETG)
+     static constexpr int DEFAULT_DRYER_DURATION_MIN = 240; ///< Default duration (4 hours)
+     static constexpr int kMinDryerTempC = 35;              ///< Minimum dryer temperature
+-    static constexpr int kMaxDryerTempC = 70;              ///< Maximum dryer temperature
++    static constexpr int kMaxDryerTempC = 65;              ///< Maximum dryer temperature
+     static constexpr int kMinDryerDurationMin = 30;        ///< Minimum duration (30 min)
+     static constexpr int kMaxDryerDurationMin = 720;       ///< Maximum duration (12 hours)
+     static constexpr int kDryerTempStepC = 5;              ///< Temperature adjustment step
+--- a/include/u1_filament_overview.h
++++ b/include/u1_filament_overview.h
+@@ -37,7 +37,7 @@
+ 
+   private:
+     enum class Page { Hub, Edit, Color, Dryer, Confirm };
+-    enum class ConfirmKind { Load, Unload };
++    enum class ConfirmKind { Load, Swap, Unload };
+     enum class FeedbackKind { Attention, Info, Success };
+ 
+     struct SlotCard {
+--- a/src/printer/multiace_status.cpp
++++ b/src/printer/multiace_status.cpp
+@@ -159,6 +159,10 @@
+     unit.humidity = float_of(field(u, "humidity"));
+     unit.feed_assist = int_of(field(u, "feed_assist")).value_or(-1);
+     unit.dryer = ace::ace_pro_dryer_info();
++    const int host_dryer_limit = std::clamp(int_of(field(u, "dryer_max_temp")).value_or(65), 35, 65);
++    // ACE2K 0.17 supports 65 C, unlike the generic ACE Pro default.
++    if (unit.protocol == "ace2k") unit.dryer.max_temp_c = 65.0f;
++    unit.dryer.max_temp_c = std::min(unit.dryer.max_temp_c, static_cast<float>(host_dryer_limit));
+     ace::apply_dryer_state(u, unit.dryer);
+     if (const auto* data = field(u, "dry_cycle"); data && data->is_object()) {
+         unit.dryer.allows_during_print =
+@@ -180,7 +184,7 @@
+             }
+         }
+         if (const auto limit = int_of(field(*data, "max_temp")); limit && *limit >= 35)
+-            unit.dryer.max_temp_c = static_cast<float>(*limit);
++            unit.dryer.max_temp_c = static_cast<float>(std::min(host_dryer_limit, *limit));
+         unit.dryer.max_duration_min = 1440;
+     }
+ 
+--- a/src/ui/filament/u1_filament_overview.cpp
++++ b/src/ui/filament/u1_filament_overview.cpp
+@@ -38,7 +38,18 @@
+ bool head_has_filament(const AmsBackend& backend, int head) {
+     if (head < 0 || head >= 4) return false;
+     const auto presence = material_workspace::head_physical_presence(&backend, head);
+-    return presence ? *presence : backend.slot_has_filament_at_toolhead(head);
++    return presence ? *presence : backend.head_has_filament(head).value_or(false);
++}
++
++std::optional<int> current_head_source(const AmsBackend* backend, int head) {
++    if (!backend || head < 0 || head >= 4) return std::nullopt;
++    if (const auto physical = material_workspace::head_physical_source(backend, head)) {
++        // The existing unload implementation dispatches the recorded route.
++        // Do not present a swap unless it agrees with the physical source.
++        return backend->upstream_slot(head) == physical ? physical : std::nullopt;
++    }
++    if (material_workspace::head_physical_presence(backend, head).has_value()) return std::nullopt;
++    return backend->head_has_filament(head) == true ? backend->upstream_slot(head) : std::nullopt;
+ }
+ 
+ std::optional<int> confirmed_source(const AmsBackend* backend, int head, int bay) {
+@@ -297,6 +308,8 @@
+                 self->select_group(idx);
+             }
+         }, this);
++        lv_obj_set_name(group_pills_[static_cast<size_t>(i)],
++                        fmt::format("u1_filament_group_{}", i).c_str());
+         lv_obj_set_user_data(group_pills_[static_cast<size_t>(i)],
+                              reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+     }
+@@ -369,6 +382,10 @@
+                     else if (idx == 3) self->on_action_dry();
+                 }
+             }, this);
++        if (i == 0) {
++            lv_obj_set_name(actions_[i], "u1_filament_load");
++            lv_obj_set_name(lv_obj_get_child(actions_[i], 0), "u1_filament_load_label");
++        }
+         if (i == 3) lv_obj_set_name(actions_[i], "u1_filament_dry");
+         lv_obj_set_user_data(actions_[static_cast<size_t>(i)],
+                              reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+@@ -937,10 +954,13 @@
+     const auto load_eligibility = can_act && external
+         ? backend->slot_op_eligibility(card->global_index, true) : Eligibility::NotSupported;
+     const bool loaded = card && backend && head_has_filament(*backend, card->head);
+-    const bool can_load = can_act && !loaded && card->head >= 0 && !info.path_held(card->head) &&
++    const auto source = card && backend ? current_head_source(backend, card->head) : std::nullopt;
++    const bool swap = loaded && !external && card && source && *source != card->global_index;
++    const bool can_load = can_act && (!loaded || swap) && card->head >= 0 && !info.path_held(card->head) &&
+         (external ? load_eligibility == Eligibility::Eligible : card->inlet_has_filament);
+     lv_label_set_text(lv_obj_get_child(actions_.front(), 0),
+-                      loaded ? (external || card->current ? lv_tr("Loaded") : lv_tr("Tool loaded")) :
++                      swap ? lv_tr("Change filament") : loaded ?
++                      (external || card->current ? lv_tr("Loaded") : lv_tr("Tool loaded")) :
+                       load_eligibility == Eligibility::Empty ? lv_tr("Insert filament first") : lv_tr("Load filament"));
+     const auto lifecycle = get_printer_state().print_state().get_print_lifecycle();
+     const bool can_confirm_source = card && card->connected && backend && !external &&
+@@ -1602,7 +1622,12 @@
+         return;
+     }
+     if (head_has_filament(*backend, slot->head)) {
+-        refresh();
++        const auto source = current_head_source(backend, slot->head);
++        if (slot->ace < 0 || !source || *source == slot->global_index) {
++            show_feedback(lv_tr("Cannot confirm the toolhead filament source. Check the path."), FeedbackKind::Attention);
++            return;
++        }
++        open_confirm(ConfirmKind::Swap);
+         return;
+     }
+     open_confirm(ConfirmKind::Load);
+@@ -1688,18 +1713,28 @@
+     confirm_global_ = slot->global_index;
+     confirm_external_ = slot->ace < 0;
+     auto* backend = AmsState::instance().get_backend();
+-    confirm_source_ = confirmed_source(backend, confirm_head_, confirm_global_);
++    confirm_source_ = kind == ConfirmKind::Swap ? current_head_source(backend, confirm_head_) :
++                      confirmed_source(backend, confirm_head_, confirm_global_);
+     layout_confirm_page();
+-    const bool load = kind == ConfirmKind::Load;
+-    const char* title = load ? lv_tr("Confirm load") : lv_tr("Confirm head unload");
++    const bool load = kind != ConfirmKind::Unload;
++    const char* title = kind == ConfirmKind::Swap ? lv_tr("Change filament") :
++                        load ? lv_tr("Confirm load") : lv_tr("Confirm head unload");
+     std::string target;
+     std::string body;
+     if (load) {
+         target = confirm_external_ ? fmt::format(lv_tr("Tool {} · External spool"), confirm_head_ + 1)
+             : fmt::format(lv_tr("ACE {} · Slot {} -> Tool {}"), slot->ace + 1, slot->local_slot + 1,
+                           confirm_head_ + 1);
+-        body = confirm_external_ ? lv_tr("Insert filament into the external feeder before loading.")
+-                                  : lv_tr("Load the selected filament into the toolhead.");
++        body = kind == ConfirmKind::Swap
++            ? std::string(lv_tr("Unload the toolhead and leave the filament in the ACE.")) + "\n" +
++                lv_tr("Load the selected filament into the toolhead.")
++            : confirm_external_ ? lv_tr("Insert filament into the external feeder before loading.")
++                                : lv_tr("Load the selected filament into the toolhead.");
++        if (kind == ConfirmKind::Swap && confirm_source_) {
++            if (const auto old = multiace::bay_of(*confirm_source_))
++                target = fmt::format(lv_tr("Current ACE {} · Slot {} -> Tool {}"),
++                                     old->first + 1, old->second + 1, confirm_head_ + 1) + "\n" + target;
++        }
+     } else {
+         const auto bay = confirm_source_ ? multiace::bay_of(*confirm_source_) : std::nullopt;
+         target = bay ? fmt::format(lv_tr("Current ACE {} · Slot {} -> Tool {}"),
+@@ -1749,12 +1784,18 @@
+         lv_label_set_text(confirm_body_, lv_tr("Slot connection changed. Go back and retry."));
+         return;
+     }
+-    const bool load = confirm_kind_ == ConfirmKind::Load;
+-    if (load && head_has_filament(*backend, confirm_head_)) {
++    const bool swap = confirm_kind_ == ConfirmKind::Swap;
++    const bool load = confirm_kind_ != ConfirmKind::Unload;
++    if (load && !swap && head_has_filament(*backend, confirm_head_)) {
+         show_hub();
+         return;
+     }
+-    const auto source = confirmed_source(backend, confirm_head_, confirm_global_);
++    if (swap && (!head_has_filament(*backend, confirm_head_) || !confirm_source_)) {
++        lv_label_set_text(confirm_body_, lv_tr("Toolhead source changed. Go back and retry."));
++        return;
++    }
++    const auto source = swap ? current_head_source(backend, confirm_head_) :
++                               confirmed_source(backend, confirm_head_, confirm_global_);
+     if (source != confirm_source_) {
+         lv_label_set_text(confirm_body_, lv_tr("Toolhead source changed. Go back and retry."));
+         return;
+@@ -2284,7 +2325,7 @@
+     ui_keypad_config_t config{};
+     config.initial_value = static_cast<float>(temperature ? dryer_temp_c_ : dryer_hours_);
+     config.min_value = temperature ? 20.0f : 1.0f;
+-    config.max_value = temperature ? 90.0f : 24.0f;
++    config.max_value = temperature ? 65.0f : 24.0f;
+     if (temperature) {
+         if (auto* backend = AmsState::instance().get_backend()) {
+             const int unit = backend ? dryer_unit(backend->get_system_info()) : -1;
+@@ -2397,12 +2438,15 @@
+             self->show_hub();
+     });
+     confirm_title_ = make_label(confirm_page_, lv_tr("Confirm action"), "font_heading", kText());
++    lv_obj_set_name(confirm_title_, "u1_filament_confirm_title");
+     lv_obj_t* card = make_box(confirm_page_);
+     outline_obj(card, kCard(), kBorder(), kCardRadius, 1);
+     lv_obj_set_name(card, "u1_confirm_card");
+     confirm_target_ = make_label(card, "", "font_heading", kText());
++    lv_obj_set_name(confirm_target_, "u1_filament_confirm_target");
+     confirm_extra_ = make_label(card, "", "font_small", kMuted());
+     confirm_body_ = make_label(card, "", "font_body", kText());
++    lv_obj_set_name(confirm_body_, "u1_filament_confirm_body");
+     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+     lv_obj_set_style_pad_all(card, 12, LV_PART_MAIN);
+     lv_obj_set_style_pad_gap(card, kCardGap, LV_PART_MAIN);
+@@ -2419,6 +2463,7 @@
+             if (self->batch_progress_) self->stop_batch_task(); else self->show_hub();
+         }
+     }, this);
++    lv_obj_set_name(confirm_cancel_, "u1_filament_confirm_cancel");
+     batch_next_ = make_soft_button(confirm_page_,"Next slot",false,[](lv_event_t* e) {
+         if (auto* self=static_cast<U1FilamentOverview*>(lv_event_get_user_data(e))) self->next_batch_task();
+     },this);
+--- a/tests/unit/test_multiace_status.cpp
++++ b/tests/unit/test_multiace_status.cpp
+@@ -431,3 +431,22 @@
+     CHECK_FALSE((*parsed.head_physical_source)[1].has_value());
+     CHECK_FALSE((*parsed.head_physical_source)[2].has_value());
+ }
++
++TEST_CASE("ACE2K dryer limit is 65 and respects a lower reported limit", "[multiace][dryer]") {
++    auto frame = json{{"aces", json::array({
++        {{"idx", 0}, {"connected", true}, {"protocol", "ace2k"}},
++        {{"idx", 1}, {"connected", true}, {"protocol", "ace2k"},
++         {"dry_cycle", {{"max_temp", 55}}}},
++        {{"idx", 2}, {"connected", true}, {"protocol", "ace2k"},
++         {"dry_cycle", {{"max_temp", 80}}}},
++        {{"idx", 3}, {"connected", true}, {"protocol", "ace2k"},
++         {"dryer_max_temp", 50}, {"dry_cycle", {{"max_temp", 60}}}}
++    })}};
++    const auto parsed = parse_ace_status(frame);
++    REQUIRE(parsed.aces);
++    REQUIRE(parsed.aces->size() == 4);
++    CHECK((*parsed.aces)[0].dryer.max_temp_c == 65.0f);
++    CHECK((*parsed.aces)[1].dryer.max_temp_c == 55.0f);
++    CHECK((*parsed.aces)[2].dryer.max_temp_c == 65.0f);
++    CHECK((*parsed.aces)[3].dryer.max_temp_c == 50.0f);
++}
+--- /dev/null
++++ b/tests/ui/test_u1_filament_swap.py
+@@ -0,0 +1,42 @@
++# SPDX-License-Identifier: GPL-3.0-or-later
++import json
++import time
++
++import pytest
++from helix.app import HelixApp
++from conftest import BINARY
++
++
++def test_swap_is_confirmed_before_dispatch(tmp_path):
++    if not BINARY.exists():
++        pytest.skip('screen simulator is not built')
++    (tmp_path / 'settings-test.json').write_text(json.dumps({
++        'printers': {'default': {'chamber_air': {'first_fit_shown': True}}},
++        'display': {'animations_enabled': False, 'theme': 'u1-warm'},
++        'language': 'en',
++    }))
++    with HelixApp(BINARY, tmp_path / 'control.sock', tmp_path / 'app.log',
++                  extra_args=['-s', '480x320', '--display', '0', '--light'],
++                  extra_env={'HELIX_CONFIG_DIR': str(tmp_path),
++                             'HELIX_MOCK_PRINTER': 'snapmaker_u1',
++                             'HELIX_MOCK_AMS': 'multiace',
++                             'HELIX_MOCK_MULTIACE_MODE': 'multi',
++                             'HELIX_MOCK_MULTIACE_UNITS': '2',
++                             'HELIX_MOCK_AUTO_PRINT': '0',
++                             'SDL_RENDER_DRIVER': 'software'}) as app:
++        app.navigate('filament')
++        app.wait_for('ams_slot_4_color', 0xFF0000, timeout=10)
++        app.click('u1_filament_group_1')
++        deadline = time.monotonic() + 5
++        while time.monotonic() < deadline:
++            if app.text('u1_filament_load_label') == 'Change filament':
++                break
++            time.sleep(.1)
++        assert app.text('u1_filament_load_label') == 'Change filament'
++        app.click('u1_filament_load')
++        assert app.text('u1_filament_confirm_title') == 'Change filament'
++        target = app.text('u1_filament_confirm_target')
++        assert 'ACE 1' in target and 'ACE 2' in target and 'Slot 1' in target
++        assert 'leave the filament in the ACE' in app.text('u1_filament_confirm_body')
++        app.click('u1_filament_confirm_cancel')
++        assert 'ACE_UNLOAD_HEAD' not in (tmp_path / 'app.log').read_text()

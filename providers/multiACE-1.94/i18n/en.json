@@ -351,6 +351,7 @@
       "dryer_duration": "Dryer duration default (min)",
       "dryer_duration_override": "Dryer duration override",
       "dryer_temp": "Dryer temp default (°C)",
+      "dryer_temp_limit": "Drying temperature must be between 0 and 65 °C.",
       "dryer_temp_override": "Dryer temp override",
       "extrusion_retry": "Extrusion retry count",
       "fa_load_disable": "Disable feed-assist / MMU feed during load",

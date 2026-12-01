@@ -3644,7 +3644,7 @@ createApp({
     // into without selecting its content produces 450 instead of 50, and a
     // typo should not become a printer-side error popup.
     const _AUTO_DRY_RANGE = {RH_START: [5, 95], RH_END: [1, 94],
-                             TEMP: [35, 80], ADD_TIME: [0, 600]};
+                             TEMP: [35, 65], ADD_TIME: [0, 600]};
     // Master is an ACE INDEX (-1 = none), not a number to clamp into a range.
     // `state` is a reactive object, NOT a ref - state.value is undefined
     // here, and the TypeError would kill the whole dry-panel render on
@@ -6864,6 +6864,12 @@ createApp({
     async function _saveConfigForm(fresh = null) {
       configLog.value = t("ui.common.saving");
       try {
+        const temperatures = [configForm.dryer_temp,
+          ...configForm.perAce.map(ace => ace.dryer_temp)];
+        if (temperatures.some(value => value !== '' && value != null &&
+            (!Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 65))) {
+          throw new Error(t('ui.config.dryer_temp_limit'));
+        }
         // LOST-UPDATE GUARD: the form PATCHES the browser's cached copy of
         // the file, so a tab that loaded an older revision would silently
         // write it back (e.g. revert a cfg repaired via SSH). We send the

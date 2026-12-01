@@ -352,6 +352,7 @@
       "dryer_duration": "Trockner-Dauer Standard (min)",
       "dryer_duration_override": "Trockner-Dauer Override",
       "dryer_temp": "Trockner-Temp Standard (°C)",
+      "dryer_temp_limit": "Die Trocknertemperatur muss zwischen 0 und 65 °C liegen.",
       "dryer_temp_override": "Trockner-Temp Override",
       "extrusion_retry": "Extrusion-Retry-Anzahl",
       "fa_load_disable": "Feed-Assist / MMU-Vorschub beim Laden deaktivieren",

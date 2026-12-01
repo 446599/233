@@ -157,6 +157,7 @@
       "fa_print_disable": "打印时禁用辅助送料",
       "fa_load_disable": "进料时禁用辅助送料 / MMU 送料",
       "dryer_temp": "默认烘干温度 (°C)",
+      "dryer_temp_limit": "烘干温度必须在 0 至 65 °C 之间。",
       "dryer_duration": "默认烘干时长 (min)",
       "display_index_base": "显示索引起始值",
       "load_retry": "进料重试次数",

@@ -33,6 +33,8 @@ PROFILES = {
              'Fix loaded head colors, top cover controls, and multilingual screen text.'),
     '1931': ('2.1.2-233-1902.31', '1.94-233.20261201-paxx.28',
              'Support legacy MultiACE head color evidence with top cover and multilingual fixes.'),
+    '1932': ('2.1.2-233-1902.32', '1.94-233.20261201-paxx.32',
+             'Dryer 65 C boundary and confirmed head filament swap; empty-slot rotation pending.'),
 }
 
 
@@ -55,9 +57,10 @@ def stage_provider(provider):
 
 def compose(root, previous, output, commit, screen_archive, screen_provenance, profile='1923'):
     version, provider, scope = PROFILES[profile]
-    rebuild_screen = profile in ('1926', '1927', '1929', '1930', '1931')
+    rebuild_screen = profile in ('1926', '1927', '1929', '1930', '1931', '1932')
     screen_commit = commit if rebuild_screen else SCREEN_COMMIT
-    screen_version = ('1.2.0-233.20261201.1931' if profile == '1931' else
+    screen_version = ('1.2.0-233.20261201.1932' if profile == '1932' else
+                      '1.2.0-233.20261201.1931' if profile == '1931' else
                       '1.2.0-233.20261201.1930' if profile == '1930' else
                       '1.2.0-233.20261201.1929' if profile == '1929' else
                       f'1.2.0-233.20261130.{profile}' if rebuild_screen else SCREEN_VERSION)

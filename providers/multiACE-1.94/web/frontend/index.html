@@ -514,7 +514,7 @@
                        (ACE_SET_AUTO_DRY TEMP=) instead of in this browser. -->
                   <label>{{ t('ui.dashboard.temp_pill') }}
                     <input type="number" @focus="$event.target.select()"
-                           min="35" max="80" step="1"
+                           min="35" max="65" step="1"
                            :class="{invalid: autoDryFieldError(ace.idx, 'TEMP')}"
                            :value="autoDryValue(ace.idx, 'TEMP', ace.auto_dry ? ace.auto_dry.temp : 50)"
                            @input="autoDryInput(ace.idx, 'TEMP', $event)"
@@ -2638,7 +2638,7 @@
         <div class="nt-pgroup nt-pg-dryer">
         <div class="config-row">
           <label>{{ t('ui.config.dryer_temp') }}</label>
-          <input type="number" v-model.number="configForm.dryer_temp" min="0" max="80" step="1" placeholder="-">
+          <input type="number" v-model.number="configForm.dryer_temp" min="0" max="65" step="1" placeholder="-">
         </div>
         <div class="config-row">
           <label>{{ t('ui.config.dryer_duration') }}</label>
@@ -2761,7 +2761,7 @@
           <div class="per-ace-row">
             <label>{{ t('ui.config.dryer_temp_override') }}
               <input type="number" v-model.number="configForm.perAce[i-1].dryer_temp"
-                     min="0" max="80" step="1" placeholder="-"> °C
+                     min="0" max="65" step="1" placeholder="-"> °C
             </label>
           </div>
           <div class="per-ace-row">

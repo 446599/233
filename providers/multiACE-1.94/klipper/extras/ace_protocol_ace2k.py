@@ -1722,7 +1722,10 @@ class Ace2kLink(object):
             minutes = int(round(float(params.get('duration', 0))))
         except (TypeError, ValueError):
             return reply(-1, 'range')
-        temp = min(max(want, lo), hi)
+        # Never claim success for a higher temperature than the MCU can apply.
+        if want > min(hi, 65):
+            return reply(-1, 'dryer_temperature_out_of_range')
+        temp = max(want, lo)
         minutes = min(max(minutes, 1), mx)
         if self._dryer_state() == 4:
             # A fault whose cause is gone clears; anything else refuses
