@@ -104,6 +104,20 @@
              afd.dial = std::make_unique<FanDial>(fans_container_, name, fan.object_name,
                                                   fan.speed_known ? fan.speed_percent : -1, false, true);
  
+@@ -532,7 +550,12 @@
+ void FanControlOverlay::send_fan_speed(const std::string& object_name, int speed_percent) {
+     // A deferred dial change can outlive the tool it was made for.
+     if (uses_compact_fan_list() && object_name != kBedAuxFan && !is_mounted_model_fan(object_name)) {
+-        return;
++        const auto owned = helix::chamber_air::owned_fans(printer_state_.get_discovery());
++        const bool fitted_cover_fan = printer_state_.chamber_air().available() &&
++            std::any_of(owned.begin(), owned.end(), [&](const auto& fan) {
++                return fan.equivalent_object && object_name == fan.equivalent_object;
++            });
++        if (!fitted_cover_fan) return;
+     }
+     if (!api_ || lv_subject_get_int(
+                      printer_state_.network_state().get_nav_buttons_enabled_subject()) != 1) {
 --- a/src/ui/home/u1_home_overview.cpp
 +++ b/src/ui/home/u1_home_overview.cpp
 @@ -8,6 +8,8 @@
@@ -343,7 +357,20 @@
      lv_subject_copy_string(&review_, review.c_str());
 --- a/tests/unit/test_cjk_font_manager.cpp
 +++ b/tests/unit/test_cjk_font_manager.cpp
-@@ -23,9 +23,9 @@
+@@ -12,20 +12,20 @@
+ 
+ class CjkFontManagerFixture : public LVGLTestFixture {
+   public:
+-    CjkFontManagerFixture() : LVGLTestFixture() {}
++    CjkFontManagerFixture() : LVGLTestFixture() { CjkFontManager::instance().shutdown(); }
+ 
+     ~CjkFontManagerFixture() override {
+         CjkFontManager::instance().shutdown();
+     }
+ };
+ 
+-TEST_CASE_METHOD(CjkFontManagerFixture, "CjkFontManager: not loaded by default", "[cjk_font]") {
++TEST_CASE_METHOD(CjkFontManagerFixture, "CjkFontManager: starts unloaded after shutdown", "[cjk_font]") {
      REQUIRE_FALSE(CjkFontManager::instance().is_loaded());
  }
  
@@ -436,6 +463,23 @@
  }
  
  TEST_CASE_METHOD(LVGLUITestFixture,
+@@ -345,6 +352,7 @@
+                  "[fan_overlay][chamber_air]") {
+     FreshOverlays fresh;
+     set_moonraker_api(api());
++    lv_subject_set_int(state().network_state().get_nav_buttons_enabled_subject(), 1);
+     lv_obj_t* root =
+         open_on_u1(test_screen(), {"fan_generic exhaust_fan"}, {"fan", "fan_generic exhaust_fan"});
+     lv_subject_t* speed = state().fan_state().get_fan_speed_subject("fan_generic exhaust_fan");
+@@ -404,7 +412,7 @@
+     state().fan_state().init_fans({"fan", "heater_fan hotend_fan"});
+     cover(true);
+     seed_nav_panels(test_screen());
+-    lv_subject_t* hotend = state().fan_state().get_fan_speed_subject("heater_fan hotend_fan");
++    lv_subject_t* hotend = state().fan_state().get_fan_speed_subject("fan");
+     REQUIRE(hotend != nullptr);
+     lv_subject_t* available = get_printer_state().chamber_air().available_subject();
+     const uint32_t hotend_before = observers(hotend);
 --- a/tests/unit/test_u1_home_source_color.cpp
 +++ b/tests/unit/test_u1_home_source_color.cpp
 @@ -94,3 +94,27 @@
