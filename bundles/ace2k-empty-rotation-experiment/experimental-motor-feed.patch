@@ -286,7 +286,7 @@
  // The unload's tail, its travel past the bay entrance.  The host's unload wait counts it.
  DECL_CONSTANT("ACE2K_FEED_UNLOAD_TAIL_UM", ACE2K_FEED_UNLOAD_TAIL_UM);
  // The clear of an unload: its default and bounds.  The host checks its key against them before it
-@@ -419,6 +420,38 @@
+@@ -419,6 +420,39 @@
  }
  DECL_COMMAND(ace2k_feed_cmd_stop, "ace2k_feed_stop lane=%c");
  
@@ -301,8 +301,8 @@
 +    enum ace2k_feed_refusal verdict = ace2k_feed_dry_rotate(
 +        &ace2k_feed_instance, lane, args[2], args[3], seq, args[4], args[5], ace2k_tick_now_ms());
 +    irq_restore(flag);
-+    sendf("ace2k_dry_rotate_start_response lane=%c seq=%c accepted=%c reason=%c", lane, seq,
-+          verdict == ACE2K_FEED_ACCEPTED ? 1 : 0, (uint8_t)verdict);
++    sendf("ace2k_dry_rotate_start_response lane=%c seq=%c accepted=%c reason=%c token_hi=%u token_lo=%u",
++          lane, seq, verdict == ACE2K_FEED_ACCEPTED ? 1 : 0, (uint8_t)verdict, args[4], args[5]);
 +}
 +DECL_COMMAND(ace2k_feed_cmd_dry_rotate_start,
 +             "ace2k_dry_rotate_start lane=%c seq=%c length_um=%u speed_um_s=%u token_hi=%u token_lo=%u");
@@ -317,7 +317,8 @@
 +    bool stopped = ace2k_feed_dry_rotate_stop(&ace2k_feed_instance, lane, seq, args[2], args[3],
 +                                               ace2k_tick_now_ms());
 +    irq_restore(flag);
-+    sendf("ace2k_dry_rotate_stop_response lane=%c seq=%c stopped=%c", lane, seq, stopped ? 1 : 0);
++    sendf("ace2k_dry_rotate_stop_response lane=%c seq=%c stopped=%c token_hi=%u token_lo=%u", lane,
++          seq, stopped ? 1 : 0, args[2], args[3]);
 +}
 +DECL_COMMAND(ace2k_feed_cmd_dry_rotate_stop,
 +             "ace2k_dry_rotate_stop lane=%c seq=%c token_hi=%u token_lo=%u");
