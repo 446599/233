@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>snapfxxker-os（233 固件）— 为 Snapmaker U1 打造的多色原生触屏体验</title>
-  <meta name="description" content="面向 Snapmaker U1 + Anycubic ACE 的集成固件：PAXX 12 底座 + MultiACE .15.112 + 自制 480×320 原生触屏界面，把 4 喷头 × 16 槽位多色打印做到 1~2 步直达。" />
+  <meta name="description" content="面向 Snapmaker U1 + Anycubic ACE 的集成固件：PAXX 底座 + MultiACE 1.94 + 233 触屏，查看 1902.28 预发布功能和下载。" />
   <style>
     :root {
       --bg: #FAF7F2;
@@ -741,7 +741,7 @@
         <div>
           <div class="eyebrow">
             <span class="eyebrow-dot"></span>
-            PAXX 12 + MultiACE .15.112 + 自制 480×320 原生屏
+            1902.28 预发布 · PAXX + MultiACE 1.94 + 233 Screen
           </div>
           <h1>
             把 Snapmaker U1 的多色体验，<br />
@@ -752,8 +752,8 @@
             <strong>snapfxxker-os（233 固件）</strong>在 PAXX 12 底座上重做了整套 480×320 原生触屏界面，并整合多固件 ACE 混插与防呆恢复机制——一切高频操作，在机身上 <strong>1~2 步直达</strong>。
           </p>
           <div class="hero-cta">
-            <a class="btn btn-primary btn-lg" href="https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-paxx8d8af0d.2" target="_blank" rel="noopener">
-              下载最新固件（v2.1.2-233-paxx8d8af0d.2）
+            <a class="btn btn-primary btn-lg" href="https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.28" target="_blank" rel="noopener">
+              下载 1902.28 预发布版
             </a>
             <a class="btn btn-ghost btn-lg" href="#compare">查看原厂对比</a>
           </div>
@@ -878,7 +878,7 @@
           <div class="wf-item">
             <span class="steps-pill">1 次点按</span>
             <strong>屏幕一键启动烘干</strong>
-            <p>无需切到电脑端，机身直接控制各台 ACE 烘干启停；国内 220V 用户可选配调优版 <code>ace2k-0.16.0-233b</code>。</p>
+            <p>无需切到电脑端，可在机身控制兼容 ACE 的烘干启停；实际支持情况取决于料仓和固件。</p>
           </div>
         </div>
       </div>
@@ -910,7 +910,7 @@
                 <tr>
                   <td>多色供料能力</td>
                   <td class="col-stock">原生仅支持 4 个独立外置料盘（最多 4 色），不支持多盒切换。</td>
-                  <td class="col-new"><span class="badge-new">新增</span>集成 MultiACE <code>.15.112</code>，支持最多 <strong>4 台 ACE 共 16 槽</strong>自动换料与路由映射。</td>
+                  <td class="col-new"><span class="badge-new">新增</span>集成 MultiACE <code>1.94</code> 与 233 适配，支持最多 <strong>4 台 ACE 共 16 槽</strong>自动换料与路由映射。</td>
                   <td>四头并行 + 多盒扩展，复杂多色件无需半夜守着手动换卷。</td>
                 </tr>
                 <tr>
@@ -935,19 +935,19 @@
                   <td>送丝 / 回抽精准度</td>
                   <td class="col-stock">外置手动进退料，无长管行程闭环。</td>
                   <td class="col-new"><span class="badge-new">优化</span><code>ace2k</code> 插料自动进丝停泊（<code>tag_read_load</code>）+ <strong>实时编码器行程追踪回抽</strong>（实测 1526.7mm 精准回位）。</td>
-                  <td>消除过量回抽把料拉出进料口的问题，换料成功率大幅提升。</td>
+                  <td>使用已确认的料路信息回退；实际效果取决于硬件和路径。</td>
                 </tr>
                 <tr>
                   <td>烘干与 220V 适配</td>
                   <td class="col-stock">无法在打印机屏幕或统一界面控制料盒烘干。</td>
-                  <td class="col-new"><span class="badge-new">优化</span>屏幕与 Web 直接启停烘干；附带 220V/50Hz 升温曲线调优版 <code>ace2k-0.16.0-233b</code> 固件（消除 31 秒误报停机）。</td>
-                  <td>国内 220V 电网直接稳跑烘干，不再反复掉线或报错。</td>
+                  <td class="col-new"><span class="badge-new">优化</span>屏幕与 Web 可控制兼容 ACE 的烘干；ACE MCU 固件需单独管理。</td>
+                  <td>查看温度和运行状态，实际功能取决于设备及固件版本。</td>
                 </tr>
                 <tr>
                   <td>异常处理与换料效率</td>
                   <td class="col-stock">异常中断后恢复流程零散，缺乏细粒度恢复引导。</td>
                   <td class="col-new"><span class="badge-new">修复</span>修复 V2 <code>phase3 NO FLOW</code> 后 <code>ACE_UNLOAD_HEAD</code> 卸料死锁；支持可选 <strong>Multi 模式后台换料（<code>ace_bg_swap</code>）</strong>。</td>
-                  <td>偶发未咬合时一键退料重装不卡死，后台换料进一步省时间。</td>
+                  <td>按实际故障和料路处理恢复，后台换料按设备条件启用。</td>
                 </tr>
                 <tr>
                   <td>摄像头与扩展能力</td>
@@ -1064,22 +1064,22 @@
           </div>
 
           <div class="eco-card">
-            <h3>220V 烘干调优（<code>ace2k-0.16.0-233b</code>）</h3>
-            <p>针对国内 220V/50Hz 电网实测调校，告别 31 秒升温率误报。</p>
+            <h3>1902.28 料路与屏幕</h3>
+            <p>为 ACE2K、多槽任务和屏幕操作整合 233 适配。</p>
             <ul class="eco-list">
-              <li>开启并行通道（<code>ACE2K_LANES_CONCURRENT=1</code>）</li>
-              <li>通过 1,224 项 C 单元测试，堵风道超温保护完整保留</li>
-              <li>实机连续 45°C 烘干零故障、正常升温与停机</li>
+              <li>记录已确认的停放位置，区分喷头退料与退出 ACE</li>
+              <li>触屏批量任务进度、右上角多选和已装料槽位高亮</li>
+              <li>可选料管测距与后台换料，具体取决于设备和配置</li>
             </ul>
           </div>
 
           <div class="eco-card">
-            <h3>安全升级与严苛校验</h3>
-            <p>打包即做全链路自动化校验，把翻车风险拦在刷机前。</p>
+            <h3>网页打印管理与验证</h3>
+            <p>查看任务进度、模型预览、摄像头及屏幕画面。</p>
             <ul class="eco-list">
-              <li>37/37 MultiACE 回归单测 + 解包回读分区 SHA-256 校验</li>
-              <li>ARM64 chroot 全套冒烟测试（UI、权限 0755、摄像头、回滚）</li>
-              <li>修复 V2 <code>load_failed</code> 卸料死锁，异常恢复畅通无阻</li>
+              <li>支持在预览中选择需要跳过的模型</li>
+              <li>云端契约测试、整包构建和回读校验通过</li>
+              <li>已部署到一台 U1；完整 16 槽实机回归仍待完成</li>
             </ul>
           </div>
         </div>
@@ -1091,35 +1091,35 @@
       <div class="wrap">
         <div class="download-box">
           <div>
-            <span class="section-kicker" style="color: #F59E2D;">Latest Pre-release · 2.1.2-233-paxx8d8af0d.2</span>
+            <span class="section-kicker" style="color: #F59E2D;">Latest Pre-release · 2.1.2-233-1902.28</span>
             <h2>立即体验 snapfxxker-os</h2>
             <p class="section-sub">
-              刷写前请先校验 SHA-256 并备份 <code>printer_data/config</code>。Multi 模式后台换料（<code>ace_bg_swap</code>）默认关闭，确认普通换料顺畅后再按需开启。
+              预发布版本。升级前请校验 SHA-256、备份配置并确认设备空闲。整机升级不会自动刷写 ACE MCU；部分 ACE 的 Bootloader 需要 1,000,000 baud，请先阅读发布说明。
             </p>
             <div class="sha-bar">
-              <span id="shaText">SHA-256: 0d7b4039696a0a3b98df093b58a333fb0de5b5372ab665bf4d6a9d3165b942bf</span>
+              <span id="shaText">SHA-256: ee633488904d724f8f9f13aeebf808b6b1e9366eee97f550a2c1bdd6dca7f79f</span>
               <button class="copy-btn" id="copyShaBtn" type="button">复制校验和</button>
             </div>
           </div>
 
           <div class="download-links">
-            <a class="dl-item" href="https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-paxx8d8af0d.2/U1_233_2.1.2-233-paxx8d8af0d.2_upgrade.bin" target="_blank" rel="noopener">
+            <a class="dl-item" href="https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.28/U1_233_2.1.2-233-1902.28_upgrade.bin" target="_blank" rel="noopener">
               <div>
                 <strong>U1 完整升级固件包（推荐）</strong>
-                <small>PAXX 12 + MultiACE .15.112 + 自制屏 · 289 MiB</small>
+                <small>PAXX + MultiACE 1.94 + 233 屏幕 · 约 289 MiB</small>
               </div>
               <span class="dl-arrow">↓</span>
             </a>
 
-            <a class="dl-item" href="https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-paxx8d8af0d.2/ace2k-0.16.0-233b.bin" target="_blank" rel="noopener">
+            <a class="dl-item" href="https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.28/SHA256SUMS.txt" target="_blank" rel="noopener">
               <div>
-                <strong>ace2k-0.16.0-233b.bin（可选）</strong>
-                <small>ACE 2 Pro 220V 调优并行通道固件 · 73 KiB</small>
+                <strong>SHA256SUMS.txt（校验清单）</strong>
+                <small>固件和构建溯源文件的 SHA-256 校验值</small>
               </div>
               <span class="dl-arrow">↓</span>
             </a>
 
-            <a class="dl-item" href="https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-paxx8d8af0d.2" target="_blank" rel="noopener">
+            <a class="dl-item" href="https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.28" target="_blank" rel="noopener">
               <div>
                 <strong>查看完整 Release 说明与校验清单</strong>
                 <small>含 SHA256SUMS.txt、composition.json 与验证记录</small>
@@ -1214,7 +1214,7 @@
       document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLightbox(); });
 
       const copyBtn = document.getElementById('copyShaBtn');
-      const shaVal = '0d7b4039696a0a3b98df093b58a333fb0de5b5372ab665bf4d6a9d3165b942bf';
+      const shaVal = 'ee633488904d724f8f9f13aeebf808b6b1e9366eee97f550a2c1bdd6dca7f79f';
       copyBtn.addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(shaVal);
