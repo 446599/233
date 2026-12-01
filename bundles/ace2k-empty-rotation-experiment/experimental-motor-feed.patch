@@ -150,7 +150,7 @@
          return true;
      default:
          return false;
-@@ -199,6 +200,28 @@
+@@ -199,6 +200,29 @@
      };
  }
  
@@ -163,7 +163,8 @@
 +        ace2k_feed_start_refusal(self, lane, ACE2K_FEED_CMD_ROLLBACK);
 +    if (verdict != ACE2K_FEED_ACCEPTED) return verdict;
 +    if (ace2k_feed_bit(self->last.insert, lane)) return ACE2K_FEED_REFUSED_BUSY;
-+    if (self->last.in_use_valid && ace2k_feed_bit(self->last.in_use, lane))
++    if (!self->last.in_use_valid) return ACE2K_FEED_REFUSED_SENSORS_STALE;
++    if (ace2k_feed_bit(self->last.in_use, lane))
 +        return ACE2K_FEED_REFUSED_BUSY;
 +    int rc = ace2k_lane_move_motor(self->lane, lane, ACE2K_LANE_REVERSE,
 +                                   length_um, speed_um_s, now_ms);
@@ -179,7 +180,7 @@
  /* An error with the motor already stopped, by the lane core, whose result brought us here, or by
   * ace2k_feed_fail.  The event goes out with the mode it happened in and the odometers of the mode.
   * Then the lane stays in error until clear (rule 8). */
-@@ -229,7 +252,8 @@
+@@ -229,7 +253,8 @@
          enter_error(self, lane, ACE2K_FEED_UNLOAD_INCOMPLETE, now_ms);
          return true;
      }
@@ -189,13 +190,12 @@
          ace2k_feed_notice(self, lane, ACE2K_FEED_DONE);
          go_idle(self, lane, now_ms);
          return true;
-@@ -533,6 +557,11 @@
+@@ -533,6 +558,10 @@
      bool judged = (bool)(self->primed && !self->insert_was_unknown && !in->insert_unknown);
      bool fell = insert_fell(judged, l->insert_last, insert);
      bool rose = insert_rose(judged, l->insert_last, insert);
 +    if (l->mode == ACE2K_FEED_DRY_ROTATING &&
-+        (insert || in->insert_unknown ||
-+         (in->in_use_valid && ace2k_feed_bit(in->in_use, lane)))) {
++        (insert || in->insert_unknown || !in->in_use_valid || ace2k_feed_bit(in->in_use, lane))) {
 +        ace2k_feed_finish(self, lane, ACE2K_FEED_STOPPED, now_ms);
 +    }
      /* An edge during a mode belongs to that mode.  A rollback that brings a piece back to the bay
@@ -342,7 +342,7 @@
 +int main(int argc, char **argv) { return TEST_MAIN(argc, argv); }
 --- /dev/null
 +++ b/tests/feed/test_dry_rotate_proof.c
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,139 @@
 +#include "test.h"
 +#include "fake_feed_world.h"
 +
@@ -351,6 +351,7 @@
 +    struct world w;
 +    world_init(&w);
 +    w.in.insert = 0;
++    w.in.in_use_valid = true;
 +    step(&w, 0, 0);
 +    ASSERT_EQ(ace2k_feed_dry_rotate(&w.feed, 0, 5000, 9000, 41, w.now), ACE2K_FEED_ACCEPTED);
 +    ASSERT_TRUE(w.run[0] && w.reverse[0]);
@@ -368,6 +369,7 @@
 +    struct world w;
 +    world_init(&w);
 +    w.in.insert = 0;
++    w.in.in_use_valid = true;
 +    step(&w, 0, 0);
 +    ASSERT_EQ(ace2k_feed_start(&w.feed, 0, ACE2K_FEED_CMD_DRY_ROTATE,
 +                               5000, 9000, 41, w.now), ACE2K_FEED_ACCEPTED);
@@ -413,11 +415,29 @@
 +    ASSERT_EQ(ace2k_feed_mode(&w.feed, 0), ACE2K_FEED_IDLE);
 +}
 +
++TEST(rotation_requires_valid_ownership_and_stops_if_it_is_lost)
++{
++    struct world w;
++    world_init(&w);
++    w.in.insert = 0;
++    step(&w, 0, 0);
++    ASSERT_EQ(ace2k_feed_dry_rotate(&w.feed, 0, 5000, 9000, 41, w.now),
++              ACE2K_FEED_REFUSED_SENSORS_STALE);
++    w.in.in_use_valid = true;
++    step(&w, 0, 0);
++    ASSERT_EQ(ace2k_feed_dry_rotate(&w.feed, 0, 5000, 9000, 42, w.now), ACE2K_FEED_ACCEPTED);
++    w.in.in_use_valid = false;
++    step(&w, 2, 0);
++    ASSERT_TRUE(!w.run[0]);
++    ASSERT_EQ(ace2k_feed_mode(&w.feed, 0), ACE2K_FEED_IDLE);
++}
++
 +TEST(rotation_stall_keeps_motor_stall_fault)
 +{
 +    struct world w;
 +    world_init(&w);
 +    w.in.insert = 0;
++    w.in.in_use_valid = true;
 +    step(&w, 0, 0);
 +    ASSERT_EQ(ace2k_feed_dry_rotate(&w.feed, 0, 5000, 9000, 41, w.now), ACE2K_FEED_ACCEPTED);
 +    steps(&w, 101, 0, 0);
@@ -431,6 +451,7 @@
 +    struct world w;
 +    world_init(&w);
 +    w.in.insert = 0;
++    w.in.in_use_valid = true;
 +    step(&w, 0, 0);
 +    w.feed.load.auto_load = true;
 +    ASSERT_EQ(ace2k_feed_dry_rotate(&w.feed, 0, 5000, 9000, 41, w.now), ACE2K_FEED_ACCEPTED);
@@ -448,6 +469,7 @@
 +    struct world w;
 +    world_init(&w);
 +    w.in.insert = 0;
++    w.in.in_use_valid = true;
 +    step(&w, 0, 0);
 +    ASSERT_EQ(ace2k_feed_dry_rotate(&w.feed, 0, 5000, 9000, 41, w.now), ACE2K_FEED_ACCEPTED);
 +    ASSERT_EQ(ace2k_feed_start(&w.feed, 0, ACE2K_FEED_CMD_ROLLBACK, 5000, 9000, 42, w.now), ACE2K_FEED_ACCEPTED);
