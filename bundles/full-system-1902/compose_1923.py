@@ -27,6 +27,8 @@ PROFILES = {
              'Support explicit native ejection from a verified loaded head without a park reference.'),
     '1928': ('2.1.2-233-1902.28', '1.94-233.20261201-paxx.28',
              'Package the verified 1902.25 live screen and current MultiACE field updates.'),
+    '1929': ('2.1.2-233-1902.29', '1.94-233.20261201-paxx.28',
+             'Rebuild the 233 touchscreen with Chinese and English display support.'),
 }
 
 
@@ -49,9 +51,10 @@ def stage_provider(provider):
 
 def compose(root, previous, output, commit, screen_archive, screen_provenance, profile='1923'):
     version, provider, scope = PROFILES[profile]
-    rebuild_screen = profile in ('1926', '1927')
+    rebuild_screen = profile in ('1926', '1927', '1929')
     screen_commit = commit if rebuild_screen else SCREEN_COMMIT
-    screen_version = f'1.2.0-233.20261130.{profile}' if rebuild_screen else SCREEN_VERSION
+    screen_version = ('1.2.0-233.20261201.1929' if profile == '1929' else
+                      f'1.2.0-233.20261130.{profile}' if rebuild_screen else SCREEN_VERSION)
     if not rebuild_screen:
         require(sha(screen_archive) == SCREEN_SHA256, 'expected the deployed 1902.22 screen archive')
     compose_system(root, previous, output, commit, screen_archive, screen_provenance,

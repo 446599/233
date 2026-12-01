@@ -1,0 +1,10 @@
+# 233 screen Chinese/English candidate verification
+
+- Baseline: the screen embedded in U1 1902.28, pinned screen source `4edbd50feb36e47d072b5cd4e516b9792b8b4ea9`, integration commit `94b4de857f8650773a043b44d05b7eb4a0116bb1`. A clean rebuild stage matched all 12 source hashes in `bundles/full-system-1902/screen-live-1922/screen.tar.json` before applying the translation patch.
+- Desktop build: native HelixScreen SDL simulator, 480 x 320, mock Snapmaker U1 / MultiACE. Images in this directory are simulator captures, not physical-device photographs.
+- Checked: English home, controls, filament/multiselect, settings, account, maintenance/export and factory calibration display; Chinese filament and settings; switching both ways through Settings > System > Language & Time. Multiselect no longer overflows at zero selected slots.
+- `test_screen_i18n_source.py` checks the translated screen source, message placeholders, settings tile tags and the distinct physical endpoints of head unloading and ACE ejection.
+- The route source check passed locally: 64 explicit route pairs, four head-only unloads and batch recovery. The 45 material-batch contract tests also passed.
+- Existing 1902.28 screen limitation: its packaged 1902.22 batch polling implementation predates the later `check_screen_batch_poll.py` contract. On a missing task response it disables the action buttons instead of exposing that later retry behavior. The i18n candidate intentionally retains the installed screen's task and motion behavior; it does not incorporate that separate behavioral change.
+- Firmware/provider/user messages returned dynamically by the printer, Moonraker or MultiACE are outside the screen's static translation catalog and can still arrive in Chinese. Full server-message localization and physical-device acceptance are not established by these simulator checks.
+- Full-system suite: 136 tests passed, with two skips on macOS. The first run used macOS `/var` symlinks and produced four path-comparison failures; rerunning with `TMPDIR=/private/tmp` passed. The Linux Actions run still needs to verify packaging.
