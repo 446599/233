@@ -4,5 +4,6 @@
   "src/ace2k/feed/feed.h": "3aa666880304e2e3e882a3375b6477d4c2eee0d463e2fa4482f9a0a5690bad12",
   "src/ace2k/feed/feed.c": "e3d7d99618fb20d7eda36959883732a2c77953f422a35416f6c48a6d63a2f22e",
   "src/ace2k/feed/feed_start.c": "4c1e122eb0081fc3d25db1f4dc3628cb560ecc0e34647022db7009db313b0f23",
-  "src/ace2k/feed/feed_cmds.c": "25531c1e9426d8ddb0cdd61581b8acc69ac51e88d9869d7b19427d04885d8aa7"
+  "src/ace2k/feed/feed_cmds.c": "25531c1e9426d8ddb0cdd61581b8acc69ac51e88d9869d7b19427d04885d8aa7",
+  "src/ace2k/feed/feed_events.c": "15ea246a51c3e77a4a0644421c439996b39f24e79cc7bcafda490df8c7dc00c2"
 }
