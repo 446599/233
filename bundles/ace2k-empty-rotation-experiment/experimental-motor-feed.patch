@@ -336,6 +336,14 @@
          struct ace2k_feed_event *f = &self->l[lane].last_final;
          f->lane = lane;
          f->kind = kind;
+@@ -131,6 +131,7 @@
+     case ACE2K_FEED_ROLLING_BACK:
+     case ACE2K_FEED_UNLOADING:
+     case ACE2K_FEED_LOADING:
++    case ACE2K_FEED_DRY_ROTATING:
+         return ACE2K_LED_LANE_MOVING;
+     case ACE2K_FEED_IDLE:
+     default:
 --- /dev/null
 +++ b/tests/lane/test_dry_motor.c
 @@ -0,0 +1,77 @@
