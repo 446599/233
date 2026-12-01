@@ -369,7 +369,9 @@ DRYER_EVENTS = {0: 'done', 1: 'stopped', 2: 'fault', 3: 'lowered',
                 10: 'auto_failed', 11: 'auto_stopped', 12: 'auto_off',
                 13: 'stopped_link'}
 DRYER_METHODS = ('drying', 'drying_stop')
-DRY_ROTATION_METHODS = ('dry_rotate_start', 'dry_rotate_stop')
+DRY_ROTATION_METHODS = ('dry_rotate_start', 'dry_rotate_stop', 'dry_rotate_config')
+DRY_ROTATION_INTERVAL_S = 240.0
+DRY_ROTATION_SETTLE_S = 2.0
 # The firmware's own load parameters, re-sent with auto_load off. The read
 # with motion runs at the load speed (ace2k's own default 60 mm/s).
 LOAD_PARK_UM = 300000
@@ -919,6 +921,10 @@ class Ace2kLink(object):
         # Per-connection attempts retain the same seq and 64-bit token when a
         # start response is lost. The MCU stops motion if the link is lost.
         self._dry_rotations = {}
+        self._dry_rotation_enabled = False
+        self._dry_rotation_next = [0.0] * 4
+        self._dry_rotation_stop_requested = False
+        self._dry_rotation_stop_seen_off = False
         self._motion_seq = 0
         self._last_motion = None
         self._lane_motion = [None, None, None, None]  # last move per lane
@@ -1626,6 +1632,14 @@ class Ace2kLink(object):
         if not (d and d.constant('ACE2K_FEED_DRY_ROTATE', 0) == 1
                 and d.has('ace2k_dry_rotate_start') and d.has('ace2k_dry_rotate_stop')):
             return reply(UNSUPPORTED, 'dry_rotation_unsupported')
+        if method == 'dry_rotate_config':
+            enabled = params.get('enabled')
+            if type(enabled) not in (bool, int) or enabled not in (0, 1):
+                return reply(FAILED, 'bad_rotation_request')
+            self._dry_rotation_enabled = bool(enabled)
+            if not self._dry_rotation_enabled:
+                self._dry_rotation_tick()
+            return reply(0, 'success', {'enabled': self._dry_rotation_enabled})
         lane, hi, lo = params.get('index'), params.get('token_hi'), params.get('token_lo')
         if (type(lane) is not int or not 0 <= lane < 4
                 or any(type(v) is not int or not 0 <= v <= 0xffffffff for v in (hi, lo))
@@ -1656,7 +1670,7 @@ class Ace2kLink(object):
                         or lane in self._tag_reads or lane in self._sessions
                         or self._native_exit.reserved(lane)):
                     return reply(FAILED, 'lane_unavailable')
-                attempt = {'token': token, 'seq': self._next_seq(lane)}
+                attempt = {'token': token, 'seq': self._next_seq(lane), 'started': self._now()}
                 self._dry_rotations[lane] = attempt
             command, response = 'ace2k_dry_rotate_start', 'ace2k_dry_rotate_start_response'
         args = {'lane': lane, 'seq': attempt['seq'], 'token_hi': hi, 'token_lo': lo}
@@ -1683,6 +1697,41 @@ class Ace2kLink(object):
         except (ValueError, RuntimeError) as exc:
             return {'id': rid, 'code': FAILED, 'msg': str(exc), 'result': {}}
 
+    def _dry_rotation_tick(self):
+        """One short, bounded empty-inlet turn per lane every four minutes."""
+        now = self._now()
+        dryer_state = self._dryer_state()
+        if self._dry_rotation_stop_requested and dryer_state is not None:
+            if dryer_state not in DRYER_RUNNING:
+                self._dry_rotation_stop_seen_off = True
+            elif self._dry_rotation_stop_seen_off:
+                self._dry_rotation_stop_requested = False
+                self._dry_rotation_stop_seen_off = False
+        enabled = (self._dry_rotation_enabled and not self._dry_rotation_stop_requested
+                   and dryer_state in DRYER_RUNNING)
+        # A stop is token-scoped: it cannot cancel a later normal feed, even
+        # if the latter preempted this rotation after the last state report.
+        for lane, attempt in list(self._dry_rotations.items()):
+            if enabled and now - attempt['started'] < DRY_ROTATION_SETTLE_S:
+                continue
+            hi, lo = attempt['token']
+            self._dry_rotation_request('dry_rotate_stop',
+                {'index': lane, 'token_hi': hi, 'token_lo': lo}, 0)
+        if not enabled or self._dry_rotations:
+            return
+        for lane in range(4):
+            if now < self._dry_rotation_next[lane]:
+                continue
+            token = int.from_bytes(os.urandom(8), 'big') or 1
+            response = self._dry_rotation_request('dry_rotate_start', {
+                'index': lane, 'token_hi': token >> 32, 'token_lo': token & 0xffffffff}, 0)
+            # A busy, loaded or temporarily stale lane does not block any
+            # other lane; recheck it on the next short interval.
+            self._dry_rotation_next[lane] = now + (
+                DRY_ROTATION_INTERVAL_S if response.get('code') == 0 else 30.0)
+            if lane in self._dry_rotations:
+                return
+
     # -- dryer, identify --------------------------------------------------
 
     def _dryer_tick(self):
@@ -1691,6 +1740,7 @@ class Ace2kLink(object):
         if self._dryer_ack_due:
             self._dryer_ack_due = False
             self._send('ace2k_dryer_event_ack', seq=int(self._dryer_ack))
+        self._dry_rotation_tick()
         if self._gain_due is not None and self._now() >= self._gain_due:
             self._gain_due = None
             ans = self._call('ace2k_dryer_gain_query',
@@ -1772,6 +1822,9 @@ class Ace2kLink(object):
         if not d.has('ace2k_dryer_start'):
             return reply(UNSUPPORTED, 'unsupported:%s' % method)
         if method == 'drying_stop':
+            self._dry_rotation_stop_requested = True
+            self._dry_rotation_stop_seen_off = False
+            self._dry_rotation_tick()
             res = self._dryer_call('ace2k_dryer_stop')
             if res == 'faulted':
                 res = self._dryer_call('ace2k_dryer_clear')
@@ -1801,6 +1854,8 @@ class Ace2kLink(object):
                      % (temp, want, minutes, res))
         if res != 'ok':
             return reply(-1, res)
+        self._dry_rotation_stop_requested = False
+        self._dry_rotation_stop_seen_off = False
         self._dryer_minutes = minutes
         return reply(0, 'success')
 
@@ -2972,6 +3027,11 @@ class Ace2kLink(object):
         if self._lane_report():
             # The host sends its lanes in use / set by hand (set_lanes).
             out['lane_report'] = True
+        out['dry_rotation_supported'] = bool(
+            self.dictionary and self.dictionary.constant('ACE2K_FEED_DRY_ROTATE', 0) == 1
+            and self.dictionary.has('ace2k_dry_rotate_start')
+            and self.dictionary.has('ace2k_dry_rotate_stop'))
+        out['dry_rotation_enabled'] = self._dry_rotation_enabled
         dry = self._dryer_status()
         if dry is not None:
             out['dryer_status'] = dry

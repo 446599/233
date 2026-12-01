@@ -527,6 +527,13 @@
                   <button @click="dryStart(ace.idx)">{{ t('ui.common.start') }}</button>
                   <button @click="dryStop(ace.idx)" class="warn">{{ t('ui.common.stop') }}</button>
                 </div>
+                <div class="dry-row" v-if="ace.dry_rotation_supported">
+                  <label class="config-inline-check">
+                    <input type="checkbox" :checked="ace.dry_rotation_enabled"
+                           @change="setDryRotation(ace.idx, $event)">
+                    {{ t('ui.dashboard.dry_rotate_empty') }}
+                  </label>
+                </div>
                 <!-- Humidity control, ACE 2: it has the reading, so it owns
                      the thresholds. An invalid pair frames BOTH fields red
                      and is not sent (autoDryPairInvalid). -->

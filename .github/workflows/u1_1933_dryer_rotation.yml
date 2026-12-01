@@ -1,0 +1,193 @@
+name: Build U1 65 C dryer, confirmed swap and empty-inlet rotation candidate
+on:
+  push:
+    branches: [experiment/ace2k-empty-spool-rotation]
+  workflow_dispatch:
+env:
+  U1_PROFILE: '1933'
+  SCREEN_VERSION: '1.2.0-233.20261202.1933'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: u1-dryer-rotation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nginx for web route regression
+        run: sudo apt-get update -qq && sudo apt-get install -y nginx
+      - name: Run full-system contracts
+        env:
+          PYTHONPATH: bundles/multiace-190:bundles/full-system-1902
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s bundles/ace2k-native-slot-exit -v
+          python3 -m unittest discover -s bundles/multiace-190 -p 'test_lane*.py' -v
+          python3 -m unittest discover -s bundles/full-system-1902 -v
+          python3 -m unittest discover -s tests/material-batch -v
+          python3 -m unittest discover -s bundles/ace2k-empty-rotation-experiment -v
+          node bundles/unified-web/tests/batch-query.cjs
+          sh bundles/multiace-190/test_paxx_1902_mounts.sh
+          bash -n bundles/full-system-1902/build_1916.sh
+  screen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stage the actual 233 screen source and route changes
+        run: |
+          set -euo pipefail
+          pin=4edbd50feb36e47d072b5cd4e516b9792b8b4ea9
+          screen="$RUNNER_TEMP/233-1908-screen"
+          mkdir -p "$screen"
+          git fetch --quiet --depth=1 origin "$pin"
+          git archive "$pin:02-屏幕层/233-screen" | tar -x -C "$screen"
+          git -C "$screen/lib/lvgl" apply --include=src/misc/lv_helix_thread_check.h ../../patches/lvgl_thread_check_hook.patch
+          # The archived LVGL contains the partial-upload implementation but omits its new header.
+          # Restore only the original new-file hunk; all existing sibling patches stay intact.
+          upload=src/drivers/display/drm/lv_linux_drm_egl_upload.h
+          test ! -e "$screen/lib/lvgl/$upload"
+          git -C "$screen/lib/lvgl" apply --include="$upload" ../../patches/lvgl-egl-partial-upload.patch
+          test -s "$screen/lib/lvgl/$upload"
+          [[ "$(git hash-object "$screen/lib/lvgl/$upload")" == 9fe236cf6* ]]
+          git -C "$screen/lib/libhv" apply --include=base/dns_resolv.c --include=base/dns_resolv.h ../../patches/libhv-dns-resolver-fallback.patch
+          patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_routes.patch
+          # 1902.28 ships the 1902.22 screen, whose batch task stage is pinned
+          # separately from later development branches.
+          integration="$RUNNER_TEMP/1922-screen-integration"
+          mkdir -p "$integration"
+          cp -a bundles/ace2k-native-slot-exit/. "$integration/"
+          git fetch --quiet --depth=1 origin 94b4de857f8650773a043b44d05b7eb4a0116bb1
+          git show 94b4de857f8650773a043b44d05b7eb4a0116bb1:bundles/ace2k-native-slot-exit/patch_batch_task_view.py > "$integration/patch_batch_task_view.py"
+          python3 "$integration/patch_batch_screen.py" "$screen"
+          python3 bundles/full-system-1902/prepare_screen_1913.py "$screen"
+          patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_loaded_highlight.patch
+          patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_unload_source.patch
+          bash bundles/full-system-1902/test_screen_routes.sh "$screen"
+          python3 - "$screen" bundles/full-system-1902/screen-live-1922/screen.tar.json <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          tree, report = Path(sys.argv[1]), json.loads(Path(sys.argv[2]).read_text())
+          for relative, expected in report['source_files'].items():
+              actual = hashlib.sha256((tree / relative).read_bytes()).hexdigest()
+              if actual != expected:
+                  raise SystemExit(f'1902.28 screen baseline mismatch: {relative}')
+          print('Verified all 1902.28 screen source provenance hashes')
+          PY
+          patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_i18n_zh_en.patch
+          patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_home_cover_i18n.patch
+          patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_dryer65_swap.patch
+          patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_empty_dryer_rotation.patch
+          SCREEN_TREE="$screen" python3 -m unittest discover -s bundles/full-system-1902 -p test_screen_i18n_source.py -v
+          echo "SCREEN_TREE=$screen" >> "$GITHUB_ENV"
+      - name: Restore the pinned font sources and regenerate runtime Chinese fonts
+        run: |
+          set -euo pipefail
+          python3 - "$SCREEN_TREE" <<'PY'
+          import sys,json
+          from pathlib import Path
+          sys.path.insert(0,'scripts/native-ui')
+          from prepare_source import restore_font_sources
+          restore_font_sources(Path(sys.argv[1]),json.loads(Path('bundles/native-ui/manifest.json').read_text())['source'])
+          PY
+          python3 -m venv "$RUNNER_TEMP/1908-font-venv"
+          "$RUNNER_TEMP/1908-font-venv/bin/pip" install 'fonttools==4.61.1'
+          export PATH="$RUNNER_TEMP/1908-font-venv/bin:$PATH"
+          python3 bundles/full-system-1902/prepare_fonts_1908.py "$SCREEN_TREE"
+          npm ci --prefix bundles/native-ui/font-tools --ignore-scripts --no-audit --no-fund
+          fontconv="$GITHUB_WORKSPACE/bundles/native-ui/font-tools/node_modules/.bin/lv_font_conv"
+          LV_FONT_CONV="$fontconv" make -C "$SCREEN_TREE" regen-runtime-cjk-fonts SKIP_OPTIONAL_DEPS=1 FAST_LINK=0
+      - name: Build U1 ARM64 screen with the actual cross toolchain
+        run: |
+          set -euo pipefail
+          docker build -t u1-1908-arm64 -f "$SCREEN_TREE/docker/Dockerfile.snapmaker-u1" "$SCREEN_TREE/docker"
+          date +%s > "$RUNNER_TEMP/screen-start"
+          docker run --rm -v "$SCREEN_TREE:/src" -w /src u1-1908-arm64 make PLATFORM_TARGET=snapmaker-u1 SKIP_OPTIONAL_DEPS=1 DBGLEVEL=0 FAST_LINK=0 ENABLE_REMOTE_CONTROL=yes ENABLE_DIAGNOSTIC_UPLOADS=no ENABLE_MOCKS=yes -j2
+          sudo chown -R "$(id -u):$(id -g)" "$SCREEN_TREE"
+          file "$SCREEN_TREE/build/snapmaker-u1/bin/helix-screen"
+          python3 bundles/full-system-1902/package_screen_1913.py "$SCREEN_TREE" "$SCREEN_TREE/build/snapmaker-u1/bin" "$RUNNER_TEMP/screen-output/screen.tar.gz" "$GITHUB_SHA" "$(cat "$RUNNER_TEMP/screen-start")" --version "$SCREEN_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: U1-${{ env.U1_PROFILE }}-screen-build
+          path: ${{ runner.temp }}/screen-output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+  mcu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the ACE2K toolchain
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
+      - name: Check out pinned ACE2K and Klipper
+        run: |
+          git clone --filter=blob:none https://github.com/tobecwb/ace2k.git "$RUNNER_TEMP/ace2k"
+          git -C "$RUNNER_TEMP/ace2k" checkout ccf752a836493d40e67ba68ad6b98ee3fe869708
+          git -C "$RUNNER_TEMP/ace2k" submodule update --init firmware/klipper
+          patch -d "$RUNNER_TEMP/ace2k/firmware" --batch --fuzz=0 -p1 < bundles/ace2k-empty-rotation-experiment/experimental-motor-feed.patch
+      - name: Test and build standard ACE2K
+        run: |
+          set -euo pipefail
+          make -C "$RUNNER_TEMP/ace2k/firmware" -j4 test-c
+          make -C "$RUNNER_TEMP/ace2k/firmware" -j4 build ACE2K_VERSION=0.17.0-233r1
+          mkdir -p "$RUNNER_TEMP/mcu-output"
+          cp "$RUNNER_TEMP/ace2k/firmware/build/ace2k-0.17.0-233r1.bin" "$RUNNER_TEMP/mcu-output/"
+      - name: Test and build J3 all-slot compensated ACE2K
+        run: |
+          set -euo pipefail
+          git -C "$RUNNER_TEMP/ace2k" apply "$GITHUB_WORKSPACE/bundles/ace2k-empty-rotation-experiment/j3e2-calibration.patch"
+          make -C "$RUNNER_TEMP/ace2k/firmware" -j4 test-c
+          make -C "$RUNNER_TEMP/ace2k/firmware" -j4 build ACE2K_VERSION=0.17.0-233r1-j3e2
+          cp "$RUNNER_TEMP/ace2k/firmware/build/ace2k-0.17.0-233r1-j3e2.bin" "$RUNNER_TEMP/mcu-output/"
+          (cd "$RUNNER_TEMP/mcu-output" && sha256sum *.bin > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: U1-1933-ace2k-rotation-candidates
+          path: ${{ runner.temp }}/mcu-output/
+          if-no-files-found: error
+          retention-days: 14
+  full:
+    needs: [contracts, screen, mcu]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: U1-1933-screen-build
+          path: screen-input/
+      - uses: actions/download-artifact@v4
+        with:
+          name: U1-1933-ace2k-rotation-candidates
+          path: mcu-input/
+      - name: Include verified ACE2K candidates
+        run: |
+          (cd mcu-input && sha256sum -c SHA256SUMS.txt)
+          mkdir -p providers/multiACE-1.94/web/backend/firmware
+          cp mcu-input/*.bin providers/multiACE-1.94/web/backend/firmware/
+      - name: Install image assembly tools
+        run: sudo apt-get update -qq && sudo apt-get install -y build-essential libssl-dev squashfs-tools
+      - name: Fetch the verified base artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api /repos/446599/snapfxxker-os/actions/artifacts/15254096265/zip > "$RUNNER_TEMP/base-1916.zip"
+      - name: Compose and verify complete candidate image
+        run: |
+          sudo bash bundles/full-system-1902/build_1916.sh "$RUNNER_TEMP/base-1916.zip" output 1933 screen-input/screen.tar.gz screen-input/screen.tar.json
+          (cd output && sha256sum -c SHA256SUMS.txt)
+          cat output/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: U1-233-1933-dryer-rotation-candidate
+          path: output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

@@ -106,6 +106,36 @@ class DriverRotationTest(unittest.TestCase):
         self.assertNotEqual(self.link._dry_rotation_request('dry_rotate_start', self.params, 1)['code'], 0)
         self.assertEqual(self.link._call.call_count, 1)
 
+    def test_scheduler_rotates_only_when_enabled_and_settles_owned_move(self):
+        now = [1.0]
+        self.link._now = lambda: now[0]
+        self.link._call = Mock(side_effect=self.answer)
+        self.link._dry_rotation_tick()
+        self.link._call.assert_not_called()
+        self.link._dry_rotation_enabled = True
+        self.link._dry_rotation_tick()
+        self.assertEqual(self.link._call.call_args.args[0], 'ace2k_dry_rotate_start')
+        self.assertEqual(len(self.link._dry_rotations), 1)
+        self.link._dry_rotation_enabled = False
+        now[0] += 0.1
+        self.link._dry_rotation_tick()
+        self.assertEqual(self.link._call.call_args.args[0], 'ace2k_dry_rotate_stop')
+        self.assertFalse(self.link._dry_rotations)
+
+    def test_scheduler_continues_to_next_empty_lane_when_first_has_filament(self):
+        self.link._dry_rotation_enabled = True
+        self.link._evidence_sensors = (1., 1)
+        self.link._call = Mock(side_effect=self.answer)
+        self.link._dry_rotation_tick()
+        self.assertEqual(self.link._call.call_args.kwargs['lane'], 1)
+
+    def test_scheduler_never_starts_when_stopped(self):
+        self.link._dry_rotation_enabled = True
+        self.link._dry_rotation_stop_requested = True
+        self.link._call = Mock()
+        self.link._dry_rotation_tick()
+        self.link._call.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

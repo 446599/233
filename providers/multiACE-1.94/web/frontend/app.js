@@ -6052,6 +6052,11 @@ createApp({
     function dryStop(aceIdx) {
       run("ACE_STOP_DRYING", {ACE: aceIdx});
     }
+    async function setDryRotation(aceIdx, ev) {
+      const enabled = ev.target.checked;
+      const ok = await spoolMacro('ACE_SET_DRY_ROTATION', {ACE: aceIdx, ENABLE: enabled ? 1 : 0});
+      if (!ok) ev.target.checked = !enabled;
+    }
     const snapshots = ref([]);
     const selectedSnapshot = ref("");
     const snapshotPreview = computed(() => snapshots.value.find(s => s.name === selectedSnapshot.value));
@@ -10457,7 +10462,7 @@ createApp({
       spoolCreateFromPicker,
       spoolExport, spoolImport, triggerSpoolImport,
       isPrinting,
-      dryerCfg, dryStart, dryStop, dryPanelOpen, toggleDryPanel, aceDrying,
+      dryerCfg, dryStart, dryStop, setDryRotation, dryPanelOpen, toggleDryPanel, aceDrying,
       snapshots, selectedSnapshot, snapshotPreview, saveSnapshot, loadSnapshot, deleteSnapshot,
       config, configLog, configLoadError, showRawConfig, toggleRawConfig, configForm, rebootNeeded,
       cfgDiff, okConfigDiff, cancelConfigDiff,

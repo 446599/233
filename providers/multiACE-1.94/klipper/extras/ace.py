@@ -2283,6 +2283,9 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             'ACE_STOP_DRYING', self.cmd_ACE_STOP_DRYING,
             desc=self.cmd_ACE_STOP_DRYING_help)
         self.gcode.register_command(
+            'ACE_SET_DRY_ROTATION', self.cmd_ACE_SET_DRY_ROTATION,
+            desc=self.cmd_ACE_SET_DRY_ROTATION_help)
+        self.gcode.register_command(
             'ACE_ENABLE_FEED_ASSIST', self.cmd_ACE_ENABLE_FEED_ASSIST,
             desc=self.cmd_ACE_ENABLE_FEED_ASSIST_help)
         self.gcode.register_command(
@@ -8691,7 +8694,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         # op would make the UI flicker and starve wait_ace_ready.
         if (request.get('method') not in TELEMETRY_METHODS
                 and not request.get('method','').startswith('native_exit_')
-                and not (self._is_native_ace2k(idx) and request.get('method') in ('drying', 'drying_stop', 'get_last_feed_event'))):
+                and not (self._is_native_ace2k(idx) and request.get('method') in ('drying', 'drying_stop', 'dry_rotate_config', 'get_last_feed_event'))):
             info['status'] = 'busy'
         msg_id = self._next_request_id_for(idx)
         cb_map = self._callback_maps.setdefault(idx, {})
@@ -12208,6 +12211,22 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         return pos[3]
 
     cmd_ACE_START_DRYING_help = 'Starts ACE Pro dryer'
+
+    cmd_ACE_SET_DRY_ROTATION_help = 'Set empty-inlet dryer rotation for one ACE'
+
+    def cmd_ACE_SET_DRY_ROTATION(self, gcmd):
+        idx = gcmd.get_int('ACE', minval=0, maxval=len(self._ace_devices) - 1)
+        enabled = gcmd.get_int('ENABLE', minval=0, maxval=1)
+        info = self._info_per_ace.get(idx) or {}
+        if not self._connected_per_ace.get(idx) or not info.get('dry_rotation_supported'):
+            raise self._ace_error(gcmd, 'Empty-inlet rotation is not supported on this ACE', code=200)
+
+        def callback(self, response):
+            if not isinstance(response, dict) or response.get('code') != 0:
+                self.log_warn('ACE %d: dryer rotation setting failed' % self._disp(idx))
+
+        self.send_request_to(idx, {'method': 'dry_rotate_config',
+                                   'params': {'enabled': enabled}}, callback)
 
     def cmd_ACE_START_DRYING(self, gcmd):
         temperature = gcmd.get_int('TEMP')
@@ -24672,6 +24691,8 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 'auto_dry_running': i in getattr(self, '_auto_dry_started', ()),
                 'dryer_status': info.get('dryer_status', {}),
                 'dryer_max_temp': self.max_dryer_temperature,
+                'dry_rotation_supported': bool(info.get('dry_rotation_supported')),
+                'dry_rotation_enabled': bool(info.get('dry_rotation_enabled')),
                 'gate_status':  self._gate_status_per_ace.get(i, []),
                 'feed_assist':  self._feed_assist_per_ace.get(i, -1),
                 # Gen-1 tag tunnel (own store, never _info_per_ace):

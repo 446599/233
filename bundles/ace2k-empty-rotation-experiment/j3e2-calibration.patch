@@ -1,0 +1,171 @@
+diff --git a/firmware/src/ace2k/feed/feed_compare.c b/firmware/src/ace2k/feed/feed_compare.c
+index 466d1d8..6e1c5b1 100644
+--- a/firmware/src/ace2k/feed/feed_compare.c
++++ b/firmware/src/ace2k/feed/feed_compare.c
+@@ -49,7 +49,7 @@ static bool standstill_trips(struct ace2k_feed *self, uint8_t lane, bool reverse
+ {
+     const struct ace2k_feed_lane *l = &self->l[lane];
+     if (ace2k_feed_strand_along_um(self, lane, l->enc_um_still, reverse) >=
+-        ACE2K_FEED_STANDSTILL_UM) {
++        ace2k_feed_encoder_margin_um(self, lane, ACE2K_FEED_STANDSTILL_UM)) {
+         still_restart(self, lane);
+         return false;
+     }
+diff --git a/firmware/src/ace2k/feed/feed_internal.h b/firmware/src/ace2k/feed/feed_internal.h
+index 15f4a47..d39c9de 100644
+--- a/firmware/src/ace2k/feed/feed_internal.h
++++ b/firmware/src/ace2k/feed/feed_internal.h
+@@ -39,6 +39,17 @@ static inline uint32_t ace2k_feed_strand_along_um(const struct ace2k_feed *self,
+     return along > 0 ? (uint32_t)along : 0;
+ }
+ 
++/* A single encoder transition must not reset a progress window. Account for rounding
++ * between arbitrary counter bases, including the calibrated J3 lane's coarser scale. */
++static inline uint32_t ace2k_feed_encoder_margin_um(const struct ace2k_feed *self, uint8_t lane,
++                                                    uint32_t threshold_um)
++{
++    uint32_t scale = ace2k_lane_scale(self->lane, lane);
++    uint32_t one_count = (scale + ACE2K_LANE_SCALE_TENTHS_PER_UM - 1U) /
++                         ACE2K_LANE_SCALE_TENTHS_PER_UM;
++    return threshold_um > one_count ? threshold_um : one_count + 1U;
++}
++
+ /* A rollback or an unload: a mode whose command takes the filament back toward the spool. */
+ static inline bool ace2k_feed_mode_rewinds(uint8_t mode)
+ {
+diff --git a/firmware/src/ace2k/feed/feed_judge.c b/firmware/src/ace2k/feed/feed_judge.c
+index a91c14e..1c8b5dc 100644
+--- a/firmware/src/ace2k/feed/feed_judge.c
++++ b/firmware/src/ace2k/feed/feed_judge.c
+@@ -142,7 +142,8 @@ static bool tail_end_left_encoder(const struct ace2k_feed *self, uint8_t lane,
+ {
+     int32_t net_um =
+         ace2k_lane_counts_since_um(self->lane, lane, self->l[lane].tail_enc_start_counts);
+-    int32_t still_um = (int32_t)ACE2K_FEED_STANDSTILL_UM;
++    int32_t still_um =
++        (int32_t)ace2k_feed_encoder_margin_um(self, lane, ACE2K_FEED_STANDSTILL_UM);
+     bool move_still = (bool)(r->filament_um > -still_um && r->filament_um < still_um);
+     return (bool)(net_um >= (int32_t)ACE2K_FEED_TAIL_ENC_UM && move_still &&
+                   r->motor_um >= ACE2K_FEED_STANDSTILL_UM);
+diff --git a/firmware/src/ace2k/feed/feed_snag.c b/firmware/src/ace2k/feed/feed_snag.c
+index 8dccc61..60dd4f4 100644
+--- a/firmware/src/ace2k/feed/feed_snag.c
++++ b/firmware/src/ace2k/feed/feed_snag.c
+@@ -187,7 +187,8 @@ static void watch(struct ace2k_feed *self, uint8_t lane, const struct ace2k_feed
+     const struct ace2k_feed_lane *l = &self->l[lane];
+     uint32_t motor_um = ace2k_feed_motor_since_um(self, lane, l->fg_snag_pulses);
+     uint32_t strand_um = ace2k_feed_strand_along_um(self, lane, l->enc_um_snag, false);
+-    if ((uint64_t)motor_um > (uint64_t)strand_um + self->snag.lag_um || duty_over(self, lane)) {
++    uint32_t lag_um = ace2k_feed_encoder_margin_um(self, lane, self->snag.lag_um);
++    if ((uint64_t)motor_um > (uint64_t)strand_um + lag_um || duty_over(self, lane)) {
+         stuck(self, lane, now_ms);
+         return;
+     }
+@@ -272,7 +273,8 @@ static bool free_watch(struct ace2k_feed *self, uint8_t lane, const struct ace2k
+     }
+     uint32_t motor_um = ace2k_feed_motor_since_um(self, lane, l->fg_snag_pulses);
+     uint32_t strand_um = ace2k_feed_strand_along_um(self, lane, l->enc_um_snag, false);
+-    if ((uint64_t)motor_um > (uint64_t)strand_um + self->snag.lag_um) {
++    uint32_t lag_um = ace2k_feed_encoder_margin_um(self, lane, self->snag.lag_um);
++    if ((uint64_t)motor_um > (uint64_t)strand_um + lag_um) {
+         stuck(self, lane, now_ms);
+         return true;
+     }
+diff --git a/firmware/src/ace2k/feed/feed_stop.c b/firmware/src/ace2k/feed/feed_stop.c
+index 8533a7b..2a1acca 100644
+--- a/firmware/src/ace2k/feed/feed_stop.c
++++ b/firmware/src/ace2k/feed/feed_stop.c
+@@ -68,7 +68,8 @@ static bool held_now(struct ace2k_feed *self, uint8_t lane, const struct ace2k_f
+         return false;
+     }
+     uint32_t moved_um = ace2k_abs_i32(ace2k_feed_strand_since_um(self, lane, l->held_enc0_um));
+-    if (!l->held_open || moved_um >= self->held.held_um) {
++    if (!l->held_open ||
++        moved_um >= ace2k_feed_encoder_margin_um(self, lane, self->held.held_um)) {
+         l->held_open = true;
+         l->held_t0_ms = now_ms;
+         l->held_enc0_um = ace2k_lane_encoder_um(self->lane, lane);
+diff --git a/firmware/src/ace2k/lane/lane_cmds.c b/firmware/src/ace2k/lane/lane_cmds.c
+index 3e4c528..21b2072 100644
+--- a/firmware/src/ace2k/lane/lane_cmds.c
++++ b/firmware/src/ace2k/lane/lane_cmds.c
+@@ -22,6 +22,8 @@
+ #include "ace2k_board/encoder.h"
+ #include "ace2k_board/fg.h"
+ #include "ace2k_board/serial.h" // ace2k_link_ok
++#include "ace2k_board/sysinfo.h"
++#include <string.h>
+ #include "ace2k_board/tick.h"
+ #include "ace2k_board/tx.h"   // ACE2K_SENDF
+ #include "core/report_cmds.h" // ace2k_report_query
+@@ -238,6 +240,22 @@ void ace2k_lane_binding_task(void)
+ }
+ DECL_TASK(ace2k_lane_binding_task);
+ 
++/* Use one provisional scale for this board. Slot 2 measured 28 counts over
++ * 50 mm; the other slots use that reference until measured independently. */
++static void apply_j3_encoder_calibration(void)
++{
++    static const uint8_t j3_uid[ACE2K_SYSINFO_UID_LEN] = {
++        0x66, 0x04, 0x35, 0x30, 0x32, 0x31, 0x0a, 0x01, 0x4a, 0x36, 0x33, 0x38,
++    };
++    uint8_t uid[ACE2K_SYSINFO_UID_LEN];
++    ace2k_sysinfo_uid(uid);
++    if (memcmp(uid, j3_uid, sizeof uid) == 0) {
++        for (uint8_t lane = 0; lane < ACE2K_LANE_COUNT; lane++) {
++            ace2k_lane_instance.lane[lane].um_per_count_x10 = 17857U;
++        }
++    }
++}
++
+ static void ensure_ready(void)
+ {
+     if (ace2k_lane_ready) {
+@@ -249,6 +267,7 @@ static void ensure_ready(void)
+     ace2k_motor_init();
+ #endif
+     ace2k_lane_init(&ace2k_lane_instance, &board_ops, NULL);
++    apply_j3_encoder_calibration();
+     // A full registry is a programming error.  From init context this ends in a fault and a
+     // watchdog reset.  Either way, the failure is loud.
+     if (ace2k_tick_register(tick, NULL) != 0) {
+diff --git a/firmware/tests/feed/test_feed.c b/firmware/tests/feed/test_feed.c
+index 16c8b02..30bb8a4 100644
+--- a/firmware/tests/feed/test_feed.c
++++ b/firmware/tests/feed/test_feed.c
+@@ -63,6 +63,35 @@ TEST(a_feed_runs_to_done_with_the_odometers_in_the_event)
+     ASSERT_TRUE(!pop(&w, &e));
+ }
+ 
++TEST(a_coarser_calibrated_encoder_still_stops_at_the_requested_length)
++{
++    struct world w;
++    world_init(&w);
++    w.lane.lane[0].um_per_count_x10 = 17857U;
++    ASSERT_EQ(ace2k_feed_start(&w.feed, 0, ACE2K_FEED_CMD_FEED, 50000, 9000, 21, w.now),
++              ACE2K_FEED_ACCEPTED);
++    paced(&w, 308, 2, 11, 1); /* 28 encoder counts, 616 motor pulses. */
++    struct ace2k_feed_event e;
++    ASSERT_TRUE(pop(&w, &e));
++    ASSERT_EQ(e.kind, ACE2K_FEED_DONE);
++    ASSERT_EQ(e.filament_um, 49999);
++}
++
++TEST(one_coarser_encoder_transition_does_not_clear_the_standstill_window)
++{
++    struct world w;
++    world_init(&w);
++    w.lane.lane[0].um_per_count_x10 = 17857U;
++    ASSERT_EQ(ace2k_feed_start(&w.feed, 0, ACE2K_FEED_CMD_FEED, 100000, 30000, 21, w.now),
++              ACE2K_FEED_ACCEPTED);
++    steps(&w, 30, 4, 0);
++    step(&w, 4, 1);
++    steps(&w, 31, 4, 0); /* 248 motor pulses cross the original 20 mm window. */
++    struct ace2k_feed_event e;
++    ASSERT_TRUE(pop(&w, &e));
++    ASSERT_EQ(e.kind, ACE2K_FEED_BLOCKED);
++}
++
+ TEST(a_counter_reset_pending_at_the_start_does_not_reach_the_odometers)
+ {
+     struct world w;

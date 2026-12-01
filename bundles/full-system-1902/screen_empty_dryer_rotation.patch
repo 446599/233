@@ -1,0 +1,256 @@
+--- a/include/multiace_status.h
++++ b/include/multiace_status.h
+@@ -93,6 +93,8 @@
+     virtual ~ICycleDryer() = default;
+     virtual std::optional<DryCycle> dry_cycle(int unit) const = 0;
+     virtual AmsError start_confirmed_roll(float temp_c, int minutes, int unit, int ace, int slot) = 0;
++    virtual std::pair<bool, bool> empty_rotation(int unit) const = 0;
++    virtual AmsError set_empty_rotation(int unit, bool enabled) = 0;
+ };
+ 
+ /// One ACE unit (`aces[k]`).
+@@ -104,6 +106,7 @@
+     /// ACE Pro capabilities with this unit's reported dryer state laid over.
+     DryerInfo dryer;
+     std::optional<DryCycle> dry_cycle;
++    bool dry_rotation_supported = false, dry_rotation_enabled = false;
+     std::vector<int> gate_status;
+     int feed_assist = -1;
+     std::vector<Bay> bays;
+--- a/include/ams_backend_multiace.h
++++ b/include/ams_backend_multiace.h
+@@ -100,6 +100,8 @@
+     AmsError start_drying(float temp_c, int duration_min, int fan_pct = -1, int unit = 0) override;
+     std::optional<helix::multiace::DryCycle> dry_cycle(int unit) const override;
+     AmsError start_confirmed_roll(float temp_c, int minutes, int unit, int ace, int slot) override;
++    std::pair<bool, bool> empty_rotation(int unit) const override;
++    AmsError set_empty_rotation(int unit, bool enabled) override;
+     AmsError stop_drying(int unit = 0) override;
+     AmsError update_drying(float temp_c = -1, int duration_min = -1, int fan_pct = -1,
+                            int unit = 0) override;
+--- a/include/u1_filament_overview.h
++++ b/include/u1_filament_overview.h
+@@ -207,6 +207,7 @@
+     lv_subject_t dryer_title_state_{}, dryer_temperature_{}, dryer_humidity_{}, dryer_status_state_{};
+     lv_subject_t dryer_temp_value_{}, dryer_hours_value_{};
+     lv_subject_t dryer_cycle_text_{}, dryer_roll_offer_{}, dryer_roll_selected_{}, dryer_confirm_{};
++    lv_subject_t dryer_empty_roll_supported_{}, dryer_empty_roll_enabled_{};
+     std::array<lv_subject_t, 4> dryer_roll_allowed_{};
+     char dryer_cycle_buffer_[256]{};
+     int dryer_roll_slot_ = -1;
+--- a/include/moonraker_client_mock.h
++++ b/include/moonraker_client_mock.h
+@@ -2808,6 +2808,7 @@
+         std::chrono::steady_clock::time_point started;
+     };
+     std::array<MultiAceDrySession, 4> multiace_dry_sessions_{};
++    std::array<bool, 4> multiace_dry_rotation_{};
+ 
+     std::array<int, 4> multiace_unit_addresses_{{0, 1, 2, 3}};
+     std::array<int, 4> multiace_head_addresses_{{0, 1, 2, 3}};
+--- a/src/printer/multiace_status.cpp
++++ b/src/printer/multiace_status.cpp
+@@ -153,6 +153,8 @@
+     unit.model = str_or_empty(u, "model");
+     unit.firmware = str_or_empty(u, "firmware");
+     unit.unit_key = str_or_empty(u, "unit_key");
++    unit.dry_rotation_supported = bool_of(field(u, "dry_rotation_supported")).value_or(false);
++    unit.dry_rotation_enabled = bool_of(field(u, "dry_rotation_enabled")).value_or(false);
+     unit.status = str_or_empty(u, "status");
+     unit.connect_error = str_or_empty(u, "connect_error");
+     unit.temp = float_of(field(u, "temp"));
+--- a/src/printer/ams_backend_multiace.cpp
++++ b/src/printer/ams_backend_multiace.cpp
+@@ -1210,6 +1210,24 @@
+     return u ? u->dry_cycle : std::nullopt;
+ }
+ 
++std::pair<bool, bool> AmsBackendMultiAce::empty_rotation(int unit) const {
++    std::lock_guard<std::mutex> lock(mutex_);
++    const auto* u = unit_for_index_locked(unit);
++    return u && u->connected ? std::make_pair(u->dry_rotation_supported, u->dry_rotation_enabled)
++                             : std::make_pair(false, false);
++}
++
++AmsError AmsBackendMultiAce::set_empty_rotation(int unit, bool enabled) {
++    int ace = -1;
++    {
++        std::lock_guard<std::mutex> lock(mutex_);
++        const auto* u = unit_for_index_locked(unit);
++        if (u && u->connected && u->dry_rotation_supported) ace = u->idx;
++    }
++    if (ace < 0) return AmsErrorHelper::not_supported("Empty-slot rotation is unavailable");
++    return execute_gcode(fmt::format("ACE_SET_DRY_ROTATION ACE={} ENABLE={}", ace, enabled ? 1 : 0));
++}
++
+ AmsError AmsBackendMultiAce::start_drying(float temp_c, int duration_min, int fan_pct, int unit) {
+     (void)fan_pct;
+     return start_ace_dryer(temp_c, duration_min, unit, -1, -1);
+--- a/src/ui/filament/u1_filament_overview.cpp
++++ b/src/ui/filament/u1_filament_overview.cpp
+@@ -2136,6 +2136,8 @@
+     UI_MANAGED_SUBJECT_STRING(dryer_hours_value_, dryer_hours_buffer_, "4", "u1_dryer_hours_value", dryer_subjects_);
+     UI_MANAGED_SUBJECT_STRING(dryer_cycle_text_, dryer_cycle_buffer_, "", "u1_dryer_cycle_text", dryer_subjects_);
+     UI_MANAGED_SUBJECT_INT(dryer_roll_offer_, 0, "u1_dryer_roll_offer", dryer_subjects_);
++    UI_MANAGED_SUBJECT_INT(dryer_empty_roll_supported_, 0, "u1_dryer_empty_roll_supported", dryer_subjects_);
++    UI_MANAGED_SUBJECT_INT(dryer_empty_roll_enabled_, 0, "u1_dryer_empty_roll_enabled", dryer_subjects_);
+     UI_MANAGED_SUBJECT_INT(dryer_roll_selected_, -1, "u1_dryer_roll_selected", dryer_subjects_);
+     UI_MANAGED_SUBJECT_INT(dryer_confirm_, 0, "u1_dryer_confirming", dryer_subjects_);
+     for (size_t i = 0; i < dryer_roll_allowed_.size(); ++i) {
+@@ -2175,6 +2177,18 @@
+     });
+     lv_xml_register_event_cb(nullptr, "u1_dryer_start", [](lv_event_t* event) {
+         if (auto* self = owner(event)) self->start_drying();
++    });
++    lv_xml_register_event_cb(nullptr, "u1_dryer_empty_roll", [](lv_event_t* event) {
++        if (auto* self = owner(event)) {
++            auto* backend = AmsState::instance().get_backend();
++            auto* phased = backend ? backend->as<multiace::ICycleDryer>() : nullptr;
++            const int unit = backend ? self->dryer_unit(backend->get_system_info()) : -1;
++            if (!phased || unit < 0) return;
++            const auto status = phased->empty_rotation(unit);
++            if (!status.first) return;
++            const auto result = phased->set_empty_rotation(unit, !status.second);
++            if (!result.success()) self->show_feedback(result.user_msg, FeedbackKind::Attention);
++        }
+     });
+     lv_xml_register_event_cb(nullptr, "u1_dryer_roll", [](lv_event_t* event) {
+         const auto* slot = static_cast<const char*>(lv_event_get_user_data(event));
+@@ -2234,6 +2248,9 @@
+     const bool ready = connected && info.supported;
+     auto* phased = connected ? backend->as<multiace::ICycleDryer>() : nullptr;
+     const auto cycle = phased ? phased->dry_cycle(unit) : std::nullopt;
++    const auto empty_roll = phased ? phased->empty_rotation(unit) : std::make_pair(false, false);
++    lv_subject_set_int(&dryer_empty_roll_supported_, empty_roll.first);
++    lv_subject_set_int(&dryer_empty_roll_enabled_, empty_roll.second);
+     // Unknown and error both need a verified stop before another cycle.
+     const bool occupied = info.active || (cycle && !cycle->idle());
+     const bool starting_confirmed = cycle ? (cycle->phase == "warming" || cycle->phase == "drying" ||
+--- a/src/mock/moonraker_client_mock_multiace.cpp
++++ b/src/mock/moonraker_client_mock_multiace.cpp
+@@ -152,6 +152,11 @@
+             {"gate_status", gates},
+             {"slots", slots},
+         });
++        if (helix::env_flag("HELIX_MOCK_MULTIACE_EMPTY_ROLL")) {
++            aces.back()["protocol"] = "ace2k";
++            aces.back()["dry_rotation_supported"] = true;
++            aces.back()["dry_rotation_enabled"] = multiace_dry_rotation_[u];
++        }
+         if (helix::env_flag("HELIX_MOCK_MULTIACE_DRY_CYCLE")) {
+             auto& box = aces.back();
+             box["protocol"] = "v2";
+@@ -182,11 +187,24 @@
+     const bool eject = cmd == "ACE_SLOT_EXIT";
+     const bool load = cmd == "ACE_LOAD_HEAD";
+     const bool unload = cmd == "ACE_UNLOAD_HEAD" || cmd == "ACE_UNLOAD_ALL_HEADS";
+-    if (!load && !unload && !eject && cmd != "ACE_DRY" && cmd != "ACE_STOP_DRYING") {
++    if (!load && !unload && !eject && cmd != "ACE_DRY" && cmd != "ACE_STOP_DRYING" &&
++        cmd != "ACE_SET_DRY_ROTATION") {
+         return false;
+     }
+     if (!is_mock_multiace()) {
+         return false; // an ACE_* line on a printer the mock does not simulate
++    }
++
++    if (cmd == "ACE_SET_DRY_ROTATION") {
++        const int ace = multiace_token(gcode, "ACE", -1);
++        const int enabled = multiace_token(gcode, "ENABLE", -1);
++        if (ace < 0 || ace >= 4 || (enabled != 0 && enabled != 1)) return true;
++        {
++            std::lock_guard<std::mutex> lock(multiace_mutex_);
++            multiace_dry_rotation_[static_cast<size_t>(ace)] = enabled != 0;
++        }
++        dispatch_status_update({{"ace", multiace_status_json()}});
++        return true;
+     }
+ 
+     if (eject) {
+--- a/ui_xml/u1_dryer_content.xml
++++ b/ui_xml/u1_dryer_content.xml
+@@ -65,6 +65,20 @@
+             </lv_obj>
+           </lv_obj>
+         </lv_obj>
++        <lv_button name="u1_dryer_empty_roll" width="100%" height="#u1_touch_target"
++                   style_radius="#u1_card_radius" style_shadow_width="0">
++          <bind_flag_if_eq subject="u1_dryer_empty_roll_supported" flag="hidden" ref_value="0"/>
++          <bind_style_if name="styles.u1_selected_light" cond="u1_dryer_empty_roll_enabled eq 1 and settings_dark_mode eq 0"/>
++          <bind_style_if name="styles.u1_selected_dark" cond="u1_dryer_empty_roll_enabled eq 1 and settings_dark_mode eq 1"/>
++          <bind_style_if name="styles.u1_flat_card" cond="u1_dryer_empty_roll_enabled eq 0"/>
++          <text_body text="Rotate empty slots: On" align="center" style_text_font="#u1_aux_font" clickable="false">
++            <bind_flag_if_eq subject="u1_dryer_empty_roll_enabled" flag="hidden" ref_value="0"/>
++          </text_body>
++          <text_body text="Rotate empty slots: Off" align="center" style_text_font="#u1_aux_font" clickable="false">
++            <bind_flag_if_eq subject="u1_dryer_empty_roll_enabled" flag="hidden" ref_value="1"/>
++          </text_body>
++          <event_cb trigger="clicked" callback="u1_dryer_empty_roll"/>
++        </lv_button>
+         <lv_obj name="u1_dryer_roll_row" width="100%" height="#u1_touch_target" flex_flow="row"
+                 style_flex_cross_place="center" style_pad_all="0" style_pad_gap="#u1_card_gap" scrollable="false">
+           <bind_flag_if_eq subject="u1_dryer_roll_offer" flag="hidden" ref_value="0"/>
+--- a/translations/zh.yml
++++ b/translations/zh.yml
+@@ -5815,6 +5815,8 @@
+   "At toolhead · Waiting to load": "已到喷头 · 等待装载"
+   "Cached values shown · Refreshing device settings": "已显示缓存 · 正在刷新设备设置"
+   "Change filament": "换料"
++  "Rotate empty slots: On": "空槽旋转：开"
++  "Rotate empty slots: Off": "空槽旋转：关"
+   "Confirm this change before applying": "确认这项修改后应用"
+   "Connection interrupted; result unconfirmed. Refresh status without applying again.": "连接中断，结果待确认。请刷新状态，不要重复应用。"
+   "Current source": "当前供料"
+--- a/tests/unit/test_multiace_status.cpp
++++ b/tests/unit/test_multiace_status.cpp
+@@ -450,3 +450,17 @@
+     CHECK((*parsed.aces)[2].dryer.max_temp_c == 65.0f);
+     CHECK((*parsed.aces)[3].dryer.max_temp_c == 50.0f);
+ }
++
++TEST_CASE("empty inlet rotation is reported per ACE", "[multiace][dryer]") {
++    const auto parsed = parse_ace_status(json{{"aces", json::array({
++        {{"idx", 0}, {"connected", true}, {"dry_rotation_supported", true},
++         {"dry_rotation_enabled", true}},
++        {{"idx", 1}, {"connected", true}}
++    })}});
++    REQUIRE(parsed.aces);
++    REQUIRE(parsed.aces->size() == 2);
++    CHECK((*parsed.aces)[0].dry_rotation_supported);
++    CHECK((*parsed.aces)[0].dry_rotation_enabled);
++    CHECK_FALSE((*parsed.aces)[1].dry_rotation_supported);
++    CHECK_FALSE((*parsed.aces)[1].dry_rotation_enabled);
++}
+--- /dev/null
++++ b/tests/ui/test_u1_dryer_empty_roll.py
+@@ -0,0 +1,31 @@
++# SPDX-License-Identifier: GPL-3.0-or-later
++import json
++import pytest
++from conftest import BINARY
++from helix.app import HelixApp
++
++
++def test_dryer_empty_roll_switch_tracks_unit_state(tmp_path):
++    if not BINARY.exists():
++        pytest.skip('screen simulator is not built')
++    (tmp_path / 'settings-test.json').write_text(json.dumps({
++        'printers': {'default': {'chamber_air': {'first_fit_shown': True}}},
++        'display': {'animations_enabled': False, 'theme': 'u1-warm'},
++        'language': 'en',
++    }))
++    with HelixApp(BINARY, tmp_path / 'control.sock', tmp_path / 'app.log',
++                  extra_args=['-s', '480x320', '--display', '0', '--light'],
++                  extra_env={'HELIX_CONFIG_DIR': str(tmp_path), 'HELIX_MOCK_PRINTER': 'snapmaker_u1',
++                             'HELIX_MOCK_AMS': 'multiace', 'HELIX_MOCK_MULTIACE_MODE': 'multi',
++                             'HELIX_MOCK_MULTIACE_UNITS': '2', 'HELIX_MOCK_MULTIACE_EMPTY_ROLL': '1',
++                             'HELIX_MOCK_AUTO_PRINT': '0', 'SDL_RENDER_DRIVER': 'software'}) as app:
++        app.navigate('filament')
++        app.wait_for('ams_slot_4_color', 0xFF0000, timeout=10)
++        app.click('u1_filament_group_1')
++        app.click('u1_filament_dry')
++        app.wait_for('u1_dryer_empty_roll_supported', 1)
++        app.wait_for('u1_dryer_empty_roll_enabled', 0)
++        app.click('u1_dryer_empty_roll')
++        app.wait_for('u1_dryer_empty_roll_enabled', 1, timeout=10)
++        app.click('u1_dryer_empty_roll')
++        app.wait_for('u1_dryer_empty_roll_enabled', 0, timeout=10)

@@ -123,6 +123,7 @@
       "unknown_source": "Unknown source"
     },
     "dashboard": {
+      "dry_rotate_empty": "Rotate empty slots while drying",
       "normal_mode_title": "Normal mode",
       "normal_mode_msg": "multiACE is in normal mode: no MMU is used and MMU detection is off. Switch to multi or head mode to use your MMUs; the printer restarts after the switch.",
       "no_aces": "No MMUs detected.",
