@@ -174,7 +174,45 @@
      const auto changed = [](U1HomeOverview* self, int) { self->schedule_preview(); };
 --- a/src/ui/panel_widgets/tool_switcher_widget.cpp
 +++ b/src/ui/panel_widgets/tool_switcher_widget.cpp
-@@ -431,6 +431,22 @@
+@@ -337,18 +337,27 @@
+         }
+         const auto presence = helix::material_workspace::head_physical_presence(backend, tool.index);
+         if (!presence) {
+-            out.status = lv_tr("Unconfirmed");
+-            return out;
+-        }
+-        if (!*presence) {
+-            out.status = lv_tr("Empty");
+-            return out;
++            // Older MultiACE providers expose the real head sensor and recorded route
++            // separately, without head_presence/head_physical_source. Require both;
++            // upstream_slot also rejects failed loads and held or unknown paths.
++            const auto legacy_presence = backend->head_has_filament(tool.index);
++            if (!legacy_presence || !*legacy_presence ||
++                (!upstream && !helix::material_workspace::uses_external_spools(inventory))) {
++                out.status = lv_tr("Unconfirmed");
++                return out;
++            }
++        } else {
++            if (!*presence) {
++                out.status = lv_tr("Empty");
++                return out;
++            }
++            out.status = lv_tr("Present");
++            upstream = helix::material_workspace::head_physical_source(backend, tool.index);
++            if (!upstream && !helix::material_workspace::uses_external_spools(inventory) &&
++                backend->head_source_slot(tool.index, inventory) != head_slot)
++                return out;
+         }
+         out.status = lv_tr("Present");
+-        upstream = helix::material_workspace::head_physical_source(backend, tool.index);
+-        if (!upstream && !helix::material_workspace::uses_external_spools(inventory) &&
+-            backend->head_source_slot(tool.index, inventory) != head_slot)
+-            return out;
+         if (upstream) {
+             const auto bay = helix::multiace::bay_of(*upstream);
+             if (bay) out.status = fmt::format("A{}·{}", bay->first + 1, bay->second + 1);
+@@ -431,6 +440,22 @@
  } // namespace
  
  namespace helix {
@@ -355,6 +393,19 @@
                                      warning.empty() ? lv_tr("Settings apply immediately; related services may restart.") : warning,
                                      warning.empty() ? "" : lv_tr("\n\nDevice status will be read again after applying."));
      lv_subject_copy_string(&review_, review.c_str());
+--- a/tests/test_helpers/tool_switcher_rig.h
++++ b/tests/test_helpers/tool_switcher_rig.h
+@@ -65,6 +65,10 @@
+ 
+     std::array<std::optional<bool>, 4> physical_presence{true, false, false, false};
+     std::optional<bool> loaded_override;
++    std::optional<bool> legacy_head_presence;
++    std::optional<bool> head_has_filament(int head) const override {
++        return legacy_head_presence ? legacy_head_presence : AmsBackendMock::head_has_filament(head);
++    }
+     std::optional<bool> head_physical_presence(int head) const override {
+         return head >= 0 && head < 4 ? physical_presence[static_cast<size_t>(head)] : std::nullopt;
+     }
 --- a/tests/unit/test_cjk_font_manager.cpp
 +++ b/tests/unit/test_cjk_font_manager.cpp
 @@ -12,20 +12,20 @@
@@ -482,9 +533,22 @@
      const uint32_t hotend_before = observers(hotend);
 --- a/tests/unit/test_u1_home_source_color.cpp
 +++ b/tests/unit/test_u1_home_source_color.cpp
-@@ -94,3 +94,27 @@
+@@ -84,13 +84,66 @@
+     auto* badge = lv_xml_get_subject(nullptr, "tool_switcher_seg_0_badge");
+     REQUIRE(badge != nullptr);
+     CHECK_FALSE(rig.backend->slot_is_actively_loaded(0));
+-    CHECK(std::string(lv_subject_get_string(badge)).find("到料") != std::string::npos);
++    CHECK(std::string(lv_subject_get_string(badge)).find(lv_tr("Present")) != std::string::npos);
+     rig.backend->physical_presence[0] = std::nullopt;
+     resize_content(widget, 393, 56);
      process_lvgl(30);
-     CHECK(std::string(lv_subject_get_string(badge)).find("空") != std::string::npos);
+-    CHECK(std::string(lv_subject_get_string(badge)).find("待核") != std::string::npos);
++    CHECK(std::string(lv_subject_get_string(badge)).find(lv_tr("Unconfirmed")) != std::string::npos);
+     rig.backend->physical_presence[0] = false;
+     resize_content(widget, 394, 56);
+     process_lvgl(30);
+-    CHECK(std::string(lv_subject_get_string(badge)).find("空") != std::string::npos);
++    CHECK(std::string(lv_subject_get_string(badge)).find(lv_tr("Empty")) != std::string::npos);
  }
 +
 +TEST_CASE_METHOD(LVGLUITestFixture,
@@ -507,6 +571,35 @@
 +    CHECK(lv_subject_get_int(has_color) == 1);
 +    CHECK((lv_color_to_u32(lv_subject_get_color(color)) & 0xFFFFFF) == 0x1248EC);
 +    rig.backend->physical_presence[0] = false;
++    tool_switcher_publish_home_colors();
++    CHECK(lv_subject_get_int(has_color) == 0);
++}
++
++TEST_CASE_METHOD(LVGLUITestFixture,
++                 "U1 home uses old provider head evidence and recorded route",
++                 "[tool_switcher][u1_home][headless]") {
++    ToolChangerRig rig(4, 8);
++    rig.backend->report_head_inventory = true;
++    rig.backend->physical_presence[0] = std::nullopt;
++    rig.backend->legacy_head_presence = true;
++    rig.backend->spool_sources = {4, -1, -1, -1};
++    lv_subject_set_int(get_printer_state().network_state().get_nav_buttons_enabled_subject(), 1);
++    auto source = rig.backend->get_slot_info(4);
++    source.color_rgb = 0xF5C400;
++    source.material = "PLA";
++    REQUIRE(helix::test::apply_edit(*rig.backend, 4, source).success());
++    tool_switcher_publish_home_colors();
++    auto* has_color = lv_xml_get_subject(nullptr, "tool_switcher_seg_0_has_color");
++    auto* color = lv_xml_get_subject(nullptr, "tool_switcher_seg_0_color");
++    REQUIRE(has_color != nullptr);
++    REQUIRE(color != nullptr);
++    CHECK(lv_subject_get_int(has_color) == 1);
++    CHECK((lv_color_to_u32(lv_subject_get_color(color)) & 0xFFFFFF) == 0xF5C400);
++    rig.backend->legacy_head_presence = false;
++    tool_switcher_publish_home_colors();
++    CHECK(lv_subject_get_int(has_color) == 0);
++    rig.backend->legacy_head_presence = true;
++    rig.backend->spool_sources[0] = -1;
 +    tool_switcher_publish_home_colors();
 +    CHECK(lv_subject_get_int(has_color) == 0);
 +}
