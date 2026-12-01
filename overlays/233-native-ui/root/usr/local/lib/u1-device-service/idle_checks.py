@@ -37,7 +37,7 @@ def require_ace_idle(ace):
         if ace.get("material_motion_idle") is not True:
             raise ValueError("请先结束耗材运动、回退恢复或校准")
         for key, finished in (
-            ("native_exit_tasks", {"complete", "cancelled"}),
+            ("native_exit_tasks", {"complete", "cancelled", "failed"}),
             ("material_batch_tasks", {"complete", "cancelled", "rejected", "failed"}),
         ):
             tasks = ace.get(key)

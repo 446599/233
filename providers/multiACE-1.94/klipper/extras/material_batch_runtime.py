@@ -1082,8 +1082,8 @@ class MaterialBatchRuntime:
                 job=self.native.jobs.get(t.token)
                 if job is None:
                     t.state='recovery';t.detail='Native task missing'
-                elif job.state in ('complete','cancelled','recovery'):
-                    if job.state == 'complete' and t.selection.route in ('head_eject','released_eject'):
+                elif job.state in ('complete','failed','cancelled','recovery'):
+                    if job.state in ('complete', 'failed') and t.selection.route in ('head_eject','released_eject'):
                         s = t.selection
                         try:
                             if (not self._same(s) or self.ace._head_sensor_present(s.slot) is not False

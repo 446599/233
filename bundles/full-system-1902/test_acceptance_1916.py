@@ -73,8 +73,8 @@ class OtaAcceptance(unittest.TestCase):
 
     def test_completed_tasks_and_verified_park_allow_ota(self):
         s=snapshot()
-        s['ace']['native_exit_tasks']=[{'state':'complete'},{'state':'cancelled'}]
-        s['ace']['material_batch_tasks']=[{'state':'rejected'},{'state':'complete'}]
+        s['ace']['native_exit_tasks']=[{'state':'complete'},{'state':'cancelled'},{'state':'failed'}]
+        s['ace']['material_batch_tasks']=[{'state':'rejected'},{'state':'complete'},{'state':'failed'}]
         s['ace']['calibration']={'state':'verified','tip_position_mm':0,'verify_position_mm':0}
         require_machine_idle(s)
 

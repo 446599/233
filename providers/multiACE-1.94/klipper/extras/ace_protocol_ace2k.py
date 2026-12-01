@@ -346,6 +346,7 @@ REPORT_PERIODS = (
     ('ace2k_lane_counters_query', 1.0),
     ('ace2k_dryer_query', 1.0),
 )
+ENCODER_POLARITIES = {0: 'unknown', 1: 'normal', 2: 'reversed'}
 # Seconds of a dryer cycle that are logged once a second (_dryer_trace).
 DRYER_TRACE_S = 120
 # The unit's dryer (protocol.md, "The dryer"): it runs and protects a cycle
@@ -878,6 +879,8 @@ class Ace2kLink(object):
         self.bad_frames = 0
         self._ready = False
         self._shutdown = None      # static string of a reported shutdown
+        self._reports_off = False
+        self._encoder_polarity = None
         self._sensors = None       # (time, switches)
         self._feed = None          # (time, dict)
         self._env = None           # (time, dict)
@@ -1252,6 +1255,12 @@ class Ace2kLink(object):
                                    signed=True) for i in range(4)])
             # Native return checks require exactly four current readings.
             self._evidence_enc = self._enc if len(raw) == 16 else None
+        elif name == 'ace2k_reports_off':
+            self._reports_off = True
+        elif name == 'ace2k_lane_polarity':
+            states = vals.get('states', b'')
+            if len(states) == 4 and all(state in ENCODER_POLARITIES for state in states):
+                self._encoder_polarity = tuple(ENCODER_POLARITIES[state] for state in states)
         elif name == 'ace2k_rfid_state':
             st = list(bytearray(vals.get('state', b'')))[:4]
             self._rfid = (now, st)
@@ -1366,6 +1375,17 @@ class Ace2kLink(object):
             return None
         return self._xfer(self.dictionary.encode(name, **values), None)
 
+    def _subscribe_reports(self):
+        complete = True
+        for cmd, period in REPORT_PERIODS:
+            if self.dictionary.has(cmd):
+                ticks = int(round(period * self.clock_freq))
+                if self._send(cmd, rest_ticks=ticks) is None:
+                    complete = False
+        if self.dictionary.has('ace2k_lane_polarity_query'):
+            self._send('ace2k_lane_polarity_query')
+        return complete
+
     def _connect(self):
         """Dictionary, shutdown check, link proof, auto_load off, reports.
         Raises IOError when the unit cannot be used on this connection."""
@@ -1412,10 +1432,7 @@ class Ace2kLink(object):
                           speed_um_s=speed, auto_load=0) is None:
                 logging.info(self._lp + 'auto_load off not '
                              'acknowledged')
-        for cmd, period in REPORT_PERIODS:
-            if d.has(cmd):
-                ticks = int(round(period * self.clock_freq))
-                self._send(cmd, rest_ticks=ticks)
+        self._subscribe_reports()
         if d.has('ace2k_rfid_search_set'):
             reach = min(TAG_SEARCH_UM, d.constant(
                 'ACE2K_FEED_SEARCH_MAX_UM', TAG_SEARCH_UM) or TAG_SEARCH_UM)
@@ -1507,6 +1524,14 @@ class Ace2kLink(object):
         # STOP takes precedence over queued busy retries in _tick.
         if method in ('stop_feed_filament', 'stop_unwind_filament', 'stop_feed_assist'):
             return self._motion(method, request.get('params') or {}, rid)
+        # A v0.17+ unit can drop its subscriptions without losing the serial
+        # connection. Restore them on the exchange thread, after draining RX.
+        if self._reports_off:
+            self._reports_off = False
+            if self._subscribe_reports():
+                logging.info(self._lp + 'restored periodic reports')
+            else:
+                self._reports_off = True
         try:
             self._tick()
             self._tag_tick()
@@ -1559,10 +1584,13 @@ class Ace2kLink(object):
             faults = self._feed[1].get('error', ())
             fault_code = faults[slot] if len(faults) == 4 and state == 'feed_error' else None
             fault_kind = KIND_NAMES.get(fault_code, 'kind_%s' % fault_code) if fault_code is not None else None
-            return ok({'index': slot, 'present': sample.present, 'state': state,
-                       'move_admissible': admissible, 'fault_kind': fault_kind,
-                       'encoder': sample.encoder, 'motor': sample.motor,
-                       'stamp': list(sample.stamp)})
+            out = {'index': slot, 'present': sample.present, 'state': state,
+                   'move_admissible': admissible, 'fault_kind': fault_kind,
+                   'encoder': sample.encoder, 'motor': sample.motor,
+                   'stamp': list(sample.stamp)}
+            if self._encoder_polarity is not None:
+                out['encoder_polarity'] = self._encoder_polarity[slot]
+            return ok(out)
         if method == 'tag_read_motion':
             return self._tag_read_motion(request.get('params') or {}, rid)
         if method == 'tag_read_load':
@@ -2875,6 +2903,8 @@ class Ace2kLink(object):
         if dry is not None:
             out['dryer_status'] = dry
         for lane, slot in enumerate(out.get('slots') or []):
+            if self._encoder_polarity is not None:
+                slot['encoder_polarity'] = self._encoder_polarity[lane]
             if self._tag_rec[lane] is not None:
                 slot['tag_read'] = dict(self._tag_rec[lane])
             if lane in self._tag_reads:

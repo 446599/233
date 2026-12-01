@@ -51,6 +51,10 @@ KNOWN_ACE2K = {
                        "sha256": "f014b23f1f12a159c1107b74c7a54dd71f52ac07c0"
                                  "19fe5c77b4b39d056caccc",
                        "tested": ""},
+    "0.17.0": {"md5": "19211bab28eb116b079278d8efaecfd9",
+               "sha256": "c205e953b5f0ec4fbb0a4055a78367d8933ccc4ab"
+                         "f8fb20a1977f124ccd3b589",
+               "tested": ""},
 }
 
 # The release assets of tobecwb's repository: one image per version under

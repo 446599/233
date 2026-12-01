@@ -1,0 +1,53 @@
+name: Build current U1 1902.28 snapshot
+on:
+  push:
+    branches: [build/u1-1928-current-snapshot]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nginx
+        run: sudo apt-get update -qq && sudo apt-get install -y nginx
+      - name: Check the current provider and screen
+        env:
+          PYTHONPATH: bundles/multiace-190:bundles/full-system-1902
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s bundles/ace2k-native-slot-exit -v
+          python3 -m unittest discover -s bundles/multiace-190 -p 'test_lane*.py' -v
+          python3 -m unittest discover -s bundles/full-system-1902 -v
+          python3 -m unittest discover -s tests/material-batch -v
+          node bundles/unified-web/tests/batch-query.cjs
+          sh bundles/multiace-190/test_paxx_1902_mounts.sh
+          bash -n bundles/full-system-1902/build_1916.sh
+          python3 -c "import json; from pathlib import Path; from package_screen_1913 import verify_screen; p=Path('bundles/full-system-1902/screen-live-1922'); verify_screen(p/'screen.tar.gz',json.loads((p/'screen.tar.json').read_text()),'1.2.0-233.20261129.1922')"
+  full:
+    needs: contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install image assembly tools
+        run: sudo apt-get update -qq && sudo apt-get install -y build-essential libssl-dev squashfs-tools
+      - name: Fetch the verified base artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api /repos/446599/snapfxxker-os/actions/artifacts/15254096265/zip > "$RUNNER_TEMP/base-1916.zip"
+      - name: Compose and verify the complete image
+        run: |
+          sudo bash bundles/full-system-1902/build_1916.sh "$RUNNER_TEMP/base-1916.zip" output 1928 bundles/full-system-1902/screen-live-1922/screen.tar.gz bundles/full-system-1902/screen-live-1922/screen.tar.json
+          (cd output && sha256sum -c SHA256SUMS.txt)
+          cat output/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: U1-233-1928-current-complete-system
+          path: output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

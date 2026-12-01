@@ -7,11 +7,14 @@ worker neither accepts UI requests nor determines physical tip location.
 from dataclasses import asdict, dataclass
 import uuid
 from .ace_protocol import still
-from .native_eject_contract import Operation, fresh_sample
+from .native_eject_contract import STUCK, Operation, fresh_sample
 from .native_unload_wire import NativeUnloadWire
 
 METHODS = ('native_exit_prepare', 'native_exit_status', 'native_exit_start',
            'native_exit_stop', 'native_exit_abort', 'native_exit_release')
+
+# Allow two independent periodic samples after either phase of this fault.
+STUCK_SETTLE_SECONDS = 5.0
 
 
 @dataclass
@@ -114,9 +117,12 @@ class NativeExitWorker:
         if first is not None and fresh_sample(first[0], after=w.event_at, now=now):
             a,b = first[0],pair[0]
             verdict = w.verdict(a,b,now=now,device_uid=w.op.device_uid,connection_epoch=w.op.connection_epoch)
-            if verdict in ('complete','cancelled'):
-                return dict(event=dict(w.event), event_at=w.event_at, now=now,
-                            first=asdict(a), second=asdict(b), verdict=verdict)
+            if verdict in ('complete', 'cancelled', 'cleared'):
+                proof = dict(event=dict(w.event), event_at=w.event_at, now=now,
+                             first=asdict(a), second=asdict(b), verdict=verdict)
+                if verdict == 'cleared':
+                    proof['stuck_event'] = dict(w.stuck_event)
+                return proof
             if a.stamp == b.stamp:
                 return None
         g.capture_after_event(job.hold)
@@ -141,13 +147,16 @@ class NativeExitWorker:
                 self.guard.cancel(job.hold,lane=w.op.lane,seq=w.op.seq,epoch=w.op.connection_epoch)
             return self._result(job,'recovery' if job.timed_out or w.state=='uncertain' else
                                 'stopping' if w.state=='stopping' else 'running')
-        if w.event.get('kind') not in (1,6):
-            return self._result(job,'recovery',event=dict(w.event))
+        if w.state == 'running' and (w.event['kind'] == STUCK or w.stuck_event is not None):
+            if self.link._now() - w.event_at >= STUCK_SETTLE_SECONDS:
+                return self._result(job, 'recovery', event=dict(w.stuck_event or w.event))
+        elif w.event['kind'] not in (1, 6):
+            return self._result(job, 'recovery', event=dict(w.stuck_event or w.event))
         proof = self._postproof(job)
         if proof is None:
-            return self._result(job,'verifying',event=dict(w.event))
-        if proof['verdict'] != 'complete':
-            return self._result(job,'stopped',evidence=proof)
+            return self._result(job, 'verifying', event=dict(w.stuck_event or w.event))
+        if proof['verdict'] == 'cancelled':
+            return self._result(job, 'stopped', evidence=proof)
         if not job.proof:
             job.proof=uuid.uuid4().hex
         return self._result(job,'verified',proof=job.proof,evidence=proof)

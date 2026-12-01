@@ -239,7 +239,8 @@ class NativeExitLinkGuard:
                 or wire.op.connection_epoch != self.epoch):
             return False
         return wire.note_event(event, received_at=received_at,
-                               device_uid=wire.op.device_uid, connection_epoch=self.epoch)
+                               device_uid=wire.op.device_uid, connection_epoch=self.epoch,
+                               live=True)
 
     def _same_hold(self, hold):
         wire = hold.wire
@@ -281,7 +282,7 @@ class NativeExitLinkGuard:
             return True
 
     def finish(self, hold, commit_release):
-        """Release only after actual unloaded + post-event standstill.
+        """Release only after verified exit or stuck clearance and standstill.
 
         commit_release(op, event, a, b, event_at, now) MUST synchronously
         remove the exact durable host claim using this evidence. It must
@@ -298,10 +299,19 @@ class NativeExitLinkGuard:
             now = self.link._now()
             if (first is None or second is None or wire.event_at is None
                     or any(t <= wire.event_at for pair in (first, second) for s in pair for t in s.stamp)
-                    or not all(still(a,b) for a,b in zip(first,second))
-                    or wire.verdict(first[0], second[0], now=now,
-                        device_uid=wire.op.device_uid, connection_epoch=self.epoch) != 'complete'):
+                    or not all(still(a,b) for a,b in zip(first,second))):
                 return False
+            verdict = wire.verdict(first[0], second[0], now=now,
+                                  device_uid=wire.op.device_uid, connection_epoch=self.epoch)
+            if verdict not in ('complete', 'cleared'):
+                return False
+            if verdict == 'cleared':
+                # A sensor edge can precede the next independent status report.
+                sensors = self.link._sensors
+                seqs = self.link._feed[1].get('seq', ())
+                if (sensors is None or sensors[1] & (1 << group)
+                        or len(seqs) != 4 or seqs[group] != wire.op.seq):
+                    return False
             owners = getattr(self.link, '_native_unload_owners', {})
             if owners.get(wire.op.lane) is not wire:
                 return False

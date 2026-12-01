@@ -51,6 +51,7 @@ class HostJob:
     prepare_deadline: float = 0.
     issued_at: float = 0.
     reason: str = ''
+    terminal_state: str = 'complete'
 
 
 class HostNativeExit:
@@ -176,17 +177,19 @@ class HostNativeExit:
             self.ace.send_request_to(j.proof.ace,{'method':'native_exit_stop',
                                     'params':dict(j.identity)},None)
 
-    def _complete_evidence(self,j,d):
+    def _terminal_verdict(self,j,d):
         e=d.get('evidence')
-        if not isinstance(e,dict) or e.get('verdict')!='complete':
-            return False
+        if not isinstance(e,dict):
+            return None
         try:
             a,b=(LaneSample(**e[name]) for name in ('first','second'))
             op=Operation(j.proof.uid,j.identity['epoch'],j.proof.slot,j.identity['seq'],j.issued_at)
-            return outcome(op,e['event'],a,b,event_received_at=e['event_at'],now=self.now(),
-                           device_uid=j.proof.uid,connection_epoch=j.identity['epoch'])=='complete'
+            verdict = outcome(op,e['event'],a,b,event_received_at=e['event_at'],now=self.now(),
+                              device_uid=j.proof.uid,connection_epoch=j.identity['epoch'],
+                              stuck_event=e.get('stuck_event'))
+            return verdict if verdict == e.get('verdict') else None
         except (KeyError,TypeError,ValueError):
-            return False
+            return None
 
     def _reply(self,j,verb,response):
         if not self._same(j.proof):
@@ -216,8 +219,14 @@ class HostNativeExit:
             self.owner.abandon_before_dispatch(j.claim)
             j.state='cancelled'; return
         if verb=='release' and state=='released' and j.claim.state=='verified':
+            if j.terminal_state == 'failed' and not self._exit_route(j.proof):
+                self._recover(j, 'Eject route changed before clearance', stop=False)
+                return
             self.owner.release_verified(j.claim,lambda c:c.state=='verified')
-            j.state='complete'; return
+            j.state = j.terminal_state
+            if j.state == 'failed':
+                j.reason = '退出时触发卡料保护。入口已确认无料且电机停稳，恢复锁已解除。'
+            return
         if state=='ready' and j.claim.state=='reserved':
             if not self._exit_route(j.proof):
                 self._send(j,'abort'); return
@@ -226,9 +235,17 @@ class HostNativeExit:
             j.state='starting'
             self._send(j,'start',dict(j.identity,speed_um_s=j.speed)); return
         if state=='verified' and j.claim.state=='dispatched':
-            if not self._complete_evidence(j,d) or not isinstance(d.get('proof'),str) or not d['proof']:
+            verdict = self._terminal_verdict(j,d)
+            if verdict not in ('complete', 'cleared') or not isinstance(d.get('proof'),str) or not d['proof']:
                 self._recover(j,'invalid terminal evidence'); return
             evidence = d['evidence']
+            if verdict == 'cleared':
+                if not self._exit_route(j.proof):
+                    self._recover(j, 'Eject route changed before clearance', stop=False)
+                    return
+                logging.warning('[multiACE] Native exit stuck, inlet empty and stopped uid=%s slot=%d seq=%d fault=%s',
+                                j.proof.uid, j.proof.slot, j.identity['seq'], evidence['stuck_event'])
+                j.terminal_state = 'failed'
             logging.info('[multiACE] Native exit verified uid=%s slot=%d seq=%d event=%s first=%s second=%s',
                          j.proof.uid, j.proof.slot, j.identity['seq'], evidence['event'],
                          evidence['first'], evidence['second'])
@@ -246,7 +263,7 @@ class HostNativeExit:
 
     def tick(self,eventtime):
         for j in tuple(self.jobs.values()):
-            if j.state in ('complete','cancelled','recovery'): continue
+            if j.state in ('complete','failed','cancelled','recovery'): continue
             if not self._same(j.proof):
                 self._recover(j,'connection changed',stop=False)
             elif j.pending and eventtime>=j.deadline:
@@ -261,7 +278,7 @@ class HostNativeExit:
 
     def cancel(self,token):
         j=self.jobs.get(token)
-        if j is None or j.state in ('complete','cancelled','releasing','recovery'):
+        if j is None or j.state in ('complete','failed','cancelled','releasing','recovery'):
             return False
         if j.identity is None:
             self._recover(j,'prepare cancelled')

@@ -10,6 +10,10 @@ from math import isfinite
 from .ace_protocol import still
 
 
+RUNOUT = 4
+STUCK = 7
+
+
 @dataclass(frozen=True)
 class Operation:
     device_uid: str
@@ -88,17 +92,21 @@ def terminal_event(op, event, *, device_uid, connection_epoch):
 
 
 def outcome(op, event, a, b, *, event_received_at, now,
-            device_uid, connection_epoch):
+            device_uid, connection_epoch, stuck_event=None):
     """Completion requires the MCU terminal event AND post-event stillness.
 
     On a missing event, the caller may query ace2k_feed_last_query once using
     the same live connection and expected lane/seq. An empty sensor alone is
-    not completion. On failure retain the source/occupancy record; the owner
-    is not released until the actual stop is separately verified.
+    not completion. A runout following the same UNLOAD's stuck fault can
+    clear ownership once the empty inlet and stop are verified. This returns
+    "cleared" and preserves the fact that the operation hit a fault.
     """
-    verdict = terminal_event(op, event, device_uid=device_uid,
-                             connection_epoch=connection_epoch)
-    if verdict == "failed":
+    identity = dict(device_uid=device_uid, connection_epoch=connection_epoch)
+    verdict = terminal_event(op, event, **identity)
+    cleared = (verdict == "failed" and event["kind"] == RUNOUT
+               and terminal_event(op, stuck_event, **identity) == "failed"
+               and stuck_event["kind"] == STUCK)
+    if verdict == "failed" and not cleared:
         return "failed"
     if (verdict == "unconfirmed" or type(event_received_at) not in (int, float)
             or not isfinite(event_received_at) or event_received_at < op.issued_at
@@ -108,4 +116,6 @@ def outcome(op, event, a, b, *, event_received_at, now,
         return "unconfirmed"
     if verdict == "stopped":
         return "cancelled"
-    return "complete" if a.present is False and b.present is False else "unconfirmed"
+    if a.present is not False or b.present is not False:
+        return "unconfirmed"
+    return "cleared" if cleared else "complete"

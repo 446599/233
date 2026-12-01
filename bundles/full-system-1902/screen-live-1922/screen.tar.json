@@ -1,0 +1,29 @@
+{
+  "source_pin": "4edbd50feb36e47d072b5cd4e516b9792b8b4ea9",
+  "screen_version": "1.2.0-233.20261129.1922",
+  "integration_commit": "94b4de857f8650773a043b44d05b7eb4a0116bb1",
+  "sha256": "ef8c40720dcfb8a1e3de38b782c7b6632c9878f864a1e8b7242aca32b7aa0019",
+  "binaries": {
+    "bin/helix-screen": "88e53ab0a111fe28ef7a5252865ff32440938e79f82d57679d1267b5262f3ecb",
+    "bin/helix-splash": "0f9739e78a9dac29714bc7be2f16c0417711d5a7695998a7531a6028b84cf85d",
+    "bin/helix-watchdog": "1411c164d39665d6f87bb4d5b494fbdd4aedf165c023f8fb238ad45fbd0ba5d4"
+  },
+  "binary_sha256": "88e53ab0a111fe28ef7a5252865ff32440938e79f82d57679d1267b5262f3ecb",
+  "source_files": {
+    "include/u1_filament_overview.h": "190cde794fdaba98836827e7d1a51b6bdceb2e28caf931d31f149f973d080d0d",
+    "include/screen_batch_selection.h": "451fce951a42a482249e5dd5df1172c8cf7b6fefbe9bae8b5e3a869efaa49796",
+    "src/ui/filament/u1_filament_overview.cpp": "7fd0941a7aa5a4943bc2f510591a56ebdf4958cd05adbb08dfc558e28786a673",
+    "src/printer/ams_backend_multiace.cpp": "012b84cd77eab0a16231ea9218d7c2cf33935e69bf8677ea382e0c0649aed0a5",
+    "src/ui/print/ui_panel_print_status.cpp": "547767a7bfa8e6fd2cf729dfe0edff397203d94a72bdc44c3ab3fb3ed2278db2",
+    "include/ui_print_tune_compact.h": "b1faee4bbce73146dfd503978abc6c36c83b6cde352bf844e49bfdf7c84fefc8",
+    "src/ui/print/ui_print_tune_compact.cpp": "472915649c7909ffdf0a1e0a01a546d59e2ef2d1ffa5d359b55bd4285f66ee70",
+    "ui_xml/components/print_status_lcd_strip.xml": "6f5b5185c6fc85d5586e10e16bddb1ffb193a99d9326fd456708d3db00bc1509",
+    "ui_xml/components/print_status_preview_controls.xml": "8a1689d996e977ecad6e20f157c64ed7f6b9800a182ed33a4016f6e66cba56d9",
+    "ui_xml/print_status_compact_more_menu.xml": "62975d61cfb6ec7fc08c820067800a1e3cfe571b06c58f930174027eb353e2f2",
+    "ui_xml/print_tune_compact_panel.xml": "097e62ac429982417077f1445925fa541bfc63d371ae6f9a27b9119251238c9b",
+    "ui_xml/print_tune_compact_row.xml": "c8eb6c012e0eca99066f7ba58b0d16521d37a38480c2c45bb0f2e83a349ce3df"
+  },
+  "bytes": 36821805,
+  "hardware_verified": false,
+  "original_screen_build_commit": "09d99b12"
+}

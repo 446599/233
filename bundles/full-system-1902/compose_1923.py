@@ -25,6 +25,8 @@ PROFILES = {
              'Scope material recovery to the physical route and refresh unknown UI task status.'),
     '1927': ('2.1.2-233-1902.27', '1.94-233.20261130-paxx.27',
              'Support explicit native ejection from a verified loaded head without a park reference.'),
+    '1928': ('2.1.2-233-1902.28', '1.94-233.20261201-paxx.28',
+             'Package the verified 1902.25 live screen and current MultiACE field updates.'),
 }
 
 

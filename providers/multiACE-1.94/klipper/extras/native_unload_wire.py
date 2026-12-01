@@ -8,7 +8,8 @@ from math import isfinite
 import logging
 import struct
 
-from .native_eject_contract import fresh_sample, native_start_fields, outcome, start_gate, terminal_event
+from .native_eject_contract import (RUNOUT, STUCK, fresh_sample, native_start_fields,
+                                   outcome, start_gate, terminal_event)
 
 
 def start_once(link, fields, pack_block, timeout=0.5):
@@ -54,6 +55,7 @@ class NativeUnloadWire:
         self.state = 'new'
         self.event = None
         self.event_at = None
+        self.stuck_event = None
         self.start_at = None
         self.last_queried = False
         self.stop_sent = False
@@ -159,11 +161,11 @@ class NativeUnloadWire:
             self.state = 'running'
             return 'started'
 
-    def note_event(self, event, *, received_at, device_uid, connection_epoch):
-        """Keep the first matching final event; later frames cannot erase it."""
+    def note_event(self, event, *, received_at, device_uid, connection_epoch, live=False):
+        """Keep the first final event and a live runout that settles its stuck fault."""
         with self.link._io:
             if (not self._same_link() or self.state not in ('starting', 'running', 'uncertain', 'stopping')
-                    or self.event is not None or type(received_at) not in (int, float)
+                    or type(received_at) not in (int, float)
                     or not isfinite(received_at) or self.start_at is None
                     or received_at < self.start_at):
                 return False
@@ -171,6 +173,12 @@ class NativeUnloadWire:
                                      connection_epoch=connection_epoch)
             if verdict == 'unconfirmed':
                 return False
+            if self.event is not None:
+                if not (live and self.state in ('starting', 'running')
+                        and self.event['kind'] == STUCK and event['kind'] == RUNOUT
+                        and received_at >= self.event_at):
+                    return False
+                self.stuck_event = self.event
             self.event, self.event_at = dict(event), received_at
             return True
 
@@ -205,7 +213,9 @@ class NativeUnloadWire:
 
     def verdict(self, a, b, *, now, device_uid, connection_epoch):
         with self.link._io:
-            if not self._same_link() or self.event is None:
+            if (not self._same_link() or self.event is None
+                    or (self.stuck_event is not None and self.state != 'running')):
                 return 'unconfirmed'
             return outcome(self.op, self.event, a, b, event_received_at=self.event_at,
-                           now=now, device_uid=device_uid, connection_epoch=connection_epoch)
+                           now=now, device_uid=device_uid, connection_epoch=connection_epoch,
+                           stuck_event=self.stuck_event)
