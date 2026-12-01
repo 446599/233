@@ -325,7 +325,7 @@ class Dictionary(object):
 MODE_NAMES = {
     0: 'idle', 1: 'feeding', 2: 'rolling_back', 3: 'unloading',
     4: 'loading', 5: 'assisting', 6: 'assisting_back', 7: 'error',
-    8: 'following',
+    8: 'following', 9: 'dry_rotating',
 }
 MOVING_MODES = (1, 2, 3, 4)
 MOVING_MODE_NAMES = tuple(MODE_NAMES[m] for m in MOVING_MODES)
@@ -369,6 +369,7 @@ DRYER_EVENTS = {0: 'done', 1: 'stopped', 2: 'fault', 3: 'lowered',
                 10: 'auto_failed', 11: 'auto_stopped', 12: 'auto_off',
                 13: 'stopped_link'}
 DRYER_METHODS = ('drying', 'drying_stop')
+DRY_ROTATION_METHODS = ('dry_rotate_start', 'dry_rotate_stop')
 # The firmware's own load parameters, re-sent with auto_load off. The read
 # with motion runs at the load speed (ace2k's own default 60 mm/s).
 LOAD_PARK_UM = 300000
@@ -915,6 +916,9 @@ class Ace2kLink(object):
         self._follow_lost = {}
         self._follow_lost_n = 0
         self._lane_seq = {}        # lane -> last start seq the unit took
+        # Per-connection attempts retain the same seq and 64-bit token when a
+        # start response is lost. The MCU stops motion if the link is lost.
+        self._dry_rotations = {}
         self._motion_seq = 0
         self._last_motion = None
         self._lane_motion = [None, None, None, None]  # last move per lane
@@ -1503,7 +1507,7 @@ class Ace2kLink(object):
 
         if method not in ('get_info', 'get_status', 'discover_device', 'get_lane_state', 'get_last_feed_event', 'tag_read_motion',
                           'tag_read_load', 'relax_buffer', 'set_lanes',
-                          'flash_led') + DRYER_METHODS + MOTION_METHODS + NATIVE_EXIT_METHODS:
+                          'flash_led') + DRYER_METHODS + DRY_ROTATION_METHODS + MOTION_METHODS + NATIVE_EXIT_METHODS:
             return {'id': rid, 'code': UNSUPPORTED,
                     'msg': 'unsupported:%s' % method, 'result': {}}
         if not self._ready:
@@ -1579,7 +1583,7 @@ class Ace2kLink(object):
             guard = getattr(self, '_native_exit', None)
             admissible = (slot not in self._jobs and slot not in self._tag_reads
                           and (guard is None or not guard.blocked(slot))
-                          and (state in ('ready', 'feed_error') or
+                          and (state in ('ready', 'feed_error', 'dry_rotating') or
                                (sample.state == 'assisting' and slot in self._follow)))
             faults = self._feed[1].get('error', ())
             fault_code = faults[slot] if len(faults) == 4 and state == 'feed_error' else None
@@ -1601,6 +1605,8 @@ class Ace2kLink(object):
             return ok(self._set_lanes(request.get('params') or {}))
         if method == 'flash_led':
             return self._identify(request.get('params') or {}, rid)
+        if method in DRY_ROTATION_METHODS:
+            return self._dry_rotation_request(method, request.get('params') or {}, rid)
         if method in DRYER_METHODS:
             return self._dryer_request(method, request.get('params') or {},
                                        rid)
@@ -1610,6 +1616,60 @@ class Ace2kLink(object):
         if method == 'get_status':
             return self._status(ok)
         return self._motion(method, request.get('params') or {}, rid)
+
+    def _dry_rotation_request(self, method, params, rid):
+        """Experimental bounded empty-lane move; the host owns path checks."""
+        def reply(code, msg, result=None):
+            return {'id': rid, 'code': code, 'msg': msg, 'result': result or {}}
+
+        d = self.dictionary
+        if not (d and d.constant('ACE2K_FEED_DRY_ROTATE', 0) == 1
+                and d.has('ace2k_dry_rotate_start') and d.has('ace2k_dry_rotate_stop')):
+            return reply(UNSUPPORTED, 'dry_rotation_unsupported')
+        lane, hi, lo = params.get('index'), params.get('token_hi'), params.get('token_lo')
+        if (type(lane) is not int or not 0 <= lane < 4
+                or any(type(v) is not int or not 0 <= v <= 0xffffffff for v in (hi, lo))
+                or (hi == 0 and lo == 0)):
+            return reply(FAILED, 'bad_rotation_request')
+        token = (hi, lo)
+        attempt = self._dry_rotations.get(lane)
+        if attempt is not None and attempt['token'] != token:
+            return reply(FAILED, 'busy')
+        if method == 'dry_rotate_stop':
+            if attempt is None:
+                return reply(FAILED, 'rotation_not_owned')
+            command, response = 'ace2k_dry_rotate_stop', 'ace2k_dry_rotate_stop_response'
+        else:
+            if self._dryer_state() not in DRYER_RUNNING:
+                return reply(FAILED, 'dryer_not_running')
+            if attempt is None:
+                sample = native_sample(self._evidence_sensors, self._feed,
+                                       self._evidence_enc, self._fg, lane, self._now())
+                if (sample is None or sample.present or sample.state != 'ready'
+                        or self._in_use is None or self._in_use & (1 << lane)
+                        or lane in self._jobs or lane in self._follow
+                        or lane in self._tag_reads or lane in self._sessions
+                        or self._native_exit.blocked(lane)):
+                    return reply(FAILED, 'lane_unavailable')
+                self._lanes_tick(self._now())
+                attempt = {'token': token, 'seq': self._next_seq(lane)}
+                self._dry_rotations[lane] = attempt
+            command, response = 'ace2k_dry_rotate_start', 'ace2k_dry_rotate_start_response'
+        args = {'lane': lane, 'seq': attempt['seq'], 'token_hi': hi, 'token_lo': lo}
+        if method == 'dry_rotate_start':
+            args.update(length_um=5000, speed_um_s=9000)
+        ans = self._call(command, response, **args)
+        if not isinstance(ans, dict) or any(ans.get(k) != v for k, v in
+                (('lane', lane), ('seq', attempt['seq']), ('token_hi', hi), ('token_lo', lo))):
+            return reply(FAILED, 'rotation_unanswered')
+        if method == 'dry_rotate_stop':
+            self._dry_rotations.pop(lane, None)
+            return reply(0, 'success', {'stopped': bool(ans.get('stopped'))})
+        if not ans.get('accepted'):
+            self._dry_rotations.pop(lane, None)
+            return reply(FAILED, REFUSAL_NAMES.get(int(ans.get('reason', -1)), 'refused'))
+        self._lane_seq[lane] = attempt['seq']
+        return reply(0, 'success', {'seq': attempt['seq']})
 
     def _native_exit_response(self, method, request, rid, ok):
         try:
@@ -2042,6 +2102,12 @@ class Ace2kLink(object):
         name = KIND_NAMES.get(kind, 'kind_%d' % kind)
         seq = int(ev.get('seq', 0))
         moved = abs(int(ev.get('filament_um', 0))) / 1000.0
+        if int(ev.get('mode', -1)) == 9:
+            # The generic event has only an 8-bit seq and can be stale after a
+            # reconnect. Ownership ends only after the token-checked stop reply.
+            if kind in ERROR_KINDS:
+                logging.warning(self._lp + 'dryer rotation lane %d ended %s', lane, name)
+            return
         if kind in NOTICE_KINDS:
             logging.info(self._lp + 'lane %d notice %s' % (lane, name))
             return

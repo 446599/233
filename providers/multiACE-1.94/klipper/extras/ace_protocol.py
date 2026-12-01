@@ -130,7 +130,7 @@ def native_sample(sensors, feed, counters, fg, slot, now, *, after=None):
         return None
     states = {0: 'ready', 1: 'feeding', 2: 'rollback', 3: 'rollback',
               4: 'preloading', 5: 'assisting', 6: 'rollback_assisting',
-              7: 'feed_error', 8: 'assisting'}
+              7: 'feed_error', 8: 'assisting', 9: 'dry_rotating'}
     if (type(modes[slot]) is not int or modes[slot] not in states
             or type(sensors[1]) is not int or not 0 <= sensors[1] <= 0xffff):
         return None

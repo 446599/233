@@ -1,0 +1,99 @@
+import importlib
+from pathlib import Path
+import sys
+import types
+import unittest
+from unittest.mock import Mock, patch
+
+extras = Path(__file__).resolve().parents[2] / 'providers/multiACE-1.94/klipper/extras'
+pkg = types.ModuleType('rotation_driver_tests')
+pkg.__path__ = [str(extras)]
+sys.modules[pkg.__name__] = pkg
+if 'serial' not in sys.modules:
+    sys.modules['serial'] = types.ModuleType('serial')
+    sys.modules['serial'].SerialException = OSError
+driver = importlib.import_module(pkg.__name__ + '.ace_protocol_ace2k')
+
+
+class DriverRotationTest(unittest.TestCase):
+    def setUp(self):
+        self.link = driver.Ace2kLink(types.SimpleNamespace(is_open=True), clock=lambda: 1.)
+        self.link.dictionary = Mock()
+        self.link.dictionary.has.return_value = True
+        self.link.dictionary.constant.return_value = 1
+        self.link._dryer_state = Mock(return_value=2)
+        self.link._in_use = 0
+        self.link._native_exit = Mock()
+        self.link._native_exit.blocked.return_value = False
+        self.link._lanes_tick = Mock()
+        self.link._next_seq = Mock(return_value=17)
+        self.sample = types.SimpleNamespace(present=False, state='ready')
+        self.params = {'index': 0, 'token_hi': 10, 'token_lo': 20}
+        self.sample_patch = patch.object(driver, 'native_sample', return_value=self.sample)
+        self.sample_patch.start()
+        self.addCleanup(self.sample_patch.stop)
+
+    @staticmethod
+    def answer(command, response, **kw):
+        return {k: kw[k] for k in ('lane', 'seq', 'token_hi', 'token_lo')} | {'accepted': 1, 'stopped': 1}
+
+    def test_unsupported_mcu_never_receives_command(self):
+        self.link.dictionary.constant.return_value = 0
+        self.link._call = Mock()
+        self.assertNotEqual(self.link._dry_rotation_request('dry_rotate_start', self.params, 1)['code'], 0)
+        self.link._call.assert_not_called()
+
+    def test_filament_or_in_use_is_never_rotated(self):
+        self.link._call = Mock()
+        self.sample.present = True
+        self.assertNotEqual(self.link._dry_rotation_request('dry_rotate_start', self.params, 1)['code'], 0)
+        self.sample.present = False
+        self.link._in_use = 1
+        self.assertNotEqual(self.link._dry_rotation_request('dry_rotate_start', self.params, 1)['code'], 0)
+        self.link._call.assert_not_called()
+
+    def test_retry_uses_same_sequence_and_token(self):
+        self.link._call = Mock(side_effect=[None, self.answer('x', 'y', lane=0, seq=17, token_hi=10, token_lo=20)])
+        first = self.link._dry_rotation_request('dry_rotate_start', self.params, 1)
+        second = self.link._dry_rotation_request('dry_rotate_start', self.params, 1)
+        self.assertNotEqual(first['code'], 0)
+        self.assertEqual(second['code'], 0)
+        self.assertEqual(self.link._call.call_args_list[0].kwargs, self.link._call.call_args_list[1].kwargs)
+        self.link._next_seq.assert_called_once_with(0)
+
+    def test_stale_token_cannot_stop_new_rotation(self):
+        self.link._call = Mock(side_effect=self.answer)
+        self.assertEqual(self.link._dry_rotation_request('dry_rotate_start', self.params, 1)['code'], 0)
+        wrong = dict(self.params, token_lo=21)
+        self.assertNotEqual(self.link._dry_rotation_request('dry_rotate_stop', wrong, 2)['code'], 0)
+        self.assertEqual(self.link._call.call_count, 1)
+        self.assertEqual(self.link._dry_rotation_request('dry_rotate_stop', self.params, 2)['code'], 0)
+
+    def test_stale_reply_is_not_accepted(self):
+        self.link._call = Mock(return_value={'lane': 0, 'seq': 17, 'token_hi': 10, 'token_lo': 99, 'accepted': 1})
+        self.assertNotEqual(self.link._dry_rotation_request('dry_rotate_start', self.params, 1)['code'], 0)
+        self.assertIn(0, self.link._dry_rotations)  # retain ownership until a matching reply/event
+
+    def test_not_drying_does_not_start_motor(self):
+        self.link._dryer_state.return_value = 0
+        self.link._call = Mock()
+        self.assertNotEqual(self.link._dry_rotation_request('dry_rotate_start', self.params, 1)['code'], 0)
+        self.link._call.assert_not_called()
+
+    def test_generic_terminal_event_does_not_release_token_ownership(self):
+        self.link._call = Mock(side_effect=self.answer)
+        self.assertEqual(self.link._dry_rotation_request('dry_rotate_start', self.params, 1)['code'], 0)
+        self.link._on_event({'lane': 0, 'seq': 17, 'mode': 9, 'kind': 0})
+        self.assertIn(0, self.link._dry_rotations)
+        self.assertEqual(self.link._dry_rotation_request('dry_rotate_stop', self.params, 2)['code'], 0)
+
+    def test_retry_does_not_restart_after_drying_stopped(self):
+        self.link._call = Mock(return_value=None)
+        self.link._dry_rotation_request('dry_rotate_start', self.params, 1)
+        self.link._dryer_state.return_value = 0
+        self.assertNotEqual(self.link._dry_rotation_request('dry_rotate_start', self.params, 1)['code'], 0)
+        self.assertEqual(self.link._call.call_count, 1)
+
+
+if __name__ == '__main__':
+    unittest.main()
