@@ -84,7 +84,7 @@ class DriverRotationTest(unittest.TestCase):
     def test_stale_reply_is_not_accepted(self):
         self.link._call = Mock(return_value={'lane': 0, 'seq': 17, 'token_hi': 10, 'token_lo': 99, 'accepted': 1})
         self.assertNotEqual(self.link._dry_rotation_request('dry_rotate_start', self.params, 1)['code'], 0)
-        self.assertIn(0, self.link._dry_rotations)  # retain ownership until a matching reply/event
+        self.assertIn(0, self.link._dry_rotations)  # retain ownership until token-checked stop
 
     def test_not_drying_does_not_start_motor(self):
         self.link._dryer_state.return_value = 0
