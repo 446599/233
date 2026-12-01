@@ -858,7 +858,7 @@
 -        target = confirm_external_ ? fmt::format("喷头 {} · 外置料卷", confirm_head_ + 1)
 -            : fmt::format("ACE {} · {} 槽  →  喷头 {}", slot->ace + 1, slot->local_slot + 1,
 +        target = confirm_external_ ? fmt::format(lv_tr("Tool {} · External spool"), confirm_head_ + 1)
-+            : fmt::format(lv_tr("ACE {} · Slot {}  →  Tool {}"), slot->ace + 1, slot->local_slot + 1,
++            : fmt::format(lv_tr("ACE {} · Slot {} -> Tool {}"), slot->ace + 1, slot->local_slot + 1,
                            confirm_head_ + 1);
 -        body = confirm_external_ ? "从外置入口装入耗材，请确认耗材已插入。"
 -                                  : "将所选耗材装入喷头。";
@@ -867,7 +867,7 @@
      } else {
          const auto bay = confirm_source_ ? multiace::bay_of(*confirm_source_) : std::nullopt;
 -        target = bay ? fmt::format("当前供料  ACE {} · {} 槽  →  喷头 {}",
-+        target = bay ? fmt::format(lv_tr("Current  ACE {} · Slot {} → Tool {}"),
++        target = bay ? fmt::format(lv_tr("Current ACE {} · Slot {} -> Tool {}"),
                                     bay->first + 1, bay->second + 1, confirm_head_ + 1)
 -                     : fmt::format("喷头 {} · 外置料卷", confirm_head_ + 1);
 -        body = confirm_external_ ? "退出喷头中的耗材，可从外置入口取下。"
@@ -3362,7 +3362,7 @@
              }, options);
 --- a/translations/zh.yml
 +++ b/translations/zh.yml
-@@ -4990,3 +4990,880 @@
+@@ -4990,3 +4990,882 @@
    "Network, display and hardware are grouped here. Advanced Settings keeps all eight firmware groups and reviews old and new values before applying and reading them back.": "网络、显示和硬件在这里分类。高级设置包含固件的八组功能；应用前确认新旧值，完成后读取实际值。"
    "More tools and records": "更多工具与记录"
    "Find print history, messages and the available print queue under Tools. Calibration and System have their own tabs. Replay this guide from Help and About.": "工具页提供打印历史、消息和可用的打印队列。校准、系统各有分类。可在帮助与关于中重看本指引。"
@@ -4243,6 +4243,8 @@
 +  "I have read and agree": "我已阅读并同意"
 +  "Read Snapmaker's terms of use and privacy policy. Confirm your agreement to complete setup.": "请阅读 Snapmaker 的使用条款与隐私政策。确认同意后完成本机设置。"
 +  "View full terms": "查看完整条款"
++  "ACE {} · Slot {} -> Tool {}": "ACE {} · {} 槽  →  喷头 {}"
++  "Current ACE {} · Slot {} -> Tool {}": "当前供料  ACE {} · {} 槽  →  喷头 {}"
 --- a/ui_xml/about_settings_overlay.xml
 +++ b/ui_xml/about_settings_overlay.xml
 @@ -4,13 +4,13 @@
@@ -6519,7 +6521,7 @@
            <lv_obj width="100%" height="content" flex_flow="row" style_pad_all="0" style_flex_cross_place="center" scrollable="false" style_flex_track_place="center" hidden="true">
 --- a/ui_xml/translations/zh.xml
 +++ b/ui_xml/translations/zh.xml
-@@ -4805,4 +4805,878 @@
+@@ -4805,4 +4805,880 @@
    <translation tag="Failed to set fan speed: {}" zh="设置风扇速度失败：{}"/>
    <translation tag="Stop Print" zh="停止打印"/>
    <translation tag="Nozzle {} target temperature" zh="喷头 {} 目标温度"/>
@@ -7397,6 +7399,8 @@
 +  <translation tag="I have read and agree" zh="我已阅读并同意"/>
 +  <translation tag="Read Snapmaker's terms of use and privacy policy. Confirm your agreement to complete setup." zh="请阅读 Snapmaker 的使用条款与隐私政策。确认同意后完成本机设置。"/>
 +  <translation tag="View full terms" zh="查看完整条款"/>
++  <translation tag="ACE {} · Slot {} -&gt; Tool {}" zh="ACE {} · {} 槽  →  喷头 {}"/>
++  <translation tag="Current ACE {} · Slot {} -&gt; Tool {}" zh="当前供料  ACE {} · {} 槽  →  喷头 {}"/>
  </translations>
 --- a/ui_xml/u1_account_overlay.xml
 +++ b/ui_xml/u1_account_overlay.xml
