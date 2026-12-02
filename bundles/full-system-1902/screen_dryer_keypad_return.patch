@@ -1,0 +1,60 @@
+--- a/src/ui/filament/u1_filament_overview.cpp
++++ b/src/ui/filament/u1_filament_overview.cpp
+@@ -2365,6 +2365,13 @@
+         else
+             dryer_hours_ = static_cast<int>(std::round(value));
+         dryer_preset_ = -1;
++        show_page(Page::Dryer);
++        if (host_) lv_obj_move_foreground(host_);
++        refresh_dryer();
++    };
++    config.on_cancel = [this]() {
++        show_page(Page::Dryer);
++        if (host_) lv_obj_move_foreground(host_);
+         refresh_dryer();
+     };
+     ui_keypad_show(&config);
+--- /dev/null
++++ b/tests/ui/test_u1_dryer_keypad_return.py
+@@ -0,0 +1,41 @@
++# SPDX-License-Identifier: GPL-3.0-or-later
++import json
++import pytest
++from conftest import BINARY
++from helix.app import HelixApp
++
++@pytest.mark.parametrize('case', ['cancel_invalid', 'confirm_temperature', 'confirm_hours'])
++def test_dryer_keypad_returns_to_visible_dryer(tmp_path, case):
++    if not BINARY.exists():
++        pytest.skip('screen simulator is not built')
++    (tmp_path / 'settings-test.json').write_text(json.dumps({
++        'printers': {'default': {'chamber_air': {'first_fit_shown': True}}},
++        'display': {'animations_enabled': False, 'theme': 'u1-warm'},
++        'language': 'zh',
++    }))
++    with HelixApp(BINARY, tmp_path / 'control.sock', tmp_path / 'app.log',
++                  extra_args=['-s', '480x320', '--display', '0', '--light'],
++                  extra_env={'HELIX_CONFIG_DIR': str(tmp_path), 'HELIX_MOCK_PRINTER': 'snapmaker_u1',
++                             'HELIX_MOCK_AMS': 'multiace', 'HELIX_MOCK_MULTIACE_MODE': 'multi',
++                             'HELIX_MOCK_MULTIACE_UNITS': '2', 'HELIX_MOCK_MULTIACE_EMPTY_ROLL': '1',
++                             'HELIX_MOCK_AUTO_PRINT': '0', 'SDL_RENDER_DRIVER': 'software'}) as app:
++        app.navigate('filament')
++        app.wait_for('ams_slot_4_color', 0xFF0000, timeout=10)
++        app.click('u1_filament_group_1')
++        app.click('u1_filament_dry')
++        app.wait_for('u1_dryer_empty_roll_supported', 1)
++        app.click('u1_dryer_hours_field' if case == 'confirm_hours' else 'u1_dryer_temp_field')
++        if case == 'cancel_invalid':
++            app.click('btn_6'); app.click('btn_6'); app.click('btn_confirm')
++            app.ctl('tap', 240, 20)
++        elif case == 'confirm_temperature':
++            app.click('btn_5'); app.click('btn_5'); app.click('btn_confirm')
++            app.wait_for('u1_dryer_temp_value', '55')
++        else:
++            app.click('btn_2'); app.click('btn_confirm')
++            app.wait_for('u1_dryer_hours_value', '2')
++        assert not app.state('u1_filament_host')['flags']['hidden']
++        assert not app.state('u1_dryer_content')['flags']['hidden']
++        app.click('u1_dryer_back')
++        assert not app.state('u1_filament_host')['flags']['hidden']
++        assert not app.state('u1_filament_cards')['flags']['hidden']

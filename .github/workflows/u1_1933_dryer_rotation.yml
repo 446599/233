@@ -85,6 +85,7 @@ jobs:
           patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_home_cover_i18n.patch
           patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_dryer65_swap.patch
           patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_empty_dryer_rotation.patch
+          patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_dryer_keypad_return.patch
           SCREEN_TREE="$screen" python3 -m unittest discover -s bundles/full-system-1902 -p test_screen_i18n_source.py -v
           echo "SCREEN_TREE=$screen" >> "$GITHUB_ENV"
       - name: Restore the pinned font sources and regenerate runtime Chinese fonts
