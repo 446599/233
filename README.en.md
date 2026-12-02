@@ -1,10 +1,10 @@
-# snapfxxker-os · 233 Firmware
+# 233 Firmware
 
 [简体中文](README.md) · **English**
 
 233 Firmware brings MultiACE, the custom 480×320 233 Screen, and a web dashboard to the **Snapmaker U1**. It builds on PAXX Extended Firmware and HelixScreen. With a four-port hub, one U1 can manage up to four Anycubic ACE units and 16 filament slots. Which features you can use depends on your ACE model, its firmware and driver, and how you run the filament tubes.
 
-[Project site and UI preview](https://446599.github.io/snapfxxker-os/) · [Firmware releases](https://github.com/446599/snapfxxker-os/releases) · [Four-port Hub hardware](docs/233/ace-hub/) · [Report a problem](https://github.com/446599/snapfxxker-os/issues)
+[Project site and UI preview](https://446599.github.io/233/en.html) · [Firmware releases](https://github.com/446599/233/releases) · [Four-port Hub hardware](docs/233/ace-hub/) · [Report a problem](https://github.com/446599/233/issues)
 
 ## Current versions
 
@@ -12,11 +12,11 @@ As of **December 2, 2026**:
 
 | What | Version and testing | Download or details |
 | --- | --- | --- |
-| Latest release | `2.1.2-233-1902.38`. System tests and full-image readback passed | [Release notes and downloads](https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.38) · [Build results](https://github.com/446599/snapfxxker-os/actions/runs/46882229029) |
-| Previous public prerelease | `2.1.2-233-1902.28` | [Release notes and downloads](https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.28) |
-| Running on a printer | One test U1 is running `1902.37` with Klipper ready and all four ACE units online. Its installation started with the earlier build from commit `77ffd8b7`. | [Earlier .37 build](https://github.com/446599/snapfxxker-os/actions/runs/46833116430) |
+| Latest release | `2.1.2-233-1902.38`. System tests and full-image readback passed | [Release notes and downloads](https://github.com/446599/233/releases/tag/v2.1.2-233-1902.38) · [Build results](https://github.com/446599/233/actions/runs/46882229029) |
+| Previous public prerelease | `2.1.2-233-1902.28` | [Release notes and downloads](https://github.com/446599/233/releases/tag/v2.1.2-233-1902.28) |
+| Running on a printer | One test U1 is running `1902.37` with Klipper ready and all four ACE units online. Its installation started with the earlier build from commit `77ffd8b7`. | [Earlier .37 build](https://github.com/446599/233/actions/runs/46833116430) |
 
-Download the [full U1 firmware](https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.38/U1_233_2.1.2-233-1902.38_upgrade.bin) and its [checksum list](https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.38/SHA256SUMS.txt). The included `SOURCE_COMMIT.txt` identifies the source commit, and `SHA256SUMS.txt` lists the expected hash for each file.
+Download the [full U1 firmware](https://github.com/446599/233/releases/download/v2.1.2-233-1902.38/U1_233_2.1.2-233-1902.38_upgrade.bin) and its [checksum list](https://github.com/446599/233/releases/download/v2.1.2-233-1902.38/SHA256SUMS.txt). The included `SOURCE_COMMIT.txt` identifies the source commit, and `SHA256SUMS.txt` lists the expected hash for each file.
 
 - **1902.35** fixed the drying status and countdown on the touchscreen. Compatible ACE2K firmware can also turn a spool slowly and continuously while its slot inlet is empty. On a test printer, ACE 2 slot 1 dried at 45°C and the spool stopped and restarted as expected.
 - **1902.36** shows **Cooling** (**正在冷却** in Chinese) when the ACE reports that it is cooling, then returns to standby.
@@ -67,7 +67,7 @@ These 480 × 320 screenshots come from the 233 Screen simulator, built from the 
 3. **Install from a USB drive.** Copy the checked `.bin` to the top level of a FAT32 drive and plug it into the U1. On the stock screen, go to **Settings → About → Firmware Version → Local Update**. On 233 Screen, open **Settings → System → Local firmware update** if that option is available. Confirm the version and keep the printer powered until it restarts. [U1 installation and rollback guide](docs/install.md)
 4. **Check the installation.** Confirm the new version on the screen, then check that the web dashboard opens and Klipper is ready. On the same network, open `http://<printer-ip>/u1/`. If the dashboard includes local updates, go to **Settings (设置) → 固件更新、诊断与危险区 → U1 本地固件升级（.bin）**. Pick the file from USB or `/userdata/firmware`, confirm the version, and choose **开始升级 U1**. This updates the U1 system and applicable MCUs. Each ACE has its own firmware and update procedure.
 5. **Set up MultiACE.** Open `http://<printer-ip>/firmware-config/` and look for **multiACE Integration** under **Snapmaker Components**. Enable it if needed and follow the reboot prompt. If you already run a standalone MultiACE service, save its configuration and stop that service before switching to the built-in integration. The original MultiACE web interface is still available at `http://<printer-ip>/multiace/`. [PAXX managed integration notes](docs/multiace.md)
-6. **Check the hub and tubes.** Trace each hub cable to its ACE and each tube to the toolhead it feeds. If you set `hub_port_order`, J1 through J4 correspond to ACE 1 through ACE 4. Empty ports keep their numbers. Use your printer's own `/dev/serial/by-path/` entries and check them again if you move the hub to another USB port. Try one slot first. [Hub port numbering](https://github.com/446599/snapfxxker-os/blob/9c4800ae4351dc1e70450bbdba182f3ce85a44b2/bundles/full-system-1902/1902.9-HUB.md)
+6. **Check the hub and tubes.** Trace each hub cable to its ACE and each tube to the toolhead it feeds. If you set `hub_port_order`, J1 through J4 correspond to ACE 1 through ACE 4. Empty ports keep their numbers. Use your printer's own `/dev/serial/by-path/` entries and check them again if you move the hub to another USB port. Try one slot first. [Hub port numbering](https://github.com/446599/233/blob/9c4800ae4351dc1e70450bbdba182f3ce85a44b2/bundles/full-system-1902/1902.9-HUB.md)
 
 To switch languages on the touchscreen, go to **Settings → System → Language and time** and choose English or Simplified Chinese.
 
@@ -118,7 +118,7 @@ To work on several slots, tap **Multi** at the top right of the filament page. C
 | Filament stops in the wrong place or a swap stalls | The action you chose, the actual source slot, where the tip stopped, and what the task reports | Source, target, exact error, time, and relevant logs |
 | The fan keeps running after drying ends | Whether the ACE is cooling, along with its target temperature and remaining time | ACE firmware, time you stopped drying, and a screenshot |
 
-To roll back your U1, use local update to install a U1 image you have verified or the [official Snapmaker U1 firmware](https://wiki.snapmaker.com/en/snapmaker_u1/firmware/release_notes). If you need to roll back an ACE, use an image verified for that unit. When you report a problem, include the build link or commit and remove passwords, tokens, and network credentials from any logs. [Open an issue](https://github.com/446599/snapfxxker-os/issues)
+To roll back your U1, use local update to install a U1 image you have verified or the [official Snapmaker U1 firmware](https://wiki.snapmaker.com/en/snapmaker_u1/firmware/release_notes). If you need to roll back an ACE, use an image verified for that unit. When you report a problem, include the build link or commit and remove passwords, tokens, and network credentials from any logs. [Open an issue](https://github.com/446599/233/issues)
 
 ## Source, builds, and credits
 
@@ -130,6 +130,6 @@ To roll back your U1, use local update to install a U1 image you have verified o
 | ACE2K | [tobecwb/ace2k](https://github.com/tobecwb/ace2k) with 233 spool rotation support in `0.17.0-r2` |
 | Other references | [ACE2-Open research](https://github.com/Simon-CR/ace2-pro-firmware-research) · [Filament-approximation license](bundles/233-dev.2/licenses/Filament-approximation.txt) |
 
-The `1902.38` release reuses the `1902.37` touchscreen build. [Release source](https://github.com/446599/snapfxxker-os/tree/v2.1.2-233-1902.38) The [build workflow](https://github.com/446599/snapfxxker-os/blob/v2.1.2-233-1902.38/.github/workflows/u1_1938_public_release.yml) assembles the system from `bundles/full-system-1902/`, `providers/multiACE-1.94/`, `bundles/unified-web/`, and the touchscreen patches. To check exactly what went into a build, open `composition.json`, `screen-provenance.json`, and `rootfs-capacity.json` in the download. For earlier work, see the [native UI guide](docs/233/native-ui.md) and [upstream README](README.upstream.md).
+The `1902.38` release reuses the `1902.37` touchscreen build. [Release source](https://github.com/446599/233/tree/v2.1.2-233-1902.38) The [build workflow](https://github.com/446599/233/blob/v2.1.2-233-1902.38/.github/workflows/u1_1938_public_release.yml) assembles the system from `bundles/full-system-1902/`, `providers/multiACE-1.94/`, `bundles/unified-web/`, and the touchscreen patches. To check exactly what went into a build, open `composition.json`, `screen-provenance.json`, and `rootfs-capacity.json` in the download. For earlier work, see the [native UI guide](docs/233/native-ui.md) and [upstream README](README.upstream.md).
 
 Upstream copyright and licenses are preserved. [Repository license](LICENSE) · [MultiACE license](providers/multiACE/LICENSE) · [Screen and dependency licenses](bundles/native-ui/licenses/README.md)

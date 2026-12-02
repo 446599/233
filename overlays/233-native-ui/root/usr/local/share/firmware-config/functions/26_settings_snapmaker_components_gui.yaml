@@ -6,7 +6,7 @@ settings:
       gui:
         label: 屏幕界面
         description: 选择 U1 触屏界面。233 原生界面包含黄白主题、耗材工作台和高级设置。
-        help_url: https://github.com/446599/snapfxxker-os/blob/main/docs/233/NATIVE_UI.md
+        help_url: https://github.com/446599/233/blob/main/docs/233/native-ui.md
         get_cmd:
           - /usr/local/bin/extended-config.py
           - get

@@ -6,7 +6,7 @@ This is the four-channel USB-to-RS485 Hub used by 233. A single USB-C connection
 
 - [Gerber 制板文件 / PCB Gerber files (ZIP)](ace-hub-gerber.zip)
 - [原理图 / Schematic (PDF)](ace-hub-schematic.pdf)
-- [Hub 端口编号 / Hub port numbering](https://github.com/446599/snapfxxker-os/blob/9c4800ae4351dc1e70450bbdba182f3ce85a44b2/bundles/full-system-1902/1902.9-HUB.md)
+- [Hub 端口编号 / Hub port numbering](https://github.com/446599/233/blob/9c4800ae4351dc1e70450bbdba182f3ce85a44b2/bundles/full-system-1902/1902.9-HUB.md)
 
 | 正面 / Component side | 背面 / Solder side |
 | --- | --- |

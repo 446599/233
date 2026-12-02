@@ -6,15 +6,15 @@ UI.4 在 UI.3 的升级互斥、字体补丁链、回环代理及系统槽位回
 
 ## 下载
 
-[GitHub 预发布版本及发布状态](https://github.com/446599/snapfxxker-os/releases/tag/v2.1.0-233-dev.3-ui.4)。该仓库为私有仓库，下载需登录有访问权限的 GitHub 账号。
+[GitHub 预发布版本及发布状态](https://github.com/446599/233/releases/tag/v2.1.0-233-dev.3-ui.4)。该版本记录了仓库公开前的构建。
 
 | 文件 | 字节数 | 用途 |
 | --- | ---: | --- |
-| [U1_233_2.1.0-233-dev.3-ui.4_upgrade.bin](https://github.com/446599/snapfxxker-os/releases/download/v2.1.0-233-dev.3-ui.4/U1_233_2.1.0-233-dev.3-ui.4_upgrade.bin) | 286,833,178 | 完整 U1 整机升级包 |
-| [U1-native-ui-20261110.4-runtime.zip](https://github.com/446599/snapfxxker-os/releases/download/v2.1.0-233-dev.3-ui.4/U1-native-ui-20261110.4-runtime.zip) | 33,490,267 | ARM64 运行归档及相邻清单，用于源码构建导入 |
-| [U1_233_2.1.0-233-dev.3-ui.4-verification.zip](https://github.com/446599/snapfxxker-os/releases/download/v2.1.0-233-dev.3-ui.4/U1_233_2.1.0-233-dev.3-ui.4-verification.zip) | 3,923,222 | 测试、来源、固件校验和回退探针记录 |
-| [U1-native-ui-20261110.4-previews.zip](https://github.com/446599/snapfxxker-os/releases/download/v2.1.0-233-dev.3-ui.4/U1-native-ui-20261110.4-previews.zip) | 173,080 | 六张 480×320 原生模拟预览 |
-| [SHA256SUMS-ui.4.txt](https://github.com/446599/snapfxxker-os/releases/download/v2.1.0-233-dev.3-ui.4/SHA256SUMS-ui.4.txt) | 422 | 其余四个附件的 SHA-256 校验和 |
+| [U1_233_2.1.0-233-dev.3-ui.4_upgrade.bin](https://github.com/446599/233/releases/download/v2.1.0-233-dev.3-ui.4/U1_233_2.1.0-233-dev.3-ui.4_upgrade.bin) | 286,833,178 | 完整 U1 整机升级包 |
+| [U1-native-ui-20261110.4-runtime.zip](https://github.com/446599/233/releases/download/v2.1.0-233-dev.3-ui.4/U1-native-ui-20261110.4-runtime.zip) | 33,490,267 | ARM64 运行归档及相邻清单，用于源码构建导入 |
+| [U1_233_2.1.0-233-dev.3-ui.4-verification.zip](https://github.com/446599/233/releases/download/v2.1.0-233-dev.3-ui.4/U1_233_2.1.0-233-dev.3-ui.4-verification.zip) | 3,923,222 | 测试、来源、固件校验和回退探针记录 |
+| [U1-native-ui-20261110.4-previews.zip](https://github.com/446599/233/releases/download/v2.1.0-233-dev.3-ui.4/U1-native-ui-20261110.4-previews.zip) | 173,080 | 六张 480×320 原生模拟预览 |
+| [SHA256SUMS-ui.4.txt](https://github.com/446599/233/releases/download/v2.1.0-233-dev.3-ui.4/SHA256SUMS-ui.4.txt) | 422 | 其余四个附件的 SHA-256 校验和 |
 
 ## SHA-256
 

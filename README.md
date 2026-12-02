@@ -1,10 +1,10 @@
-# snapfxxker-os · 233 固件
+# 233 固件
 
 **简体中文** · [English](README.en.md)
 
 233 固件让你在 **Snapmaker U1** 上使用 **Anycubic ACE** 多料盒。你可以直接在 **233 Screen** 上选槽、进退料、换料和烘干，也可以用浏览器查看打印进度、摄像头和机身屏幕。四通 Hub 最多可接四台四槽 ACE，共 16 个槽位。
 
-[项目介绍与界面预览](https://446599.github.io/snapfxxker-os/) · [下载固件](https://github.com/446599/snapfxxker-os/releases) · [四通道 Hub 硬件资料](docs/233/ace-hub/) · [反馈问题](https://github.com/446599/snapfxxker-os/issues)
+[项目介绍与界面预览](https://446599.github.io/233/) · [下载固件](https://github.com/446599/233/releases) · [四通道 Hub 硬件资料](docs/233/ace-hub/) · [反馈问题](https://github.com/446599/233/issues)
 
 ## 当前进度
 
@@ -12,11 +12,11 @@
 
 | 版本 | 目前进度 | 下载与记录 |
 | --- | --- | --- |
-| `2.1.2-233-1902.38` | 最新正式发布，系统测试和整包回读已通过 | [发布说明与下载](https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.38) · [构建记录](https://github.com/446599/snapfxxker-os/actions/runs/46882229029) |
-| `2.1.2-233-1902.28` | 先前的公开预发布 | [发布说明与下载](https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.28) |
-| `1902.37` 实机 | 一台 U1 已启动，Klipper 就绪，四台 ACE 在线。安装记录从较早的 `77ffd8b7` 整包开始 | [最初的 .37 构建](https://github.com/446599/snapfxxker-os/actions/runs/46833116430) |
+| `2.1.2-233-1902.38` | 最新正式发布，系统测试和整包回读已通过 | [发布说明与下载](https://github.com/446599/233/releases/tag/v2.1.2-233-1902.38) · [构建记录](https://github.com/446599/233/actions/runs/46882229029) |
+| `2.1.2-233-1902.28` | 先前的公开预发布 | [发布说明与下载](https://github.com/446599/233/releases/tag/v2.1.2-233-1902.28) |
+| `1902.37` 实机 | 一台 U1 已启动，Klipper 就绪，四台 ACE 在线。安装记录从较早的 `77ffd8b7` 整包开始 | [最初的 .37 构建](https://github.com/446599/233/actions/runs/46833116430) |
 
-先下载[整机固件](https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.38/U1_233_2.1.2-233-1902.38_upgrade.bin)和[校验清单](https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.38/SHA256SUMS.txt)。包里的 `SOURCE_COMMIT.txt` 记录源码提交，`SHA256SUMS.txt` 用于核对每个文件。
+先下载[整机固件](https://github.com/446599/233/releases/download/v2.1.2-233-1902.38/U1_233_2.1.2-233-1902.38_upgrade.bin)和[校验清单](https://github.com/446599/233/releases/download/v2.1.2-233-1902.38/SHA256SUMS.txt)。包里的 `SOURCE_COMMIT.txt` 记录源码提交，`SHA256SUMS.txt` 用于核对每个文件。
 
 - **1902.35** 修正手动烘干时的状态和剩余时间。在一台 U1 上实测了 ACE 2 槽 1 的 45°C 烘干和料盘持续慢转，也确认了旋转开关能让料盘停下再转。
 - **1902.36** 停止烘干后，屏幕会跟随 ACE 的状态显示“正在冷却”（英文为 “Cooling”）。散热结束后回到待机。
@@ -67,7 +67,7 @@
 3. **用 U 盘升级。**把校验过的整机 `.bin` 放到 FAT32 U 盘根目录，插入 U1。原厂屏幕打开 **设置 → 关于 → 固件版本 → 本地更新**。233 Screen 如果有 **设置 → 系统 → 本地固件升级**，也可以从这里选文件。核对目标版本再确认，等机器自动重启，期间保持供电。[U1 安装与回退指南](docs/install.md)
 4. **重启后先检查。**看版本号是否正确，屏幕是否亮起，网页能否打开，Klipper 是否就绪。同一局域网里的电脑或手机可以打开 `http://<打印机 IP>/u1/`。支持网页升级的版本也可以从 **设置 → 固件更新、诊断与危险区 → U1 本地固件升级（.bin）** 选择 U 盘或 `/userdata/firmware` 中的文件，确认版本后点 **开始升级 U1**。这个入口更新 U1 系统及升级包里的 U1 MCU。ACE 固件按料盒单独更新。
 5. **确认 MultiACE 已启用。**打开 `http://<打印机 IP>/firmware-config/`，在 **Snapmaker Components** 中查看 **multiACE Integration**。如果尚未启用，打开这个选项并按提示重启。如果机器以前用的是独立安装的 MultiACE，先备份配置并停用旧实例，再打开固件自带的集成。原生 MultiACE 网页仍可从 `http://<打印机 IP>/multiace/` 打开。[PAXX 托管集成说明](docs/multiace.md)
-6. **接好 Hub，再试一个槽。**沿线确认每个 Hub 插口接的是哪台 ACE，每个槽通向哪个喷头。要让 J1–J4 固定显示为 ACE 1–4，可在配置中设置 `hub_port_order`。没接设备的插口会保留编号。请用本机实际的 `/dev/serial/by-path/` 路径，换到 U1 的另一个 USB 口后再核对一次。接好后先试一台 ACE 的一个槽，确认走的是预期料路。[Hub 端口编号指南](https://github.com/446599/snapfxxker-os/blob/9c4800ae4351dc1e70450bbdba182f3ce85a44b2/bundles/full-system-1902/1902.9-HUB.md)
+6. **接好 Hub，再试一个槽。**沿线确认每个 Hub 插口接的是哪台 ACE，每个槽通向哪个喷头。要让 J1–J4 固定显示为 ACE 1–4，可在配置中设置 `hub_port_order`。没接设备的插口会保留编号。请用本机实际的 `/dev/serial/by-path/` 路径，换到 U1 的另一个 USB 口后再核对一次。接好后先试一台 ACE 的一个槽，确认走的是预期料路。[Hub 端口编号指南](https://github.com/446599/233/blob/9c4800ae4351dc1e70450bbdba182f3ce85a44b2/bundles/full-system-1902/1902.9-HUB.md)
 
 要切换触屏语言，打开 **设置 → 系统 → 语言与时间**，选择简体中文或 English。
 
@@ -120,7 +120,7 @@
 
 整机需要回退时，可以用保留的可用 U1 整包，也可以按本地升级流程安装官方固件。要回退一台 ACE，使用此前在该台料盒验证过的 MCU 镜像。[Snapmaker 官方 U1 固件](https://wiki.snapmaker.com/en/snapmaker_u1/firmware/release_notes)
 
-反馈问题时，请附 U1 版本、构建链接或提交号。涉及进退料时，再附 ACE 型号和固件版本、Hub 插口、槽位、喷头、操作步骤与报错时间。截图和日志里的密码、令牌及网络凭据请先删去。[提交问题](https://github.com/446599/snapfxxker-os/issues)
+反馈问题时，请附 U1 版本、构建链接或提交号。涉及进退料时，再附 ACE 型号和固件版本、Hub 插口、槽位、喷头、操作步骤与报错时间。截图和日志里的密码、令牌及网络凭据请先删去。[提交问题](https://github.com/446599/233/issues)
 
 ## 源码、构建与致谢
 
@@ -134,6 +134,6 @@
 | ACE2K | [tobecwb/ace2k](https://github.com/tobecwb/ace2k)，持续旋转测试版 `0.17.0-r2` 基于上游 `0.17.0` |
 | 其他参考 | [ACE2-Open 研究](https://github.com/Simon-CR/ace2-pro-firmware-research) · [Filament-approximation 许可](bundles/233-dev.2/licenses/Filament-approximation.txt) |
 
-`1902.38` 在 `build/u1-1938-public-release` 分支构建，沿用已构建的 `1902.37` 屏幕程序。想了解固件是怎么打包的，可以从 Actions 工作流看起。整包里的 `composition.json` 记了组件版本，`screen-provenance.json` 记了屏幕来源，`rootfs-capacity.json` 记了镜像回读结果。[构建分支](https://github.com/446599/snapfxxker-os/tree/v2.1.2-233-1902.38) · [构建流程](https://github.com/446599/snapfxxker-os/blob/v2.1.2-233-1902.38/.github/workflows/u1_1938_public_release.yml)
+`1902.38` 在 `build/u1-1938-public-release` 分支构建，沿用已构建的 `1902.37` 屏幕程序。想了解固件是怎么打包的，可以从 Actions 工作流看起。整包里的 `composition.json` 记了组件版本，`screen-provenance.json` 记了屏幕来源，`rootfs-capacity.json` 记了镜像回读结果。[构建分支](https://github.com/446599/233/tree/v2.1.2-233-1902.38) · [构建流程](https://github.com/446599/233/blob/v2.1.2-233-1902.38/.github/workflows/u1_1938_public_release.yml)
 
 谢谢各上游项目和测试用户的贡献。各组件保留原有版权和许可。[仓库许可证](LICENSE) · [MultiACE 许可](providers/multiACE/LICENSE) · [屏幕及依赖许可](bundles/native-ui/licenses/README.md) · [原生界面构建说明](docs/233/native-ui.md) · [上游 README](README.upstream.md)
