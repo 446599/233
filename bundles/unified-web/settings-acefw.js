@@ -67,13 +67,12 @@ export function renderAceFwSection(ctx, state, helpers) {
   }
   nodes.push(unitCard);
 
-  // 2. Custom -r2 / -jr2 comparison & download card
+  // 2. Standard ACE2K comparison and download card
   const cmpCard = el('article', {class: 'card stack settings-card'});
-  cmpCard.append(el('h2', {}, '自构建固件（-r2 / -jr2）下载与差异对比'),
+  cmpCard.append(el('h2', {}, '标准 ACE2K 固件下载与功能对比'),
     el('div', {class: 'u1-warn-box'},
-      el('strong', {}, '硬件版本对应警告（请先核对上方“当前固件”再下载或暂存）'),
-      el('p', {}, '• 原运行 0.17.0 的标准硬件盒体（如 J1 / J2 / J3）→ 请选用 0.17.0-r2'),
-      el('p', {}, '• 原运行 0.17.0-j3e2 的 J3/E2 校准变体硬件（如 J4）→ 请选用 0.17.0-jr2'),
+      el('strong', {}, '请先核对目标 ACE 和当前固件'),
+      el('p', {}, '0.17.0-r2 适用于运行标准 ACE2K 固件的 ACE 2 Pro。使用专用固件的设备，请保留对应的固件。'),
       el('p', {}, '• 注意：刷写固件后烘干学习计数会清零，首次完整加热周期会重新学习升温速率。')));
 
   if (comparisons.length) {
@@ -81,7 +80,7 @@ export function renderAceFwSection(ctx, state, helpers) {
     const cTable = el('table', {class: 'u1-table'},
       el('thead', {}, el('tr', {},
         el('th', {}, '版本'), el('th', {}, '来源'), el('th', {}, '适用硬件'),
-        el('th', {}, '空槽旋转'), el('th', {}, 'J3/E2 校准'), el('th', {}, '说明'))));
+        el('th', {}, '空槽旋转'), el('th', {}, '说明'))));
     const cBody = el('tbody');
     for (const row of comparisons) {
       cBody.append(el('tr', {},
@@ -91,7 +90,6 @@ export function renderAceFwSection(ctx, state, helpers) {
         el('td', {}, row.empty_dry_rotation
           ? el('span', {class: 'u1-badge u1-badge-live'}, '支持')
           : el('span', {class: 'u1-badge u1-badge-muted'}, '不支持')),
-        el('td', {}, row.j3e2_calibration ? '包含' : '无'),
         el('td', {}, row.notes || '')));
     }
     cTable.append(cBody);
@@ -188,7 +186,7 @@ export function renderAceFwSection(ctx, state, helpers) {
         el('span', {class: 'u1-badge u1-badge-live'}, formatBytes(staged.size))),
       el('p', {class: 'muted'}, verLabel + (img?.tested ? ` · ${img.tested}` : '') + (img?.error ? ` · 错误：${img.error}` : '')));
   } else {
-    stagedInfo.append(el('p', {class: 'muted'}, '当前尚未暂存固件：请点击上方“暂存 -r2/-jr2”、拉取上游或上传本地文件。'));
+    stagedInfo.append(el('p', {class: 'muted'}, '还没有暂存固件。可暂存标准 -r2、下载上游固件，或上传适用的本地文件。'));
   }
 
   const targetSelect = el('select', {'aria-label': '选择要烧写的单台 ACE'});

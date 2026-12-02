@@ -241,7 +241,7 @@ export function mountSettings(ctx) {
       }
     }
 
-    const aceKeywords = ['ace', 'ace2k', '固件', '烧写', '-r2', '-jr2', 'r2', 'jr2', '空槽', '旋转', '烘干'];
+    const aceKeywords = ['ace', 'ace2k', '固件', '烧写', '-r2', 'r2', '空槽', '旋转', '烘干'];
     if (state.acefwCatalog && aceKeywords.some(k => query.includes(k) || k.includes(query))) {
       nodes.push(...renderAceFwSection(ctx, state, helpers));
     }

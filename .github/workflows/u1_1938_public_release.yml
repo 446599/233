@@ -1,0 +1,64 @@
+name: Build U1 1902.38 public release
+on:
+  push:
+    branches: [build/u1-1938-public-release]
+  workflow_dispatch:
+env:
+  U1_PROFILE: '1938'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: u1-dryer-rotation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nginx for web route regression
+        run: sudo apt-get update -qq && sudo apt-get install -y nginx
+      - name: Run full-system contracts
+        env:
+          PYTHONPATH: bundles/multiace-190:bundles/full-system-1902
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s bundles/ace2k-native-slot-exit -v
+          python3 -m unittest discover -s bundles/multiace-190 -p 'test_lane*.py' -v
+          python3 -m unittest discover -s bundles/full-system-1902 -v
+          python3 -m unittest discover -s tests/material-batch -v
+          python3 -m unittest discover -s bundles/ace2k-empty-rotation-experiment -v
+          node bundles/unified-web/tests/batch-query.cjs
+          sh bundles/multiace-190/test_paxx_1902_mounts.sh
+          bash -n bundles/full-system-1902/build_1916.sh
+  full:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install image assembly tools
+        run: sudo apt-get update -qq && sudo apt-get install -y build-essential libssl-dev squashfs-tools
+      - name: Fetch and verify pinned inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/446599/snapfxxker-os/actions/artifacts/15254096265/zip > "$RUNNER_TEMP/base-1916.zip"
+          gh api repos/446599/snapfxxker-os/actions/artifacts/15589992750/zip > "$RUNNER_TEMP/screen-1937.zip"
+          printf '%s  %s\n' 3b4f2ca357e7737a105e133bc120262bdce0445125650302a6ee67ba769344f5 "$RUNNER_TEMP/screen-1937.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/screen-1937.zip" -d screen-input
+      - name: Compose and read back the public firmware
+        run: |
+          set -euo pipefail
+          sudo bash bundles/full-system-1902/build_1916.sh "$RUNNER_TEMP/base-1916.zip" output "$U1_PROFILE" screen-input/screen.tar.gz screen-input/screen.tar.json
+          sudo cp providers/multiACE-1.94/web/backend/custom_fw/ace2k-0.17.0-r2.bin output/
+          (cd output && sudo sh -c 'sha256sum ace2k-0.17.0-r2.bin >> SHA256SUMS.txt' && sha256sum -c SHA256SUMS.txt)
+          cat output/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: U1-233-1938-public-release
+          path: output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

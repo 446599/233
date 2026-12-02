@@ -268,20 +268,12 @@ class Printer:
                         "source_url": "https://github.com/446599/snapfxxker-os",
                         "hardware_target": "标准 ACE2K 硬件", "summary": "空槽持续旋转",
                         "differences": ["支持空入口持续旋转烘干"],
-                    }, {
-                        "version": "0.17.0-jr2", "label": "0.17.0-jr2（J3/E2 校准版）",
-                        "filename": "ace2k-0.17.0-jr2.bin", "size": 54322,
-                        "sha256": "def456", "available_locally": True,
-                        "download_url": "/multiace/api/acefw/custom/ace2k-0.17.0-jr2.bin",
-                        "source_url": "https://github.com/446599/snapfxxker-os",
-                        "hardware_target": "J3/E2 变体硬件", "summary": "含 J3/E2 校准",
-                        "differences": ["额外合入 j3e2-calibration.patch"],
                     }],
                     "version_comparison": [
                         {"version": "0.17.0", "title": "0.17.0（上游）", "source": "上游", "hardware_target": "标准",
-                         "empty_dry_rotation": False, "j3e2_calibration": False, "notes": "基础版"},
+                         "empty_dry_rotation": False, "notes": "基础版"},
                         {"version": "0.17.0-r2", "title": "0.17.0-r2（自构建）", "source": "自构建", "hardware_target": "标准",
-                         "empty_dry_rotation": True, "j3e2_calibration": False, "notes": "空槽旋转"},
+                         "empty_dry_rotation": True, "notes": "空槽旋转"},
                     ],
                     "upstream_builds": [{"version": "0.17.0", "download": True}],
                     "staged": {"file": self.staged_fw, "upload_id": "u1" if self.staged_fw else "", "size": 54321 if self.staged_fw else 0,
@@ -817,10 +809,10 @@ def check_settings_and_dryer(page, origin, printer):
     page.get_by_role("dialog").get_by_role("button", name="确认", exact=True).click()
     expect(page.locator(".u1-restart-banner")).to_be_visible()
 
-    # Test Section 4: ACE2K comparison, -r2/-jr2 download links, stage & single-unit flash
+    # Test Section 4: ACE2K comparison, standard -r2 download link, stage & single-unit flash
     page.get_by_role("button", name="烘干与 ACE 硬件").click()
     expect(page.locator('a[href="/multiace/api/acefw/custom/ace2k-0.17.0-r2.bin"]')).to_be_visible()
-    expect(page.locator('a[href="/multiace/api/acefw/custom/ace2k-0.17.0-jr2.bin"]')).to_be_visible()
+    expect(page.locator('a[href^="/multiace/api/acefw/custom/"]')).to_have_count(1)
     page.get_by_role("button", name="暂存 0.17.0-r2 用于单台烧写").click()
     expect(page.locator("#page")).to_contain_text("当前暂存：ace2k-0.17.0-r2.bin")
     unit_sel = page.get_by_label("选择要烧写的单台 ACE")

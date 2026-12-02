@@ -91,7 +91,7 @@ def _sample_raw_status() -> dict:
                 {
                     "idx": 1,
                     "unit_key": "uid:11112222-33334444-55556666",
-                    "unit_name": "J4",
+                    "unit_name": "Hub 2",
                     "model": "ACE 2 Pro",
                     "protocol": "ace2k",
                     "kind": "ace2k",
@@ -101,7 +101,7 @@ def _sample_raw_status() -> dict:
                         "flash_engine": "ace2k",
                         "presence_sensor": True,
                     },
-                    "firmware": "0.17.0-j3e2",
+                    "firmware": "0.17.0",
                     "connected": True,
                     "serial_path": "/dev/serial/by-path/usb-ace-1",
                     "fw_hold": False,
@@ -143,13 +143,10 @@ class CustomAce2kFirmwareTests(unittest.TestCase):
                 "dddf604387e0c3b1eb82f7c10b1d60e8",
                 "2026-12-02",
             ),
-            "0.17.0-jr2": (
-                "ace2k-0.17.0-jr2.bin",
-                "30fcae932ec39b74d0329883689b0565088e23a2a86e3e1e4156e6ebe7d9ec0e",
-                "35dce1e2692d83f103bc9d50b5c2e9f2",
-                "",
-            ),
         }
+        self.assertEqual({p.name for p in (BACKEND_DIR / "custom_fw").glob("*.bin")},
+                         {row[0] for row in expected.values()})
+        self.assertEqual(set(settings_catalog.CUSTOM_FW_SPECS), set(expected))
         for ver, (filename, sha256, md5, tested) in expected.items():
             entry = ace2k_flasher.KNOWN_ACE2K.get(ver)
             self.assertIsNotNone(entry, f"missing {ver} in KNOWN_ACE2K")
@@ -171,11 +168,22 @@ class CustomAce2kFirmwareTests(unittest.TestCase):
             self.assertEqual(info.get("kind"), "ace2k")
             self.assertEqual(info.get("version"), ver)
             self.assertEqual(info.get("md5"), md5)
+            self.assertEqual(info.get("sha256"), sha256)
             ace2k_flasher.check_known(info)
 
         # Upstream releases remain downloadable
         self.assertTrue(ace2k_flasher.downloadable("0.17.0"))
         self.assertTrue((BACKEND_DIR / "custom_fw" / "SHA256SUMS.txt").is_file())
+
+    def test_byte_pinned_local_upload_is_not_a_public_option(self):
+        version = "0.17.0-local"
+        digest = next(iter(ace2k_flasher._LOCAL_UPLOAD_ONLY_SHA256))
+        image = {"kind": "ace2k", "version": version, "sha256": digest}
+        ace2k_flasher.check_known(image)
+        self.assertNotIn(version, ace2k_flasher.KNOWN_ACE2K)
+        self.assertFalse(ace2k_flasher.downloadable(version))
+        with self.assertRaises(ace2k_flasher.FlasherError):
+            ace2k_flasher.check_known({**image, "sha256": "0" * 64})
 
 
 class CfgPatchAndValidationTests(unittest.TestCase):
@@ -353,14 +361,14 @@ class SettingsAndFirmwareHttpTests(unittest.TestCase):
         self.assertEqual(cat["units"][0]["label"], "ACE 1")
         self.assertTrue(cat["units"][0]["dry_rotation_supported"])
         self.assertTrue(cat["units"][0]["dry_rotation_enabled"])
-        self.assertEqual(cat["units"][1]["firmware"], "0.17.0-j3e2")
+        self.assertEqual(cat["units"][1]["firmware"], "0.17.0")
 
         custom_vers = {b["version"]: b for b in cat["custom_builds"]}
-        self.assertEqual(set(custom_vers.keys()), {"0.17.0-r2", "0.17.0-jr2"})
+        self.assertEqual(set(custom_vers.keys()), {"0.17.0-r2"})
         self.assertTrue(custom_vers["0.17.0-r2"]["available_locally"])
-        self.assertTrue(custom_vers["0.17.0-jr2"]["available_locally"])
         self.assertEqual(custom_vers["0.17.0-r2"]["tested"], "2026-12-02")
-        self.assertEqual(len(cat["version_comparison"]), 4)
+        self.assertEqual({v["version"] for v in cat["version_comparison"]},
+                         {"0.17.0", "0.17.0-r2"})
 
         dl = self.client.get("/api/acefw/custom/ace2k-0.17.0-r2.bin")
         self.assertEqual(dl.status_code, 200)
@@ -368,16 +376,26 @@ class SettingsAndFirmwareHttpTests(unittest.TestCase):
             hashlib.sha256(dl.content).hexdigest(),
             "f1dcb846639a6fb6352ee9ee99760757fea4bf189b144bbaa21c2ca95796f230",
         )
-        self.assertEqual(self.client.get("/api/acefw/custom/evil.bin").status_code, 404)
+        self.assertEqual(self.client.get("/api/acefw/custom/unknown.bin").status_code, 404)
+        self.assertEqual(self.client.post("/api/acefw/stage_custom",
+                                         json={"version": "0.17.0-local"}).status_code, 400)
 
-        st = self.client.post("/api/acefw/stage_custom", json={"version": "0.17.0-jr2"})
+        st = self.client.post("/api/acefw/stage_custom", json={"version": "0.17.0-r2"})
         self.assertEqual(st.status_code, 200)
         body = st.json()
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.17.0-jr2")
-        self.assertEqual(body["ace2k_image"]["version"], "0.17.0-jr2")
+        self.assertEqual(body["version"], "0.17.0-r2")
+        self.assertEqual(body["ace2k_image"]["version"], "0.17.0-r2")
         self.assertTrue(body["ace2k_image"]["known"])
         self.assertTrue((self.acefw_dir / "upload.bin").is_file())
+
+    def test_uploaded_standard_image_stays_eligible(self):
+        path = BACKEND_DIR / "custom_fw" / "ace2k-0.17.0-r2.bin"
+        data = path.read_bytes()
+        response = self.client.post("/api/acefw/upload", files={"file": (path.name, data)})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["ace2k_image"]["known"])
+        self.assertEqual(response.json()["upload_id"], hashlib.sha256(data).hexdigest())
 
     def test_settings_catalog_and_apply_conflict_and_success(self):
         r = self.client.get("/api/settings/catalog")

@@ -25,8 +25,8 @@ import ace2k_flasher
 
 CUSTOM_FW_DIR = Path(__file__).resolve().parent / "custom_fw"
 CUSTOM_FW_SOURCE_URL = (
-    "https://github.com/446599/snapfxxker-os/tree/"
-    "experiment/ace2k-empty-spool-rotation/bundles/ace2k-empty-rotation-experiment"
+    "https://github.com/446599/snapfxxker-os/blob/"
+    "experiment/ace2k-empty-spool-rotation/bundles/ace2k-empty-rotation-experiment/continuous-rotation.patch"
 )
 
 CUSTOM_FW_SPECS: dict[str, dict[str, Any]] = {
@@ -36,35 +36,16 @@ CUSTOM_FW_SPECS: dict[str, dict[str, Any]] = {
         "filename": "ace2k-0.17.0-r2.bin",
         "download_url": "/multiace/api/acefw/custom/ace2k-0.17.0-r2.bin",
         "source_url": CUSTOM_FW_SOURCE_URL,
-        "hardware_target": "标准 ACE2K 硬件（原运行 0.17.0 的盒体，如 J1 / J2 / J3）",
+        "hardware_target": "运行标准 ACE2K 固件的 ACE 2 Pro",
         "summary": (
             "基于 ACE2K 0.17.0 自构建，支持空入口持续旋转烘干并保留堵转/断线保护，"
-            "已于 J2 实机完成刷写与烘干验证。"
+            "已完成实机刷写与烘干验证。"
         ),
         "differences": [
             "支持空入口持续旋转烘干（使用电机 FG 限距，不依赖空槽编码器，带 64 位任务令牌）；",
             "入口插料或正常进退料/换料指令可瞬间抢占停止旋转，堵转与断线保护保持有效；",
             "不触碰出厂校准页，刷写工具会自动先备份出厂校准；",
             "注意：刷写后配置页烘干学习计数会清零，首次完整加热周期会重新学习升温速率。",
-        ],
-    },
-    "0.17.0-jr2": {
-        "version": "0.17.0-jr2",
-        "label": "0.17.0-jr2（J3/E2 校准版 · 空槽持续旋转烘干）",
-        "filename": "ace2k-0.17.0-jr2.bin",
-        "download_url": "/multiace/api/acefw/custom/ace2k-0.17.0-jr2.bin",
-        "source_url": CUSTOM_FW_SOURCE_URL,
-        "hardware_target": "J3/E2 校准变体硬件（原运行 0.17.0-j3e2 的盒体，如 J4）",
-        "summary": (
-            "在 0.17.0-r2 全部空入口持续旋转烘干能力基础上，"
-            "额外合入 j3e2-calibration.patch 以适配 J3/E2 硬件校准。"
-        ),
-        "differences": [
-            "支持空入口持续旋转烘干（使用电机 FG 限距，不依赖空槽编码器，带 64 位任务令牌）；",
-            "入口插料或正常进退料/换料指令可瞬间抢占停止旋转，堵转与断线保护保持有效；",
-            "不触碰出厂校准页，刷写工具会自动先备份出厂校准；",
-            "注意：刷写后配置页烘干学习计数会清零，首次完整加热周期会重新学习升温速率；",
-            "0.17.0-jr2 在 0.17.0-r2 基础上额外包含 j3e2-calibration.patch（适配 J3/E2 硬件校准）。",
         ],
     },
 }
@@ -78,37 +59,17 @@ VERSION_COMPARISON: list[dict[str, Any]] = [
         "version": "0.17.0",
         "title": "0.17.0（上游正式版）",
         "source": "上游 tobecwb/ace2k",
-        "hardware_target": "标准 ACE2K 硬件（如 J1 / J2 / J3）",
+        "hardware_target": "标准 ACE 2 Pro",
         "empty_dry_rotation": False,
-        "j3e2_calibration": False,
         "notes": "支持烘干升温速率学习；仅支持普通料道防粘连微转，不支持空入口持续旋转。",
-    },
-    {
-        "version": "0.17.0-j3e2",
-        "title": "0.17.0-j3e2（J3/E2 校准版）",
-        "source": "上游 J3/E2 分支",
-        "hardware_target": "J3/E2 校准变体硬件（如 J4）",
-        "empty_dry_rotation": False,
-        "j3e2_calibration": True,
-        "notes": "包含 j3e2 硬件校准参数，不支持空入口持续旋转。",
     },
     {
         "version": "0.17.0-r2",
         "title": "0.17.0-r2（自构建空槽旋转版）",
-        "source": "自构建（J2 实机已验证）",
-        "hardware_target": "标准 ACE2K 硬件（原运行 0.17.0 的盒体，如 J1 / J2 / J3）",
+        "source": "233 固件（已实测）",
+        "hardware_target": "运行标准 ACE2K 固件的 ACE 2 Pro",
         "empty_dry_rotation": True,
-        "j3e2_calibration": False,
         "notes": "支持空入口 FG 限距持续旋转烘干，插料/进退料瞬间抢占，不改写出厂校准页。",
-    },
-    {
-        "version": "0.17.0-jr2",
-        "title": "0.17.0-jr2（自构建 J3/E2 空槽旋转版）",
-        "source": "自构建（含 J3/E2 校准补丁）",
-        "hardware_target": "J3/E2 校准变体硬件（原运行 0.17.0-j3e2 的盒体，如 J4）",
-        "empty_dry_rotation": True,
-        "j3e2_calibration": True,
-        "notes": "包含 0.17.0-r2 全部空入口持续旋转特性，并额外合入 j3e2-calibration.patch。",
     },
 ]
 
@@ -251,7 +212,7 @@ def build_acefw_catalog(
     ace2k_image = None
     if isinstance(img, dict) and img.get("kind") == "ace2k":
         ver = img.get("version") or ""
-        entry = ace2k_flasher.KNOWN_ACE2K.get(ver)
+        entry = ace2k_flasher.known_image_entry(img)
         ace2k_image = {
             "version": ver,
             "known": entry is not None,

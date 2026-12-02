@@ -412,7 +412,7 @@ export function renderPerAceDryerCard(ctx, state, helpers) {
       };
       rotRow.append(el('label', {class: 'u1-check-label'}, rotChk, el('span', {}, '空槽烘干旋转（空入口持续旋转）')), effectBadge(el, 'live'));
     } else {
-      rotRow.append(el('small', {class: 'muted'}, '当前下位机固件不支持空槽旋转（可在下方安装 -r2 / -jr2 自构建固件）'));
+      rotRow.append(el('small', {class: 'muted'}, '这台 ACE 的当前固件不支持空槽旋转。标准 ACE 2 Pro 可查看下方的固件选项。'));
     }
 
     panel.append(

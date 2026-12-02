@@ -34,12 +34,12 @@ case "$PROFILE" in
         VERSION=2.1.2-233-1902.19
         COMPOSE="$HERE/compose_1918.py"
         ;;
-    1922|1923|1924|1925|1926|1927|1928|1929|1930|1931|1932|1933|1934|1935|1936|1937)
+    1922|1923|1924|1925|1926|1927|1928|1929|1930|1931|1932|1933|1934|1935|1936|1937|1938)
         BASE_VERSION=2.1.2-233-1902.16
         BASE_COMMIT=aa8a76573b11f910d3a37de0e9bba2d57fc4c987
         BASE_SHA=f01eb5d4a088bcda7f368ffe4ede1edd1b04c49afc6d7d2b68535b6c06b674e0
         VERSION=2.1.2-233-1902.${PROFILE#19}
-        if [[ "$PROFILE" == 1924 || "$PROFILE" == 1925 || "$PROFILE" == 1926 || "$PROFILE" == 1927 || "$PROFILE" == 1928 || "$PROFILE" == 1929 || "$PROFILE" == 1930 || "$PROFILE" == 1931 || "$PROFILE" == 1932 || "$PROFILE" == 1933 || "$PROFILE" == 1934 || "$PROFILE" == 1935 || "$PROFILE" == 1936 || "$PROFILE" == 1937 ]]; then
+        if [[ "$PROFILE" == 1924 || "$PROFILE" == 1925 || "$PROFILE" == 1926 || "$PROFILE" == 1927 || "$PROFILE" == 1928 || "$PROFILE" == 1929 || "$PROFILE" == 1930 || "$PROFILE" == 1931 || "$PROFILE" == 1932 || "$PROFILE" == 1933 || "$PROFILE" == 1934 || "$PROFILE" == 1935 || "$PROFILE" == 1936 || "$PROFILE" == 1937 || "$PROFILE" == 1938 ]]; then
             COMPOSE="$HERE/compose_1923.py"
         fi
         ;;
@@ -65,11 +65,11 @@ unsquashfs -d "$ROOT" "$INPUT/rk-unpacked/rootfs.img"
 [[ $(stat -c '%u:%g' "$ROOT/home/lava/bin/hwver.sh") == 1000:1000 ]]
 COMMIT=$(git -C "$REPO" rev-parse HEAD)
 compose_args=("$ROOT" "$WORK/base/composition.json" "$WORK/composition.json" "$COMMIT")
-if [[ "$PROFILE" == 1918 || "$PROFILE" == 1919 || "$PROFILE" == 1922 || "$PROFILE" == 1923 || "$PROFILE" == 1924 || "$PROFILE" == 1925 || "$PROFILE" == 1926 || "$PROFILE" == 1927 || "$PROFILE" == 1928 || "$PROFILE" == 1929 || "$PROFILE" == 1930 || "$PROFILE" == 1931 || "$PROFILE" == 1932 || "$PROFILE" == 1933 || "$PROFILE" == 1934 || "$PROFILE" == 1935 || "$PROFILE" == 1936 || "$PROFILE" == 1937 ]]; then
+if [[ "$PROFILE" == 1918 || "$PROFILE" == 1919 || "$PROFILE" == 1922 || "$PROFILE" == 1923 || "$PROFILE" == 1924 || "$PROFILE" == 1925 || "$PROFILE" == 1926 || "$PROFILE" == 1927 || "$PROFILE" == 1928 || "$PROFILE" == 1929 || "$PROFILE" == 1930 || "$PROFILE" == 1931 || "$PROFILE" == 1932 || "$PROFILE" == 1933 || "$PROFILE" == 1934 || "$PROFILE" == 1935 || "$PROFILE" == 1936 || "$PROFILE" == 1937 || "$PROFILE" == 1938 ]]; then
     SCREEN_ARCHIVE=$(realpath "${4:?screen archive required}")
     SCREEN_PROVENANCE=$(realpath "${5:?screen provenance required}")
     compose_args+=("$SCREEN_ARCHIVE" "$SCREEN_PROVENANCE")
-    if [[ "$PROFILE" == 1918 || "$PROFILE" == 1919 || "$PROFILE" == 1924 || "$PROFILE" == 1925 || "$PROFILE" == 1926 || "$PROFILE" == 1927 || "$PROFILE" == 1928 || "$PROFILE" == 1929 || "$PROFILE" == 1930 || "$PROFILE" == 1931 || "$PROFILE" == 1932 || "$PROFILE" == 1933 || "$PROFILE" == 1934 || "$PROFILE" == 1935 || "$PROFILE" == 1936 || "$PROFILE" == 1937 ]]; then
+    if [[ "$PROFILE" == 1918 || "$PROFILE" == 1919 || "$PROFILE" == 1924 || "$PROFILE" == 1925 || "$PROFILE" == 1926 || "$PROFILE" == 1927 || "$PROFILE" == 1928 || "$PROFILE" == 1929 || "$PROFILE" == 1930 || "$PROFILE" == 1931 || "$PROFILE" == 1932 || "$PROFILE" == 1933 || "$PROFILE" == 1934 || "$PROFILE" == 1935 || "$PROFILE" == 1936 || "$PROFILE" == 1937 || "$PROFILE" == 1938 ]]; then
         compose_args+=(--profile "$PROFILE")
     fi
     cp "$SCREEN_PROVENANCE" "$WORK/base/screen-provenance.json"

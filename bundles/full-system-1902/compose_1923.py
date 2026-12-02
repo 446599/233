@@ -12,6 +12,10 @@ PROVIDER = '1.94-233.20261129-paxx.23'
 SOURCE = Path(__file__).resolve().parents[2] / 'providers/multiACE-1.94'
 UPSTREAM_COMMIT = 'a23fa7d8ce1277b9d69ebb572dcb8061f692c8f2'
 SCREEN_COMMIT = '94b4de857f8650773a043b44d05b7eb4a0116bb1'
+RELEASE_SCREEN_COMMIT = '9c4800ae4351dc1e70450bbdba182f3ce85a44b2'
+RELEASE_SCREEN_VERSION = '1.2.0-233.20261202.1937'
+ACE2K_STANDARD_IMAGE = 'ace2k-0.17.0-r2.bin'
+ACE2K_STANDARD_SHA256 = 'f1dcb846639a6fb6352ee9ee99760757fea4bf189b144bbaa21c2ca95796f230'
 SCREEN_SHA256 = 'ef8c40720dcfb8a1e3de38b782c7b6632c9878f864a1e8b7242aca32b7aa0019'
 ACTIVATION_HOOK = 'usr/local/share/multiace/common.sh'
 PROFILES = {
@@ -45,6 +49,8 @@ PROFILES = {
              'Show the actual dryer cooling state on the screen.'),
     '1937': ('2.1.2-233-1902.37', '1.94-233.20261202-paxx.37',
              'Fix reboot loaded filament state, /material/progress companion routes, dryer 65 C UI, and unified full web settings with ACE2K -r2 catalog.'),
+    '1938': ('2.1.2-233-1902.38', '1.94-233.20261202-paxx.38',
+             'Public release of the 1902.37 features with the standard ACE2K rotation image.'),
 }
 
 REPO = Path(__file__).resolve().parents[2]
@@ -70,6 +76,21 @@ def stage_provider(provider):
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo', '.DS_Store'))
 
 
+def stage_public_provider(provider):
+    stage_provider(provider)
+    firmware_root = provider / 'web/backend'
+    standard = firmware_root / 'custom_fw' / ACE2K_STANDARD_IMAGE
+    require(standard.is_file() and sha(standard) == ACE2K_STANDARD_SHA256,
+            'standard ACE2K image is missing or its digest differs')
+    require(set((firmware_root / 'custom_fw').glob('*.bin')) == {standard},
+            'public ACE2K catalog must contain only the standard image')
+    legacy_firmware = firmware_root / 'firmware'
+    legacy_firmware.mkdir(exist_ok=True)
+    shutil.copyfile(standard, legacy_firmware / standard.name)
+    for name in ('ace2k-0.17.0-jr2.bin', 'ace2k-0.17.0-j3e2.bin'):
+        require(not list(firmware_root.rglob(name)), 'private ACE2K image in public package: ' + name)
+
+
 def compose(root, previous, output, commit, screen_archive, screen_provenance, profile='1923'):
     version, provider, scope = PROFILES[profile]
     rebuild_screen = profile in ('1926', '1927', '1929', '1930', '1931', '1932', '1933', '1934', '1935', '1936', '1937')
@@ -84,16 +105,21 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
                       '1.2.0-233.20261201.1930' if profile == '1930' else
                       '1.2.0-233.20261201.1929' if profile == '1929' else
                       f'1.2.0-233.20261130.{profile}' if rebuild_screen else SCREEN_VERSION)
-    if not rebuild_screen:
+    provider_stager = stage_provider
+    if profile == '1938':
+        screen_commit = RELEASE_SCREEN_COMMIT
+        screen_version = RELEASE_SCREEN_VERSION
+        provider_stager = stage_public_provider
+    elif not rebuild_screen:
         require(sha(screen_archive) == SCREEN_SHA256, 'expected the deployed 1902.22 screen archive')
     compose_system(root, previous, output, commit, screen_archive, screen_provenance,
-                   version=version, provider_version=provider, stage_provider=stage_provider,
+                   version=version, provider_version=provider, stage_provider=provider_stager,
                    screen_commit=screen_commit, screen_version=screen_version)
     report = json.loads(output.read_text())
     hook = root / ACTIVATION_HOOK
     hook.write_text(support_provider_194(hook.read_text()))
     report['runtime_file_sha256'][ACTIVATION_HOOK] = sha(hook)
-    if profile == '1937':
+    if profile in ('1937', '1938'):
         extra_runtime = []
         ds_src = REPO / 'overlays/233-native-ui/root' / DEVICE_SERVICE_REL
         ds_dst = root / DEVICE_SERVICE_REL

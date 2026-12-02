@@ -4496,7 +4496,7 @@ def _acefw_stage(filename: str, data: bytes) -> dict:
     ace2k_image = None
     if image.get("kind") == "ace2k":
         try:
-            entry = ace2k_flasher.KNOWN_ACE2K.get(image.get("version") or "")
+            entry = ace2k_flasher.known_image_entry(image)
         except Exception:
             entry = None
         ace2k_image = {"version": image.get("version") or "",
@@ -8213,7 +8213,7 @@ class _SettingsApplyRequest(BaseModel):
 
 @app.get("/api/acefw/catalog")
 async def acefw_catalog(request: Request) -> dict:
-    """Return ACE units, bundled custom -r2/-jr2 builds, upstream builds, and flash state."""
+    """Return ACE units, bundled standard ACE2K builds, upstream builds, and flash state."""
     import ace2k_flasher
     import settings_catalog
 

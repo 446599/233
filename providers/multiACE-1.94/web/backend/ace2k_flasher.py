@@ -60,12 +60,13 @@ KNOWN_ACE2K = {
                             "b144bbaa21c2ca95796f230",
                   "tested": "2026-12-02",
                   "custom": True},
-    "0.17.0-jr2": {"md5": "35dce1e2692d83f103bc9d50b5c2e9f2",
-                   "sha256": "30fcae932ec39b74d0329883689b0565088e23a2a"
-                             "86e3e1e4156e6ebe7d9ec0e",
-                   "tested": "",
-                   "custom": True},
 }
+
+# Previously verified files can remain eligible as manual uploads without
+# shipping or listing them. Require the exact bytes, independent of filenames.
+_LOCAL_UPLOAD_ONLY_SHA256 = frozenset({
+    "30fcae932ec39b74d0329883689b0565088e23a2a86e3e1e4156e6ebe7d9ec0e",
+})
 
 # The release assets of tobecwb's repository: one image per version under
 # a fixed name. Only versions on the list above are fetched, and the bytes
@@ -174,6 +175,7 @@ def classify_image(path: str) -> dict:
         out["kind"] = "factory"
         return out
     out["kind"] = "ace2k"
+    out["sha256"] = hashlib.sha256(data).hexdigest()
     out["crc32"] = "0x%08X" % stored
     d = _embedded_dictionary(body)
     cfg = d.get("config") if isinstance(d, dict) else None
@@ -185,10 +187,21 @@ def classify_image(path: str) -> dict:
     return out
 
 
+def known_image_entry(image: dict) -> dict | None:
+    """Find a published image or recognize an exact, manually supplied file."""
+    entry = KNOWN_ACE2K.get(image.get("version") or "")
+    if entry is not None:
+        return entry
+    if (image.get("kind") == "ace2k" and image.get("version")
+            and image.get("sha256") in _LOCAL_UPLOAD_ONLY_SHA256):
+        return {"custom": True}
+    return None
+
+
 def check_known(image: dict) -> None:
-    """Refuse an ace2k image the web does not offer."""
+    """Allow published ACE2K images and byte-pinned local uploads only."""
     ver = image.get("version") or ""
-    entry = KNOWN_ACE2K.get(ver)
+    entry = known_image_entry(image)
     if entry is None:
         raise FlasherError("ace2k %s is not on the list of released "
                            "images" % (ver or "?"))
