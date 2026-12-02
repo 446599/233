@@ -4,7 +4,7 @@
 
 233 Firmware brings MultiACE, the custom 480×320 233 Screen, and a web dashboard to the **Snapmaker U1**. It builds on PAXX Extended Firmware and HelixScreen. With a four-port hub, one U1 can manage up to four Anycubic ACE units and 16 filament slots. Which features you can use depends on your ACE model, its firmware and driver, and how you run the filament tubes.
 
-[Project site and UI preview](https://446599.github.io/snapfxxker-os/) · [Firmware releases](https://github.com/446599/snapfxxker-os/releases) · [Report a problem](https://github.com/446599/snapfxxker-os/issues)
+[Project site and UI preview](https://446599.github.io/snapfxxker-os/) · [Firmware releases](https://github.com/446599/snapfxxker-os/releases) · [Four-port Hub hardware](docs/233/ace-hub/) · [Report a problem](https://github.com/446599/snapfxxker-os/issues)
 
 ## Current versions
 

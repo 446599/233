@@ -4,7 +4,7 @@
 
 233 固件让你在 **Snapmaker U1** 上使用 **Anycubic ACE** 多料盒。你可以直接在 **233 Screen** 上选槽、进退料、换料和烘干，也可以用浏览器查看打印进度、摄像头和机身屏幕。四通 Hub 最多可接四台四槽 ACE，共 16 个槽位。
 
-[项目介绍与界面预览](https://446599.github.io/snapfxxker-os/) · [下载固件](https://github.com/446599/snapfxxker-os/releases) · [反馈问题](https://github.com/446599/snapfxxker-os/issues)
+[项目介绍与界面预览](https://446599.github.io/snapfxxker-os/) · [下载固件](https://github.com/446599/snapfxxker-os/releases) · [四通道 Hub 硬件资料](docs/233/ace-hub/) · [反馈问题](https://github.com/446599/snapfxxker-os/issues)
 
 ## 当前进度
 
