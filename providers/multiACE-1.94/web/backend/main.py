@@ -737,6 +737,9 @@ def _parse_state(status: dict) -> dict:
             "auto_dry":     a.get("auto_dry"),
             "auto_dry_running": bool(a.get("auto_dry_running")),
             "dryer":        a.get("dryer_status") or {},
+            "dryer_max_temp": a.get("dryer_max_temp"),
+            "dry_rotation_supported": bool(a.get("dry_rotation_supported")),
+            "dry_rotation_enabled": bool(a.get("dry_rotation_enabled")),
             "feed_assist":  a.get("feed_assist", -1),
             # For the ACE 2 OTA updater: which device node to open once the
             # port is released, and whether the release hold is active.
@@ -8180,6 +8183,234 @@ async def history_clear() -> dict:
                             detail="enable persistent updates (debug mode) "
                                    "to clear the history")
     return {"ok": _require_history().clear_records(MULTIACE_DATA_DIR)}
+
+
+async def _catalog_live_state(request: Request | None = None) -> tuple[dict, dict | None, bool]:
+    """Fail-open helper returning (parsed_state, raw_status, klipper_connected)."""
+    if request is not None and _mock_enabled(request):
+        mock = dict(_mock_load(MOCK_STATE_FILE) or {})
+        return mock, None, True
+    try:
+        raw = await _query_state_gated()
+        return _parse_state(raw), raw, True
+    except Exception:
+        return {}, None, False
+
+
+class _CustomStageRequest(BaseModel):
+    version: str
+
+
+class _SettingsApplyRequest(BaseModel):
+    updates: list[dict[str, Any]] = []
+    base_sha1: str | None = None
+    restart_klipper: bool = False
+    auto_dry: dict[str, Any] | list[dict[str, Any]] | None = None
+    dry_rotation: dict[str, Any] | list[dict[str, Any]] | None = None
+    head_wiring: dict[str, Any] | list[dict[str, Any]] | None = None
+    bg_head: dict[str, Any] | list[dict[str, Any]] | None = None
+
+
+@app.get("/api/acefw/catalog")
+async def acefw_catalog(request: Request) -> dict:
+    """Return ACE units, bundled custom -r2/-jr2 builds, upstream builds, and flash state."""
+    import ace2k_flasher
+    import settings_catalog
+
+    parsed_state, raw_status, _ = await _catalog_live_state(request)
+    try:
+        calib_dir = await asyncio.to_thread(_ace2k_calibration_dir)
+        calibrations = await asyncio.to_thread(ace2k_flasher.calibration_files, calib_dir)
+    except Exception:
+        calibrations = []
+    return settings_catalog.build_acefw_catalog(
+        parsed_state, raw_status, _acefw, calibrations
+    )
+
+
+@app.get("/api/acefw/custom/{filename}")
+async def acefw_custom_download(filename: str) -> Response:
+    """Download a whitelisted bundled custom ACE2K firmware binary."""
+    import settings_catalog
+
+    _ver, fname, data, _entry = await asyncio.to_thread(
+        settings_catalog.read_custom_fw_by_filename, filename
+    )
+    return Response(
+        content=data,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@app.post("/api/acefw/stage_custom")
+async def acefw_stage_custom(req: _CustomStageRequest) -> dict:
+    """Verify and stage a bundled custom ACE2K firmware image for single-unit flash."""
+    import settings_catalog
+
+    ver, fname, data, _entry = await asyncio.to_thread(
+        settings_catalog.read_custom_fw_by_version, req.version
+    )
+    staged = _acefw_stage(fname, data)
+    return {**staged, "version": ver, "custom": True}
+
+
+@app.get("/api/settings/catalog")
+async def settings_catalog_get(request: Request) -> dict:
+    """Unified MultiACE settings catalog combining live state, ace.cfg, and sub-panels."""
+    import settings_catalog
+
+    parsed_state, raw_status, klipper_connected = await _catalog_live_state(request)
+    cfg_path = Path(_resolve_cfg_path())
+    cfg_text = ""
+    if cfg_path.is_file():
+        try:
+            with open(cfg_path, "r", encoding="utf-8", newline="") as f:
+                cfg_text = f.read()
+        except OSError:
+            cfg_text = ""
+
+    summaries: dict[str, Any] = {}
+    try:
+        tf = await get_tipform()
+        tf["live"] = parsed_state.get("tipform") or {}
+        summaries["tipform"] = tf
+    except Exception:
+        summaries["tipform"] = {"supported": False, "mode": "stock", "tables": {}, "live": {}}
+    try:
+        summaries["notify"] = await get_notify_settings()
+    except Exception:
+        summaries["notify"] = {"url": "", "level": "error"}
+    summaries["spoolman"] = {
+        "mode": parsed_state.get("spool_mode") or "local",
+        "url": parsed_state.get("spoolman_url") or "",
+        "auto_sync": bool(parsed_state.get("spoolman_auto", False)),
+        "spoollink": bool(parsed_state.get("spoollink", False)),
+        "spoollink_agent": bool(parsed_state.get("spoollink_agent", False)),
+        "last_sync": dict(_spoolman_last),
+    }
+    try:
+        summaries["orca"] = await orca_options()
+    except Exception:
+        summaries["orca"] = {}
+    try:
+        inbox = _inbox_status()
+    except Exception:
+        inbox = {}
+    summaries["preflight"] = {
+        "max_copies": parsed_state.get("preflight_max_copies", 1),
+        "copies_strict": bool(parsed_state.get("preflight_copies_strict", False)),
+        "inbox": inbox,
+    }
+    try:
+        summaries["debug_mode"] = await debug_mode_get()
+    except Exception:
+        summaries["debug_mode"] = {"enabled": False}
+    try:
+        snaps = (await list_snapshots(None)).get("snapshots", [])
+    except Exception:
+        snaps = []
+    try:
+        head_snaps = (await list_snapshots("head")).get("snapshots", [])
+    except Exception:
+        head_snaps = []
+    summaries["snapshots"] = {"items": snaps, "head_items": head_snaps}
+
+    return settings_catalog.build_settings_catalog(
+        cfg_text, parsed_state, raw_status, summaries, klipper_connected=klipper_connected
+    )
+
+
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_bytes(data)
+    _klipper_readable(tmp)
+    os.replace(str(tmp), str(path))
+
+
+@app.post("/api/settings/apply")
+async def settings_apply(request: Request, req: _SettingsApplyRequest) -> dict:
+    """Apply live Klipper settings and/or atomic ace.cfg updates."""
+    import settings_catalog
+
+    parsed_state, raw_status, _ = await _catalog_live_state(request)
+    cfg_path = Path(_resolve_cfg_path())
+    orig_text = ""
+    if cfg_path.is_file():
+        with open(cfg_path, "r", encoding="utf-8", newline="") as f:
+            orig_text = f.read()
+
+    plan = settings_catalog.plan_settings_apply(
+        req.updates,
+        cfg_text=orig_text if cfg_path.is_file() else None,
+        current_state=parsed_state,
+        raw_status=raw_status,
+        auto_dry=req.auto_dry,
+        dry_rotation=req.dry_rotation,
+        head_wiring=req.head_wiring,
+        bg_head=req.bg_head,
+    )
+
+    cfg_patches = plan["cfg_patches"]
+    new_sha1 = settings_catalog.cfg_sha1(orig_text) if orig_text else ""
+    messages: list[str] = []
+
+    if cfg_patches:
+        if not cfg_path.is_file():
+            raise HTTPException(404, f"config file not found: {cfg_path}")
+        if not req.base_sha1:
+            raise HTTPException(400, "base_sha1 is required when updating ace.cfg settings")
+        cur_sha1 = settings_catalog.cfg_sha1(orig_text)
+        if cur_sha1 != req.base_sha1:
+            raise HTTPException(
+                409,
+                json.dumps({
+                    "error": "config changed on disk since it was loaded",
+                    "sha1": cur_sha1,
+                }),
+            )
+        new_text = settings_catalog.patch_cfg_text(orig_text, cfg_patches)
+        backup = cfg_path.with_suffix(cfg_path.suffix + ".bak")
+        _write_bytes_atomic(backup, orig_text.encode("utf-8"))
+        _write_bytes_atomic(cfg_path, new_text.encode("utf-8"))
+        new_sha1 = settings_catalog.cfg_sha1(new_text)
+        messages.append(
+            f"已写入配置 {cfg_path.name}（{len(plan['applied_cfg'])} 项），重启 Klipper 后生效"
+        )
+
+    for cmd in plan["gcodes"]:
+        try:
+            await _mr_post("/printer/gcode/script", {"script": cmd}, timeout=30.0)
+            messages.append(f"已实时执行: {cmd}")
+        except httpx.HTTPStatusError as e:
+            raise HTTPException(
+                409,
+                f"{cmd.split(' ')[0]}: {(e.response.text or '').strip()[:300]}",
+            ) from e
+        except httpx.HTTPError as e:
+            raise HTTPException(502, f"moonraker: {e}") from e
+
+    restart_res: dict | None = None
+    if req.restart_klipper:
+        try:
+            restart_res = await _mr_post("/printer/firmware_restart", {}, timeout=15.0)
+            messages.append("已触发 FIRMWARE_RESTART")
+        except (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError):
+            restart_res = {"ok": True, "restarting": True}
+            messages.append("已触发 FIRMWARE_RESTART")
+        except httpx.HTTPError as e:
+            restart_res = {"error": str(e)}
+
+    return {
+        "ok": True,
+        "applied_live": plan["applied_live"],
+        "applied_cfg": plan["applied_cfg"],
+        "gcodes": plan["gcodes"],
+        "needs_restart": bool(plan["applied_cfg"]) and not req.restart_klipper,
+        "sha1": new_sha1,
+        "restart": restart_res,
+        "messages": messages,
+    }
 
 
 # The app shell carries no Cache-Control of its own - StaticFiles sends only

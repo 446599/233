@@ -1,0 +1,75 @@
+--- a/src/ui/filament/ui_head_inventory.cpp
++++ b/src/ui/filament/ui_head_inventory.cpp
+@@ -306,7 +306,9 @@
+     for (int head = 0; head < 4; ++head) {
+         const auto* slot = material_workspace::head_slot(info, head);
+         const bool available = ready && slot && info.units.front().connected;
+-        const bool loaded = available && backend->slot_is_actively_loaded(slot->global_index);
++        const bool loaded = available &&
++                            (backend->slot_is_actively_loaded(slot->global_index) ||
++                             backend->slot_has_filament_at_toolhead(slot->global_index));
+         external_head_materials_.set_string(head, !available ? lv_tr("Waiting for device")
+             : slot->material.empty() ? lv_tr("Filament not set") : slot->material);
+         const auto presence = material_workspace::head_physical_presence(backend, head);
+@@ -322,7 +324,9 @@
+         lv_subject_set_int(&selected_unit_subject_, -1);
+         const auto* slot = material_workspace::head_slot(info, head_);
+         const bool available = ready && slot && info.units.front().connected;
+-        const bool loaded = available && backend->slot_is_actively_loaded(slot->global_index);
++        const bool loaded = available &&
++                            (backend->slot_is_actively_loaded(slot->global_index) ||
++                             backend->slot_has_filament_at_toolhead(slot->global_index));
+         lv_subject_set_int(&can_manage_, available);
+         lv_subject_set_int(&external_loaded_, loaded);
+         lv_subject_set_color(&external_color_, lv_color_hex(available ? slot->color_rgb
+@@ -419,7 +423,9 @@
+         });
+         const bool present = slot != unit.slots.end();
+         const auto* head_slot = material_workspace::head_slot(info, head_);
+-        const bool head_loaded = head_slot && backend->slot_is_actively_loaded(head_slot->global_index);
++        const bool head_loaded = head_slot &&
++                                 (backend->slot_is_actively_loaded(head_slot->global_index) ||
++                                  backend->slot_has_filament_at_toolhead(head_slot->global_index));
+         const bool source_matches = present && source && *source == slot->global_index;
+         const bool current = source_matches && head_loaded;
+         selected_is_source = present && material_workspace::head_physical_source(backend, head_) == slot->global_index;
+@@ -429,8 +435,7 @@
+         const bool idle = ready && unit.connected && info.action == AmsAction::IDLE &&
+             !info.path_held(head_) &&
+             !lv_subject_get_int(get_printer_state().print_state().get_job_holds_machine_subject());
+-        const bool unrecorded_loaded = head_slot &&
+-            backend->slot_is_actively_loaded(head_slot->global_index) && !source;
++        const bool unrecorded_loaded = head_loaded && !source;
+         lv_subject_set_int(&can_load_, idle && occupied && !current && !unrecorded_loaded);
+         lv_subject_set_int(&can_read_, idle && present);
+         lv_subject_copy_string(&load_label_, current ? lv_tr("Current source") : empty ? lv_tr("Empty slot") : head_loaded ? lv_tr("Change filament") : lv_tr("Load"));
+--- a/src/ui/filament/ui_material_workspace.cpp
++++ b/src/ui/filament/ui_material_workspace.cpp
+@@ -344,7 +344,9 @@
+             slot_ = slot->global_index;
+             connected = info.units.front().connected;
+             if (lv_subject_get_int(&page_) == 0) {
+-                const char* loaded = backend->slot_is_actively_loaded(slot_)
++                const bool head_loaded = backend->slot_is_actively_loaded(slot_) ||
++                                         backend->slot_has_filament_at_toolhead(slot_);
++                const char* loaded = head_loaded
+                                          ? lv_tr("Loaded · Confirmed by device")
+                                      : slot->status == SlotStatus::UNKNOWN ? lv_tr("Loading status unconfirmed")
+                                      : slot->status == SlotStatus::BLOCKED ? lv_tr("Filament path fault")
+@@ -909,11 +911,12 @@
+         return lv_tr("Confirm the candidate filament status first");
+     const auto source = backend->upstream_slot(head_);
+     const auto* physical = material_workspace::head_slot(info, head_);
+-    if (source && *source == slot_ && physical &&
+-        backend->slot_is_actively_loaded(physical->global_index))
++    const bool physical_loaded = physical &&
++                                 (backend->slot_is_actively_loaded(physical->global_index) ||
++                                  backend->slot_has_filament_at_toolhead(physical->global_index));
++    if (source && *source == slot_ && physical_loaded)
+         return lv_tr("Selected filament is already the current source");
+-    const auto* head_slot = material_workspace::head_slot(info, head_);
+-    if (!head_slot || (backend->slot_is_actively_loaded(head_slot->global_index) && !source))
++    if (!physical || (physical_loaded && !source))
+         return lv_tr("Confirm the current toolhead filament path first");
+     return {};
+ }

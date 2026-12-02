@@ -64,6 +64,11 @@ class Printer:
         self.setting = "off"
         self.fail_save = True
         self.panel_auth = False
+        self.extended_settings = False
+        self.multiace_mode = "multi"
+        self.feed_speed = 50
+        self.staged_fw = ""
+        self.acefw_status = {"state": "idle", "pct": None, "msg": "待命中", "error": "", "ace": None, "calibration": "", "log": []}
         self.config = "[ace]\nfeed_speed: 80  # printer setting\n"
         self.units = [
             dict(idx=a, unit_key=f"uid:ace{a}", connected=True, protocol="ace2k",
@@ -164,6 +169,136 @@ class Printer:
             return 200, {"jobs": [{"filename": "dual-color.gcode", "status": "completed"}]}
         if path == "/multiace/api/queue":
             return 200, {"queue": []}
+        if self.extended_settings:
+            if path == "/multiace/api/macro" and method == "POST":
+                return 200, {"script": body.get("name"), "result": "ok"}
+            if path == "/u1/device/system/overview":
+                return 200, {
+                    "available": True, "error": "", "current_version": "2.1.2-233-1902.15",
+                    "build_version": "1902.15", "active_slot": "A", "kernel": "5.10.160", "uptime": "1d 2h",
+                    "status": {"version": {"title": "系统信息", "hidden": False,
+                                           "items": [{"label": "基础固件", "value": "2.1.2"}]}},
+                }
+            if path == "/u1/device/system/actions":
+                if method == "POST":
+                    return 200, {"ok": True, "state": "completed", "id": body["id"],
+                                 "message": "已完成", "output": "MCU ok"}
+                return 200, {
+                    "available": True,
+                    "actions": [
+                        {"id": "show-status", "category": "troubleshooting", "label": "检查 MCU 与系统版本状态",
+                         "description": "读取主控及工具头版本", "confirm": "", "danger": False, "hidden": False},
+                        {"id": "reboot-system", "category": "system", "label": "重启打印机系统",
+                         "description": "重启主机", "confirm": "确定重启？", "danger": True, "hidden": False},
+                    ],
+                }
+            if path == "/u1/device/firmware/files":
+                return 200, {"files": [{"path": "/userdata/firmware/u1-test.bin", "name": "u1-test.bin", "size": 102400}]}
+            if path == "/u1/device/firmware/status":
+                return 200, {"state": "idle", "pct": 0, "msg": "请选择本地固件", "error": "", "current_version": "2.1.2-233-1902.15"}
+            if path == "/multiace/api/settings/catalog":
+                return 200, {
+                    "sha1": "cat-sha1", "klipper_connected": True, "mode": self.multiace_mode, "language": "zh",
+                    "heads": [{"idx": i, "name": f"T{i}", "manual": False, "feeder": False, "ace_index": i,
+                               "source": None, "bg_enabled": False} for i in range(4)],
+                    "aces": [{
+                        "idx": 0, "label": "ACE 1", "unit_key": "uid:ace0", "model": "ACE 2 Pro",
+                        "protocol": "ace2k", "firmware": "0.17.0-r2", "connected": True,
+                        "has_dryer": True, "has_humidity": True, "dryer_max_temp": 65,
+                        "auto_dry": {"enabled": True, "temp": 55, "rh_start": 45, "rh_end": 25},
+                        "auto_dry_running": False, "dry_rotation_supported": True, "dry_rotation_enabled": False,
+                        "humidity": 38, "humidity_effective": 38,
+                    }],
+                    "groups": [
+                        {"id": "mode_wiring", "title": "模式、驱动与界面", "description": "模式配置", "items": [
+                            {"key": "mode", "section": "live", "group": "mode_wiring", "label": "MultiACE 运行模式",
+                             "description": "运行模式", "type": "select", "value": self.multiace_mode,
+                             "options": [{"value": "normal", "label": "normal"}, {"value": "multi", "label": "multi"}],
+                             "effect": "live", "advanced": False},
+                            {"key": "language", "section": "live", "group": "mode_wiring", "label": "Klipper 消息语言",
+                             "description": "语言", "type": "select", "value": "zh",
+                             "options": [{"value": "zh", "label": "中文"}, {"value": "en", "label": "English"}],
+                             "effect": "live", "advanced": False},
+                        ]},
+                        {"id": "purge_swap", "title": "冲刷、换料与速度长度", "description": "速度长度", "items": [
+                            {"key": "feed_speed", "section": "ace", "group": "purge_swap", "label": "进料速度",
+                             "description": "送料速度", "type": "int", "value": self.feed_speed, "min": 10, "max": 100,
+                             "step": 5, "unit": "mm/s", "effect": "restart", "advanced": False},
+                        ]},
+                        {"id": "dryer", "title": "烘干与温度保护", "description": "烘干保护", "items": []},
+                        {"id": "spools_rfid", "title": "料盘、Spoolman 与 RFID", "description": "料盘与预检", "items": []},
+                        {"id": "diagnostics", "title": "诊断与系统日志", "description": "诊断", "items": []},
+                    ],
+                    "bg_swap": {"available": True, "version": "1.0", "mode": "full", "enabled_heads": []},
+                    "tipform": {"supported": True, "mode": "stock", "tables": {}},
+                    "notify": {"url": "", "level": "error"},
+                    "spoolman": {"mode": "local", "url": "", "auto_sync": False},
+                    "orca": {"airprint": True}, "preflight": {"max_copies": 1, "copies_strict": False},
+                    "debug_mode": {"enabled": False}, "snapshots": {"items": [], "head_items": []},
+                }
+            if path == "/multiace/api/settings/apply" and method == "POST":
+                applied_cfg = []
+                for upd in body.get("updates") or []:
+                    if upd["key"] == "mode":
+                        self.multiace_mode = upd["value"]
+                    elif upd["key"] == "feed_speed":
+                        self.feed_speed = upd["value"]
+                        applied_cfg.append({"key": "feed_speed", "value": upd["value"]})
+                return 200, {
+                    "ok": True,
+                    "applied_live": [],
+                    "applied_cfg": applied_cfg,
+                    "needs_restart": bool(applied_cfg),
+                    "sha1": "cat-sha2",
+                    "messages": ["设置已更新"],
+                }
+            if path == "/multiace/api/acefw/catalog":
+                return 200, {
+                    "units": [{
+                        "idx": 0, "label": "ACE 1", "unit_key": "uid:ace0", "unit_name": "J2",
+                        "model": "ACE 2 Pro", "protocol": "ace2k", "firmware": "0.17.0",
+                        "connected": True, "serial_path": "/dev/ttyACM0",
+                        "has_dryer": True, "dry_rotation_supported": False, "dry_rotation_enabled": False,
+                    }],
+                    "custom_builds": [{
+                        "version": "0.17.0-r2", "label": "0.17.0-r2（标准版 · 空槽持续旋转烘干）",
+                        "filename": "ace2k-0.17.0-r2.bin", "size": 54321,
+                        "sha256": "abc123", "available_locally": True,
+                        "download_url": "/multiace/api/acefw/custom/ace2k-0.17.0-r2.bin",
+                        "source_url": "https://github.com/446599/snapfxxker-os",
+                        "hardware_target": "标准 ACE2K 硬件", "summary": "空槽持续旋转",
+                        "differences": ["支持空入口持续旋转烘干"],
+                    }, {
+                        "version": "0.17.0-jr2", "label": "0.17.0-jr2（J3/E2 校准版）",
+                        "filename": "ace2k-0.17.0-jr2.bin", "size": 54322,
+                        "sha256": "def456", "available_locally": True,
+                        "download_url": "/multiace/api/acefw/custom/ace2k-0.17.0-jr2.bin",
+                        "source_url": "https://github.com/446599/snapfxxker-os",
+                        "hardware_target": "J3/E2 变体硬件", "summary": "含 J3/E2 校准",
+                        "differences": ["额外合入 j3e2-calibration.patch"],
+                    }],
+                    "version_comparison": [
+                        {"version": "0.17.0", "title": "0.17.0（上游）", "source": "上游", "hardware_target": "标准",
+                         "empty_dry_rotation": False, "j3e2_calibration": False, "notes": "基础版"},
+                        {"version": "0.17.0-r2", "title": "0.17.0-r2（自构建）", "source": "自构建", "hardware_target": "标准",
+                         "empty_dry_rotation": True, "j3e2_calibration": False, "notes": "空槽旋转"},
+                    ],
+                    "upstream_builds": [{"version": "0.17.0", "download": True}],
+                    "staged": {"file": self.staged_fw, "upload_id": "u1" if self.staged_fw else "", "size": 54321 if self.staged_fw else 0,
+                               "ace2k_image": {"version": "0.17.0-r2", "known": True, "tested": "J2 ok", "custom": True} if self.staged_fw else None},
+                    "flash_status": self.acefw_status,
+                    "calibrations": [{"name": "cal-uid_ace0-20261201.json", "uid": "ace0", "stamp": "20261201", "size": 512}],
+                }
+            if path == "/multiace/api/acefw/stage_custom" and method == "POST":
+                self.staged_fw = f"ace2k-{body['version']}.bin"
+                return 200, {"ok": True, "version": body["version"], "name": self.staged_fw}
+            if path == "/multiace/api/acefw/flash" and method == "POST":
+                self.acefw_status = {"state": "done", "pct": 100, "msg": "单台烧写完成", "error": "",
+                                     "ace": body["ace"], "calibration": "cal-uid_ace0-20261201.json",
+                                     "log": ["backup calibration ok", "flash ace2k done"]}
+                return 200, {"ok": True, "engine": "ace2k"}
+            if path == "/multiace/api/acefw/status":
+                return 200, self.acefw_status
         return 404, {"detail": "Unknown fixture route " + path}
 
     def writes(self, path):
@@ -623,6 +758,88 @@ def check_batch_query(page, origin, printer):
     expect(page.get_by_text('任务状态读取失败：任务状态未知')).to_have_count(0)
 
 
+def check_settings_and_dryer(page, origin, printer):
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    printer.panel_auth = False
+    printer.extended_settings = True
+    printer.units[0].update(
+        has_dryer=True,
+        dryer_max_temp=65,
+        dry_rotation_supported=True,
+        dry_rotation_enabled=False,
+        auto_dry={"enabled": True, "temp": 55},
+        auto_dry_running=True,
+        dryer={"status": "drying", "state": "heating", "target_temp": 55, "remain_time": 1800},
+    )
+    printer.units[1].update(
+        has_dryer=True,
+        dryer_max_temp=80,
+        dry_rotation_supported=False,
+        dryer={"status": "stop", "state": "cooling", "target_temp": 0, "remain_time": 0},
+    )
+
+    page.goto(origin + "/u1/#material")
+    expect(page.locator(".mat-unit").nth(0)).to_contain_text("烘干中 · 55 °C · 剩余 30 分钟")
+    expect(page.locator(".mat-unit").nth(0)).to_contain_text("自动除湿中")
+    expect(page.locator(".mat-unit").nth(1)).to_contain_text("正在冷却")
+
+    # Open ACE 1 dryer panel: check 65C cap and empty-inlet rotation toggle
+    page.locator(".mat-unit").nth(0).get_by_role("button", name="烘干").click()
+    temp_input = page.get_by_role("spinbutton", name=re.compile(r"^温度"))
+    expect(temp_input).to_have_attribute("max", "65")
+    rot_box = page.get_by_label("空槽烘干旋转（空入口持续旋转烘干）")
+    rot_box.check()
+    page.get_by_role("dialog").get_by_role("button", name="确认", exact=True).click()
+    expect(page.locator("#notice")).to_contain_text("已开启 ACE 1 空槽烘干旋转")
+    assert printer.writes("/multiace/api/macro")[-1] == {"name": "ACE_SET_DRY_ROTATION", "args": {"ACE": 0, "ENABLE": 1}}
+
+    # Open ACE 2 dryer panel: verify clamped 65C cap even if backend sends 80, and unsupported note
+    page.locator(".mat-unit").nth(1).get_by_role("button", name="烘干").click()
+    expect(page.get_by_role("spinbutton", name=re.compile(r"^温度"))).to_have_attribute("max", "65")
+    expect(page.get_by_text("当前下位机固件不支持空槽旋转")).to_be_visible()
+
+    # Visit 8-section Settings Center at 390px mobile and 1280px desktop
+    page.goto(origin + "/u1/#settings")
+    expect(page.locator(".u1-subnav-btn")).to_have_count(8)
+    expect(page.get_by_role("link", name="MultiACE 参数")).to_be_visible()
+    expect(page.locator('a[href="/firmware-config/"][target="_blank"]')).to_be_visible()
+    expect(page.locator('a[href="/multiace/"][target="_blank"]')).to_be_visible()
+    expect(page.locator('a[href="/?workspace=1"][target="_blank"]')).to_be_visible()
+    expect(page.locator("#page")).to_contain_text("2.1.2-233-1902.15")
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+    # Test Section 3: MultiACE structured setting with restart banner
+    page.get_by_role("button", name="多色与进退料").click()
+    speed_input = page.get_by_role("spinbutton", name="进料速度")
+    speed_input.fill("75")
+    speed_input.locator("..").locator("..").get_by_role("button", name="保存").click()
+    page.get_by_role("dialog").get_by_role("button", name="确认", exact=True).click()
+    expect(page.locator(".u1-restart-banner")).to_be_visible()
+
+    # Test Section 4: ACE2K comparison, -r2/-jr2 download links, stage & single-unit flash
+    page.get_by_role("button", name="烘干与 ACE 硬件").click()
+    expect(page.locator('a[href="/multiace/api/acefw/custom/ace2k-0.17.0-r2.bin"]')).to_be_visible()
+    expect(page.locator('a[href="/multiace/api/acefw/custom/ace2k-0.17.0-jr2.bin"]')).to_be_visible()
+    page.get_by_role("button", name="暂存 0.17.0-r2 用于单台烧写").click()
+    expect(page.locator("#page")).to_contain_text("当前暂存：ace2k-0.17.0-r2.bin")
+    unit_sel = page.get_by_label("选择要烧写的单台 ACE")
+    expect(unit_sel).to_have_value("")
+    unit_sel.select_option("0")
+    page.get_by_role("button", name="开始单台烧写").click()
+    expect(page.get_by_role("dialog")).to_contain_text("uid:ace0")
+    page.get_by_role("dialog").get_by_role("button", name="确认", exact=True).click()
+    expect(page.locator("#page")).to_contain_text("烧写状态：done")
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+    # Test Section 8: Local firmware upgrade + danger zone + 3 native config cards
+    page.get_by_role("button", name="固件更新、诊断与危险区").click()
+    expect(page.locator("#page")).to_contain_text("U1 本地固件升级")
+    expect(page.locator(".u1-danger-zone")).to_be_visible()
+    expect(page.locator("#page")).to_contain_text("三个原生配置页完整入口")
+    assert not errors, errors
+
+
 def main():
     printer = Printer()
     server = serve(printer)
@@ -640,6 +857,8 @@ def main():
                 check_print_actions(actions, origin, printer)
                 batch = browser.new_page(viewport={"width":390, "height":844})
                 check_batch_query(batch, origin, printer)
+                ext = browser.new_page(viewport={"width": 390, "height": 844})
+                check_settings_and_dryer(ext, origin, printer)
             finally:
                 browser.close()
     finally:

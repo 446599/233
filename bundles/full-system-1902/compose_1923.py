@@ -43,7 +43,14 @@ PROFILES = {
              'Display actual dryer state and support continuous empty-inlet rotation.'),
     '1936': ('2.1.2-233-1902.36', '1.94-233.20261202-paxx.35',
              'Show the actual dryer cooling state on the screen.'),
+    '1937': ('2.1.2-233-1902.37', '1.94-233.20261202-paxx.37',
+             'Fix reboot loaded filament state, /material/progress companion routes, dryer 65 C UI, and unified full web settings with ACE2K -r2 catalog.'),
 }
+
+REPO = Path(__file__).resolve().parents[2]
+DEVICE_SERVICE_REL = 'usr/local/lib/u1-device-service/device_service.py'
+NGINX_WEB_REL = 'etc/nginx/fluidd.d/u1-web.conf'
+PAXX_STATUS_YAML_REL = 'usr/local/share/firmware-config/functions/01_status_system.yaml'
 
 
 def support_provider_194(hook):
@@ -65,9 +72,10 @@ def stage_provider(provider):
 
 def compose(root, previous, output, commit, screen_archive, screen_provenance, profile='1923'):
     version, provider, scope = PROFILES[profile]
-    rebuild_screen = profile in ('1926', '1927', '1929', '1930', '1931', '1932', '1933', '1934', '1935', '1936')
+    rebuild_screen = profile in ('1926', '1927', '1929', '1930', '1931', '1932', '1933', '1934', '1935', '1936', '1937')
     screen_commit = commit if rebuild_screen else SCREEN_COMMIT
-    screen_version = ('1.2.0-233.20261202.1936' if profile == '1936' else
+    screen_version = ('1.2.0-233.20261202.1937' if profile == '1937' else
+                      '1.2.0-233.20261202.1936' if profile == '1936' else
                       '1.2.0-233.20261202.1935' if profile == '1935' else
                       '1.2.0-233.20261202.1934' if profile == '1934' else
                       '1.2.0-233.20261202.1933' if profile == '1933' else
@@ -85,8 +93,35 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
     hook = root / ACTIVATION_HOOK
     hook.write_text(support_provider_194(hook.read_text()))
     report['runtime_file_sha256'][ACTIVATION_HOOK] = sha(hook)
+    if profile == '1937':
+        extra_runtime = []
+        ds_src = REPO / 'overlays/233-native-ui/root' / DEVICE_SERVICE_REL
+        ds_dst = root / DEVICE_SERVICE_REL
+        compile(ds_src.read_text(), DEVICE_SERVICE_REL, 'exec')
+        shutil.copyfile(ds_src, ds_dst)
+        ds_dst.chmod(0o644)
+        extra_runtime.append(DEVICE_SERVICE_REL)
+
+        nginx_src = REPO / 'bundles/unified-web/install/unified-web.conf'
+        nginx_dst = root / NGINX_WEB_REL
+        shutil.copyfile(nginx_src, nginx_dst)
+        nginx_dst.chmod(0o644)
+        extra_runtime.append(NGINX_WEB_REL)
+
+        status_yaml = root / PAXX_STATUS_YAML_REL
+        if status_yaml.is_file():
+            yaml_text = status_yaml.read_text()
+            old_cmd = 'cmd: cat /etc/BUILD_VERSION'
+            new_cmd = 'cmd: "[ -s /etc/FULLVERSION ] && cat /etc/FULLVERSION || cat /etc/BUILD_VERSION"'
+            if old_cmd in yaml_text:
+                status_yaml.write_text(yaml_text.replace(old_cmd, new_cmd, 1))
+                extra_runtime.append(PAXX_STATUS_YAML_REL)
+
+        report['runtime_files'] = sorted(set(report['runtime_files']).union(extra_runtime))
+        report['runtime_file_sha256'].update({p: sha(root / p) for p in extra_runtime})
     for path in ('klipper/extras/ace_protocol_ace2k.py', 'klipper/extras/ace_protocol_cfs.py',
                  'klipper/extras/ace_settings.py',
+                 'web/backend/ace2k_flasher.py', 'web/backend/settings_catalog.py',
                  'web/backend/preflight_core.py', 'web/backend/orca_plugin/multiace_orca.py'):
         report['route_file_sha256'][path] = sha(SOURCE / path)
     report.update(upstream_commit=UPSTREAM_COMMIT,

@@ -3403,6 +3403,9 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             dirty = True
         if dirty:
             self.write_variables()
+        reconcile = getattr(self, '_reconcile_filament_feed_init', None)
+        if reconcile is not None:
+            reconcile()
 
     def _unit_state_stores(self):
         """The per-index stores as (name, {index-keyed dict}, saver).
@@ -11472,6 +11475,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 # identity (override/RFID/"?"). Detected via the slot status
                 # empty<->present transition.
                 display_refresh_needed = False
+                gate_became_known = False
                 for i in range(4):
                     try:
                         new_slot = result['slots'][i]
@@ -11637,6 +11641,8 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                         idx, [GATE_UNKNOWN] * 4)
                     _gate_prev = gate_list[i]
                     gate_list[i] = GATE_EMPTY if self._is_empty_status(new_slot.get('status')) else GATE_AVAILABLE
+                    if _gate_prev == GATE_UNKNOWN and gate_list[i] != GATE_UNKNOWN:
+                        gate_became_known = True
                     # Diagnostic (klippy.log only): every real gate flip, so an
                     # "insert did nothing" can be told apart from "insert not
                     # seen". Skips the UNKNOWN->x startup step (noise).
@@ -11693,6 +11699,8 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                             'slot went empty' if _gate_prev == GATE_AVAILABLE
                             else 'slot is empty')
                 self._info_per_ace[idx] = result
+                if gate_became_known:
+                    self._reconcile_filament_feed_init(idx)
                 self._note_motion_end(idx, result)
                 self._note_follow_lost(idx, result)
                 self._lane_report_tick(idx, result)
@@ -18573,6 +18581,26 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 logging.exception('[multiACE] [rc522] stale read evict')
         return msg
 
+    def _reconcile_filament_feed_init(self, ace_idx=None):
+        """Notify registered filament_feed modules that head_source or an ACE
+        gate just became known so channels waiting past FEED_INIT_GATE_WAIT
+        can restore load_finish / preload_finish."""
+        printer = getattr(self, 'printer', None)
+        if printer is None:
+            return
+        seen = set()
+        for module, _channel in self.EXTRUDER_MAP.values():
+            if module in seen:
+                continue
+            seen.add(module)
+            try:
+                ff = printer.lookup_object('filament_feed %s' % module, None)
+                reconcile = getattr(ff, 'reconcile_late_ace_init', None)
+                if reconcile is not None:
+                    reconcile(ace_idx=ace_idx)
+            except Exception as e:
+                logging.info('[multiACE] filament_feed late init reconcile failed (%s): %s' % (module, e))
+
     def _restore_head_source(self):
 
         saved = self.save_variables.allVariables.get(self.VARS_ACE_HEAD_SOURCE, None)
@@ -18583,6 +18611,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                     self._head_source[head] = saved[key]
                     logging.info('[multiACE] Restored head %d -> MMU %d / Slot %d' % (
                         head, saved[key]['ace_index'], saved[key]['slot']))
+        self._reconcile_filament_feed_init()
 
     def notify_external_load(self, module, channel, head):
         """Hook called from filament_feed_ace.py after a successful
@@ -21149,6 +21178,10 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 # the Bowden feed. Other states still need the normal reset.
                 if park_reference is None or prev_state != 'preload_finish':
                     ff.channel_state[channel] = 'inited'
+                if hasattr(ff, '_init_waiting_late_gate') and channel < len(ff._init_waiting_late_gate):
+                    ff._init_waiting_late_gate[channel] = False
+                if hasattr(ff, '_init_state_done') and channel < len(ff._init_state_done):
+                    ff._init_state_done[channel] = True
                 if 'load_finish' in ff.config:
                     ff.config['load_finish'][channel] = False
                 logging.info(

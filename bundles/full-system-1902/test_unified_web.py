@@ -65,6 +65,22 @@ class CompositionTests(unittest.TestCase):
 
 
 class Upstream(BaseHTTPRequestHandler):
+    GET_ROUTES = {
+        "/firmware/settings",
+        "/firmware/files",
+        "/firmware/status",
+        "/system/overview",
+        "/system/actions",
+        "/material/progress",
+    }
+    POST_ROUTES = {
+        "/firmware/settings",
+        "/firmware/prepare",
+        "/firmware/start",
+        "/system/actions",
+        "/material/stop",
+    }
+
     def log_message(self, *args):
         pass
 
@@ -72,16 +88,60 @@ class Upstream(BaseHTTPRequestHandler):
         if self.path == "/auth":
             code = 200 if self.headers.get("Authorization") == "Bearer test" else 401
         else:
-            code = 200 if self.path == "/firmware/settings" else 404
+            code = 200 if self.path in self.GET_ROUTES else 404
         self.send_response(code)
         self.end_headers()
         self.wfile.write(self.path.encode())
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        self.send_response(200 if self.path == "/firmware/settings" else 404)
+        self.send_response(200 if self.path in self.POST_ROUTES else 404)
         self.end_headers()
         self.wfile.write(body)
+
+
+class UnifiedWebConfContractTests(unittest.TestCase):
+    EXPECTED_ROUTES = {
+        "/u1/device/firmware/settings": ("/firmware/settings", {"GET", "POST"}),
+        "/u1/device/firmware/files": ("/firmware/files", {"GET"}),
+        "/u1/device/firmware/status": ("/firmware/status", {"GET"}),
+        "/u1/device/firmware/prepare": ("/firmware/prepare", {"POST"}),
+        "/u1/device/firmware/start": ("/firmware/start", {"POST"}),
+        "/u1/device/system/overview": ("/system/overview", {"GET"}),
+        "/u1/device/system/actions": ("/system/actions", {"GET", "POST"}),
+        "/u1/device/material/progress": ("/material/progress", {"GET"}),
+        "/u1/device/material/stop": ("/material/stop", {"POST"}),
+    }
+
+    def test_all_device_locations_whitelisted_and_hardened(self):
+        import re
+
+        conf = (build.WEB / "install/unified-web.conf").read_text()
+        blocks = {}
+        for match in re.finditer(r"location\s+=\s+(/u1/device/[^\s{]+)\s*\{", conf):
+            loc = match.group(1)
+            depth = 1
+            pos = match.end()
+            while pos < len(conf) and depth > 0:
+                if conf[pos] == "{":
+                    depth += 1
+                elif conf[pos] == "}":
+                    depth -= 1
+                pos += 1
+            self.assertEqual(depth, 0)
+            blocks[loc] = conf[match.end() : pos - 1]
+        self.assertEqual(set(blocks), set(self.EXPECTED_ROUTES))
+        for loc, (upstream_path, methods) in self.EXPECTED_ROUTES.items():
+            body = blocks[loc]
+            with self.subTest(location=loc):
+                self.assertIn("auth_request /auth_check;", body)
+                self.assertIn("client_max_body_size 64k;", body)
+                self.assertIn('add_header Cache-Control "no-store" always;', body)
+                self.assertIn(f"proxy_pass http://127.0.0.1:7136{upstream_path};", body)
+                self.assertIn("return 405;", body)
+                if "POST" in methods:
+                    self.assertIn("return 415;", body)
+                    self.assertIn("application/json", body)
 
 
 @unittest.skipUnless(shutil.which("nginx"), "nginx is installed in the candidate build job")
@@ -181,4 +241,39 @@ http {{
             self.assertEqual(request(endpoint, "POST", {**auth, "Content-Type": "text/plain"}, b"{}")[0], 415)
             typed = {**auth, "Content-Type": "application/json; charset=utf-8"}
             self.assertEqual(request(endpoint, "POST", typed, b'{"id":"test"}'), (200, b'{"id":"test"}'))
-            self.assertEqual(request("/u1/device/firmware/start", "GET", auth)[0], 404)
+            self.assertEqual(request("/u1/device/firmware/start", "GET", auth)[0], 405)
+            self.assertEqual(request("/u1/device/firmware/unknown", "GET", auth)[0], 404)
+
+            get_only = [
+                ("/u1/device/firmware/files", b"/firmware/files"),
+                ("/u1/device/firmware/status", b"/firmware/status"),
+                ("/u1/device/system/overview", b"/system/overview"),
+                ("/u1/device/material/progress", b"/material/progress"),
+            ]
+            for route, upstream_body in get_only:
+                with self.subTest(get_route=route):
+                    self.assertEqual(request(route)[0], 401)
+                    self.assertEqual(request(route, headers=auth), (200, upstream_body))
+                    self.assertEqual(request(route, "POST", typed, b"{}")[0], 405)
+
+            post_only = [
+                "/u1/device/firmware/prepare",
+                "/u1/device/firmware/start",
+                "/u1/device/material/stop",
+            ]
+            for route in post_only:
+                with self.subTest(post_route=route):
+                    self.assertEqual(request(route, "POST", {"Content-Type": "application/json"}, b"{}")[0], 401)
+                    self.assertEqual(request(route, "GET", auth)[0], 405)
+                    self.assertEqual(request(route, "POST", auth, b"{}")[0], 415)
+                    self.assertEqual(request(route, "POST", {**auth, "Content-Type": "text/plain"}, b"{}")[0], 415)
+                    self.assertEqual(request(route, "POST", typed, b'{"ok":true}'), (200, b'{"ok":true}'))
+
+            actions = "/u1/device/system/actions"
+            self.assertEqual(request(actions)[0], 401)
+            self.assertEqual(request(actions, headers=auth), (200, b"/system/actions"))
+            self.assertEqual(request(actions, "PUT", auth)[0], 405)
+            self.assertEqual(request(actions, "POST", auth, b"{}")[0], 415)
+            self.assertEqual(request(actions, "POST", {**auth, "Content-Type": "text/plain"}, b"{}")[0], 415)
+            self.assertEqual(request(actions, "POST", typed, b'{"id":"show-status","confirm":true}'),
+                             (200, b'{"id":"show-status","confirm":true}'))

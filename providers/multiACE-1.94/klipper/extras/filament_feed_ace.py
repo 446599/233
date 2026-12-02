@@ -396,6 +396,9 @@ class FeedPort:
             gates = self.ace._gate_status_per_ace.get(ace_idx)
             if gates is not None and slot < len(gates):
                 return gates[slot]
+            if (self.ace._gate_status_per_ace
+                    or ace_idx != getattr(self.ace, '_active_device_index', ace_idx)):
+                return -1
         return self.ace.gate_status[slot]
 
     def get_filament_detected_local(self):
@@ -710,6 +713,7 @@ class FilamentFeed:
         self._init_state_deadline = None
         self._init_state_done = [False] * FEED_CHANNEL_NUMS
         self._init_state_waited = [False] * FEED_CHANNEL_NUMS
+        self._init_waiting_late_gate = [False] * FEED_CHANNEL_NUMS
 
     def _ready(self):
         self.toolhead = self.printer.lookup_object('toolhead')
@@ -761,7 +765,11 @@ class FilamentFeed:
         # MMU usually connects after this timer: deciding on GATE_UNKNOWN
         # put a loaded head on wait_insert, and nothing re-checked it (HW
         # 2026-11-08: the start gcode's load of the loaded head then hit
-        # the raw-print refusal). Such channels wait for a known gate.
+        # the raw-print refusal). Such channels wait for a known gate, and
+        # if the gate is still unknown past FEED_INIT_GATE_WAIT, they enter
+        # temporary wait_insert while keeping _init_waiting_late_gate armed
+        # so reconcile_late_ace_init() restores the real state once the MMU
+        # reports.
         if self._init_state_deadline is None:
             self._init_state_deadline = eventtime + FEED_INIT_GATE_WAIT
         pending = False
@@ -770,6 +778,7 @@ class FilamentFeed:
                 continue
             if self.channel_state[ch] != FEED_STA_INITED:
                 # an operation took the channel over while it waited
+                self._init_waiting_late_gate[ch] = False
                 self._init_state_done[ch] = True
                 continue
             if self._port[ch].get_adc_value() < FEED_PORT_ADC_VAL_MODULE_EXIST or self.ace is not None:
@@ -789,19 +798,25 @@ class FilamentFeed:
                         pending = True
                         continue
                     logging.info("[feed] channel[%d] (head %d): MMU gate "
-                                 "still unknown after %.0f s - start state "
-                                 "from the current reading", ch,
+                                 "still unknown after %.0f s - temporary "
+                                 "wait_insert until MMU reports", ch,
                                  self.filament_ch[ch], FEED_INIT_GATE_WAIT)
-                if self.filament_detect.is_startup_stay() == False:
+                    self._init_waiting_late_gate[ch] = True
+                    if self.filament_detect is not None and self.filament_detect.is_startup_stay() == False:
+                        self.printer.send_event("filament_feed:port", self.filament_ch[ch], False)
+                    self._set_channel_state(ch, FEED_STA_WAIT_INSERT, _from_init=True)
+                    continue
+                self._init_waiting_late_gate[ch] = False
+                if self.filament_detect is not None and self.filament_detect.is_startup_stay() == False:
                     self.printer.send_event("filament_feed:port", self.filament_ch[ch],
                                             self._port[ch].get_filament_detected())
                 if self._port[ch].get_filament_detected() == False:
-                    self._set_channel_state(ch, FEED_STA_WAIT_INSERT)
+                    self._set_channel_state(ch, FEED_STA_WAIT_INSERT, _from_init=True)
                 else:
                     if self.config['load_finish'][ch] == True:
-                        self._set_channel_state(ch, FEED_STA_LOAD_FINISH)
+                        self._set_channel_state(ch, FEED_STA_LOAD_FINISH, _from_init=True)
                     else:
-                        self._set_channel_state(ch, FEED_STA_PRELOAD_FINISH)
+                        self._set_channel_state(ch, FEED_STA_PRELOAD_FINISH, _from_init=True)
             self._init_state_done[ch] = True
 
         if pending:
@@ -809,7 +824,45 @@ class FilamentFeed:
         self.reactor.unregister_timer(self._check_init_state_timer)
         return self.reactor.NEVER
 
-    def _set_channel_state(self, channel, state, save=False):
+    def reconcile_late_ace_init(self, ace_idx=None):
+        """Reconcile channels that hit FEED_INIT_GATE_WAIT with an unknown
+        MMU gate once an ACE reports a known gate (or head_source finishes
+        restoring/remapping), unless a post-boot operation already took over."""
+        for ch in range(FEED_CHANNEL_NUMS):
+            if not self._init_waiting_late_gate[ch]:
+                continue
+            if self.channel_state[ch] not in (FEED_STA_INITED, FEED_STA_WAIT_INSERT):
+                self._init_waiting_late_gate[ch] = False
+                self._init_state_done[ch] = True
+                continue
+            if self.config['auto_mode'][ch] != True or self.module_exist[ch] != True:
+                self._init_waiting_late_gate[ch] = False
+                self._init_state_done[ch] = True
+                continue
+            if not self._port[ch].gate_known():
+                continue
+            self._init_waiting_late_gate[ch] = False
+            self._init_state_done[ch] = True
+            detected = self._port[ch].get_filament_detected()
+            if self.filament_detect is not None and self.filament_detect.is_startup_stay() == False:
+                self.printer.send_event("filament_feed:port", self.filament_ch[ch], detected)
+            if not detected:
+                self._set_channel_state(ch, FEED_STA_WAIT_INSERT, _from_init=True)
+            elif self.config['load_finish'][ch] == True:
+                self._set_channel_state(ch, FEED_STA_LOAD_FINISH, _from_init=True)
+            else:
+                self._set_channel_state(ch, FEED_STA_PRELOAD_FINISH, _from_init=True)
+            logging.info("[feed] channel[%d] (head %d): late MMU gate "
+                         "reconciled (ace=%s, detected=%s, load_finish=%s) -> %s",
+                         ch, self.filament_ch[ch], ace_idx, detected,
+                         self.config['load_finish'][ch], self.channel_state[ch])
+
+    def _set_channel_state(self, channel, state, save=False, _from_init=False):
+        if not _from_init:
+            if hasattr(self, '_init_waiting_late_gate'):
+                self._init_waiting_late_gate[channel] = False
+            if hasattr(self, '_init_state_done'):
+                self._init_state_done[channel] = True
         prev_state = self.channel_state[channel]
         if prev_state != state:
             import traceback as _tb

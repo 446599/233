@@ -55,6 +55,16 @@ KNOWN_ACE2K = {
                "sha256": "c205e953b5f0ec4fbb0a4055a78367d8933ccc4ab"
                          "f8fb20a1977f124ccd3b589",
                "tested": ""},
+    "0.17.0-r2": {"md5": "dddf604387e0c3b1eb82f7c10b1d60e8",
+                  "sha256": "f1dcb846639a6fb6352ee9ee99760757fea4bf189"
+                            "b144bbaa21c2ca95796f230",
+                  "tested": "2026-12-02",
+                  "custom": True},
+    "0.17.0-jr2": {"md5": "35dce1e2692d83f103bc9d50b5c2e9f2",
+                   "sha256": "30fcae932ec39b74d0329883689b0565088e23a2a"
+                             "86e3e1e4156e6ebe7d9ec0e",
+                   "tested": "",
+                   "custom": True},
 }
 
 # The release assets of tobecwb's repository: one image per version under
@@ -209,14 +219,14 @@ def release_url(version: str) -> str:
 
 def downloadable(version: str) -> bool:
     entry = KNOWN_ACE2K.get(version or "")
-    return bool(entry and entry.get("sha256"))
+    return bool(entry and entry.get("sha256") and not entry.get("custom"))
 
 
 def check_download(version: str, data: bytes) -> None:
     """The fetched bytes are the listed release of this version: right
     sha256, and an ace2k image that names this version."""
     entry = KNOWN_ACE2K.get(version or "")
-    if not entry or not entry.get("sha256"):
+    if not entry or not entry.get("sha256") or entry.get("custom"):
         raise FlasherError("ace2k %s is not offered for download"
                            % (version or "?"))
     digest = hashlib.sha256(data).hexdigest()

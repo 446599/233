@@ -58,6 +58,13 @@ export function mountMaterial(ctx) {
     .u1-material input[type=color] {width:4.4rem;height:2.5rem;padding:.15rem}
     .u1-material .mat-task {border-top:1px solid #d4d3cd;padding-top:.55rem;overflow-wrap:anywhere}
     .u1-material .mat-message {white-space:pre-line;overflow-wrap:anywhere}
+    .u1-material .mat-badges {display:flex;flex-wrap:wrap;gap:.35rem;align-items:center}
+    .u1-material .mat-badge {display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;background:#efefe9;color:#4a4c40}
+    .u1-material .mat-badge[data-tone=active] {background:#fff1bf;color:#6b4b00}
+    .u1-material .mat-badge[data-tone=cool] {background:#e2f0f6;color:#1b5571}
+    .u1-material .mat-badge[data-tone=auto] {background:#eaf2dc;color:#34591f}
+    .u1-material .mat-badge[data-tone=fault] {background:#f8e5de;color:#9e3020}
+    .u1-material .mat-toggle {display:inline-flex;align-items:center;gap:.45rem;font-size:14px;cursor:pointer}
   `;
   const head = node('div', null, 'mat-line');
   head.append(node('h2', '料盒与料槽'), button('MultiACE 完整面板', () => ctx.open('multiace')));
@@ -86,6 +93,7 @@ export function mountMaterial(ctx) {
   let lastPaint = '';
   let lastBatch = '';
   const selected = new Map();
+  const catalogUnits = new Map();
   const readBatch = () => { try { return sessionStorage.getItem('u1.material.batch') || ''; } catch { return ''; } };
   lastBatch = readBatch();
   const request = (path, body) => ctx.api(API + '/' + path, body === undefined ? {} : {
@@ -99,14 +107,54 @@ export function mountMaterial(ctx) {
   const at = entry => available(findUnit(entry.ace)) && findUnit(entry.ace).unit_key === entry.serial;
   const heading = (unit, slot) => (model?.toolheads || []).find(h =>
     h.ace === unit.idx && h.slot === slot.idx && h.head_source_known && !h.load_failed && h.filament_at_extruder === true);
+  const unitMeta = unit => catalogUnits.get(unit?.idx) || {};
+  const dryerMaxTemp = unit => {
+    const raw = Number(unit?.dryer_max_temp ?? unitMeta(unit).dryer_max_temp);
+    return Number.isFinite(raw) && raw >= 35 ? Math.min(65, Math.floor(raw)) : 65;
+  };
+  const dryRotationSupported = unit => Boolean(unit?.dry_rotation_supported ?? unitMeta(unit).dry_rotation_supported);
+  const dryRotationEnabled = unit => Boolean(unit?.dry_rotation_enabled ?? unitMeta(unit).dry_rotation_enabled);
+  const formatRemain = seconds => {
+    const s = Number(seconds);
+    if (!Number.isFinite(s) || s <= 0) return '';
+    return '剩余 ' + Math.max(1, Math.round(s / 60)) + ' 分钟';
+  };
+  function describeDryer(unit) {
+    const dryer = unit?.dryer || {};
+    const rawStatus = String(dryer.status || '').trim().toLowerCase();
+    const rawState = String(dryer.state || '').trim().toLowerCase();
+    const fault = String(dryer.fault || '').trim();
+    const badges = [];
+    if (fault || rawState === 'fault' || ['ptc_error', 'ntc_error', 'error', 'fault'].includes(rawStatus)) {
+      badges.push({tone: 'fault', text: fault ? '烘干故障：' + fault : '烘干故障'});
+    } else if (rawState === 'cooling' || rawState === 'cooldown' || rawStatus === 'cooling' || rawStatus === 'cooldown') {
+      badges.push({tone: 'cool', text: '正在冷却'});
+    } else if (['drying', 'warming', 'heating', 'starting', 'keeping', 'stopping', 'venting'].includes(rawState) ||
+        (rawStatus && !['stop', 'idle', ''].includes(rawStatus))) {
+      const targetTemp = Number(dryer.target_temp);
+      const remain = formatRemain(dryer.remain_time);
+      const parts = ['烘干中'];
+      if (Number.isFinite(targetTemp) && targetTemp > 0) parts.push(Math.round(targetTemp) + ' °C');
+      if (remain) parts.push(remain);
+      badges.push({tone: 'active', text: parts.join(' · ')});
+    }
+    if (unit?.auto_dry_running) {
+      badges.push({tone: 'auto', text: '自动除湿中'});
+    } else if (unit?.auto_dry?.enabled) {
+      badges.push({tone: 'auto', text: '自动除湿已开'});
+    }
+    return badges;
+  }
 
   function paint(force = false) {
     if (!alive) return;
     const fingerprint = JSON.stringify([model?.mode, model?.printer_state, units().map(unit =>
-      [unit.idx, unit.connected, unit.unit_removed, unit.unit_key, unit.unit_name, unit.protocol, unit.has_dryer, unit.dryer?.status, unit.temp, unit.humidity,
-       unit.slots?.map(s => [s.idx,s.material,s.color,s.state,s.uid])]), model?.toolheads?.map(h =>
+      [unit.idx, unit.connected, unit.unit_removed, unit.unit_key, unit.unit_name, unit.protocol, unit.has_dryer,
+       unit.dryer?.status, unit.dryer?.state, unit.dryer?.target_temp, unit.dryer?.remain_time, unit.dryer?.fault,
+       unit.auto_dry?.enabled, unit.auto_dry_running, unit.dryer_max_temp, unit.dry_rotation_supported, unit.dry_rotation_enabled,
+       unit.temp, unit.humidity, unit.slots?.map(s => [s.idx,s.material,s.color,s.state,s.uid])]), model?.toolheads?.map(h =>
       [h.idx,h.ace,h.slot,h.head_source_known,h.load_failed,h.filament_at_extruder]),
-      [...selected], actionBusy, error]);
+      [...selected], actionBusy, error, catalogUnits.size]);
     if (!force && fingerprint === lastPaint) return;
     lastPaint = fingerprint;
     status.textContent = error || (model ? ('在线料盒 ' + units().filter(available).length + ' / ' + units().length +
@@ -141,10 +189,16 @@ export function mountMaterial(ctx) {
       if (unit.has_dryer) {
         const foot = node('div',null,'mat-line');
         const readings = [Number.isFinite(unit.temp) ? unit.temp + ' °C' : '',
-          Number.isFinite(unit.humidity) ? unit.humidity + '% RH' : '',
-          unit.dryer?.status && unit.dryer.status !== 'stop' ? '烘干中' : ''].filter(Boolean);
-        foot.append(node('small',readings.join(' · '),'muted'),
-          button('烘干',() => showDryer(unit),actionBusy || !available(unit) || !!error));
+          Number.isFinite(unit.humidity) ? unit.humidity + '% RH' : ''].filter(Boolean);
+        const badges = describeDryer(unit);
+        const info = node('div', null, 'mat-badges');
+        if (readings.length) info.append(node('small', readings.join(' · '), 'muted'));
+        for (const badge of badges) {
+          const tag = node('span', badge.text, 'mat-badge');
+          tag.dataset.tone = badge.tone;
+          info.append(tag);
+        }
+        foot.append(info, button('烘干',() => showDryer(unit),actionBusy || !available(unit) || !!error));
         card.append(foot);
       }
       return card;
@@ -180,13 +234,23 @@ export function mountMaterial(ctx) {
   function showDryer(unit) {
     const entry = {ace:unit.idx,serial:unit.unit_key};
     dryUnit = entry;
+    const maxTemp = dryerMaxTemp(unit);
+    const defaultTemp = Math.min(maxTemp, Math.max(35, Math.round(Number(unit.auto_dry?.temp || 50))));
     const minutes = node('input');
     Object.assign(minutes,{type:'number',min:'1',max:'600',step:'1',required:true,value:'240'});
     const degrees = node('input');
-    Object.assign(degrees,{type:'number',min:'35',max:'80',step:'1',required:true,value:String(unit.auto_dry?.temp || 50)});
+    Object.assign(degrees,{type:'number',min:'35',max:String(maxTemp),step:'1',required:true,value:String(defaultTemp)});
+    const statusRow = node('div', null, 'mat-badges');
+    for (const badge of describeDryer(unit)) {
+      const tag = node('span', badge.text, 'mat-badge');
+      tag.dataset.tone = badge.tone;
+      statusRow.append(tag);
+    }
     const row = node('div',null,'mat-actions');
     const control = async start => {
-      if (start && (![minutes,degrees].every(input => Number.isInteger(input.valueAsNumber) && input.valueAsNumber >= Number(input.min) && input.valueAsNumber <= Number(input.max)))) throw Error('温度范围 35–80 °C，时长范围 1–600 分钟');
+      if (start && (![minutes,degrees].every(input => Number.isInteger(input.valueAsNumber) && input.valueAsNumber >= Number(input.min) && input.valueAsNumber <= Number(input.max)))) {
+        throw Error(`温度范围 35–${maxTemp} °C，时长范围 1–600 分钟`);
+      }
       const args = {ACE:entry.ace};
       if (start) Object.assign(args,{TEMP:degrees.valueAsNumber,DURATION:minutes.valueAsNumber});
       const action = start ? ('开始 ' + args.TEMP + ' °C 烘干，持续 ' + args.DURATION + ' 分钟') : '停止烘干';
@@ -196,10 +260,42 @@ export function mountMaterial(ctx) {
       notify('已提交烘干指令，请核对料盒状态');
       closeDryer();
     };
-    row.append(field('温度（°C）',degrees),field('时长（分钟）',minutes),
+    row.append(field(`温度（35–${maxTemp} °C）`,degrees),field('时长（分钟）',minutes),
       button('开始烘干',() => perform(() => control(true)),false,'primary'),
       button('停止烘干',() => perform(() => control(false))),button('收起',closeDryer));
-    dryerBox.replaceChildren(node('h3','ACE ' + (entry.ace+1) + ' 烘干'),row);
+    const extras = [];
+    if (dryRotationSupported(unit)) {
+      const toggle = node('input');
+      toggle.type = 'checkbox';
+      toggle.checked = dryRotationEnabled(unit);
+      toggle.addEventListener('change', () => {
+        const next = toggle.checked;
+        perform(async () => {
+          const confirmed = await ctx.confirm(`ACE ${entry.ace + 1} ${next ? '开启' : '关闭'}空槽烘干旋转？`);
+          if (!confirmed || !alive) {
+            toggle.checked = !next;
+            return;
+          }
+          if (!at(entry) || dryUnit !== entry) throw Error('料盒身份已改变，请重新选择');
+          try {
+            await request('macro', {name: 'ACE_SET_DRY_ROTATION', args: {ACE: entry.ace, ENABLE: next ? 1 : 0}});
+            const meta = catalogUnits.get(entry.ace);
+            if (meta) meta.dry_rotation_enabled = next;
+            if (unit) unit.dry_rotation_enabled = next;
+            notify(`已${next ? '开启' : '关闭'} ACE ${entry.ace + 1} 空槽烘干旋转`);
+          } catch (err) {
+            toggle.checked = !next;
+            throw err;
+          }
+        });
+      });
+      const label = node('label', null, 'mat-toggle');
+      label.append(toggle, document.createTextNode('空槽烘干旋转（空入口持续旋转烘干）'));
+      extras.push(label);
+    } else {
+      extras.push(node('small', '当前下位机固件不支持空槽旋转（可在设置 → 烘干与 ACE 硬件查看 -r2 构建）', 'muted'));
+    }
+    dryerBox.replaceChildren(node('h3','ACE ' + (entry.ace+1) + ' 烘干'), ...(statusRow.childNodes.length ? [statusRow] : []), row, ...extras);
     dryerBox.hidden = false;
     degrees.focus();
   }
@@ -356,6 +452,11 @@ export function mountMaterial(ctx) {
   }
 
   request('materials').then(data => { if (alive && Array.isArray(data.materials)) materials = data.materials; }).catch(() => {});
+  ctx.api(API + '/settings/catalog', {signal: ctx.signal}).then(cat => {
+    if (!alive || !Array.isArray(cat?.aces)) return;
+    for (const a of cat.aces) if (validIndex(a?.idx)) catalogUnits.set(a.idx, a);
+    paint();
+  }).catch(() => {});
   paint();
   refresh();
   const timer = setInterval(() => { if (!document.hidden) refresh(); }, 2500);

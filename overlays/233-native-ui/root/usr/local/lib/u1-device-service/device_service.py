@@ -118,7 +118,10 @@ PAXX_LABELS = {
 PAXX_OPTION_LABELS = {
     "Enabled": "启用", "Disabled": "关闭", "None": "关闭", "Normal": "正常",
     "External": "外部读卡器", "Snapmaker": "Snapmaker 原厂",
+    "Paxx12": "Paxx12 驱动", "Fluidd": "Fluidd", "Mainsail": "Mainsail",
+    "Tailscale": "Tailscale", "OctoEverywhere": "OctoEverywhere",
     "Force Full Mesh": "每次全床调平", "Force Adaptive Mesh": "每次自适应调平",
+    "OpenRFID": "OpenRFID",
     "OpenRFID (force generic vendor)": "OpenRFID（通用品牌）",
     "Enabled (Force Generic Vendor)": "启用（通用品牌）",
     "Balanced": "均衡（实验）", "Aggressive": "激进（实验）",
@@ -126,16 +129,287 @@ PAXX_OPTION_LABELS = {
     "Testing (pre-releases)": "测试版", "Develop (bleeding edge)": "开发版",
     "Bypass Thermistor": "隔离故障温度传感器",
     "Bypass MCU (Disconnected)": "隔离断开的工具头主板",
-    "Panda Breath (Manual mode)": "Panda Breath（手动）",
+    "Panda Breath": "Panda Breath（自动模式）",
+    "Panda Breath (Manual mode)": "Panda Breath（手动模式）",
     "DragonBreath (Recommended)": "DragonBreath（推荐）",
+    "BIQU PopStation mini": "BIQU PopStation mini（2000 mm 长料管）",
     "Card UIDs": "标签 UID 字段", "Spoolman native tags": "Spoolman 原生标签",
+    "Native tags": "Spoolman 原生标签",
+    "1920x1080 @ 30fps": "1080p · 30 fps", "1920x1080 @ 25fps": "1080p · 25 fps",
+    "1920x1080 @ 15fps": "1080p · 15 fps", "1920x1080 @ 5fps": "1080p · 5 fps",
+    "1280x720 @ 30fps": "720p · 30 fps", "1280x720 @ 25fps": "720p · 25 fps",
+    "1280x720 @ 15fps": "720p · 15 fps", "1280x720 @ 5fps": "720p · 5 fps",
+    "640x480 @ 30fps": "480p · 30 fps", "640x480 @ 25fps": "480p · 25 fps",
+    "640x480 @ 15fps": "480p · 15 fps", "640x480 @ 5fps": "480p · 5 fps",
+    "640x360 @ 30fps": "360p · 30 fps", "640x360 @ 25fps": "360p · 25 fps",
+    "640x360 @ 15fps": "360p · 15 fps", "640x360 @ 5fps": "360p · 5 fps",
+    # Raw value fallbacks
+    "paxx12": "Paxx12 驱动", "snapmaker": "Snapmaker 原厂",
+    "helixscreen": "233 原生界面", "fluidd": "Fluidd", "mainsail": "Mainsail",
+    "octoeverywhere": "OctoEverywhere", "tailscale": "Tailscale",
+    "popstation_mini": "BIQU PopStation mini（2000 mm 长料管）",
+    "multiace": "启用 multiACE",
+    "1080p30": "1080p · 30 fps", "1080p25": "1080p · 25 fps",
+    "1080p15": "1080p · 15 fps", "1080p5": "1080p · 5 fps",
+    "720p30": "720p · 30 fps", "720p25": "720p · 25 fps",
+    "720p15": "720p · 15 fps", "720p5": "720p · 5 fps",
+    "480p30": "480p · 30 fps", "480p25": "480p · 25 fps",
+    "480p15": "480p · 15 fps", "480p5": "480p · 5 fps",
+    "360p30": "360p · 30 fps", "360p25": "360p · 25 fps",
+    "360p15": "360p · 15 fps", "360p5": "360p · 5 fps",
+    "openrfid": "OpenRFID", "openrfid-generic": "OpenRFID（通用品牌）",
+    "auto": "Panda Breath（自动模式）", "manual": "Panda Breath（手动模式）",
+    "dragonbreath": "DragonBreath（推荐）", "force_generic": "启用（通用品牌）",
+    "bypass_thermistor": "隔离故障温度传感器",
+    "bypass_mcu": "隔离断开的工具头主板",
+    "none": "关闭", "stock": "原厂默认", "enabled": "启用", "disabled": "关闭",
+    "true": "启用", "false": "关闭", "default": "默认送料器",
+    "external": "外部读卡器", "force": "每次全床调平", "adaptive": "每次自适应调平",
+    "balanced": "均衡（实验）", "aggressive": "激进（实验）",
+    "stable": "稳定版", "testing": "测试版", "develop": "开发版",
+    "card_uids": "标签 UID 字段", "native": "Spoolman 原生标签",
+}
+PAXX_DESCRIPTIONS = {
+    "bed_leveling_force": "控制是否在每次打印开始前强制执行热床网格调平。",
+    "timelapse_force": "忽略原厂延时摄影开关，由切片调用 TIMELAPSE_* 宏强制录制。",
+    "object_processing": "开启 Moonraker 对象预处理以支持自适应调平（大文件上传可能变慢，建议优先在切片中启用排除对象）。",
+    "rfid": "设置耗材 RFID 标签的识别方式与读卡驱动。",
+    "spoolman": "连接 Spoolman 服务以跟踪耗材消耗并管理料盘信息。",
+    "spoolman_tag_store": "设置 SpoolLink 保存 RFID 标签与料盘关联关系的存储位置。",
+    "filament_feeders": "选择送料器硬件方案，以匹配不同的预送料管路长度。",
+    "afc": "启用 AFC Lite 多通道耗材管理宏（CHANGE_TOOL / LANE_UNLOAD）。",
+    "ace": "启用或停用固件托管的 Anycubic ACE Pro / ACE 2 Pro multiACE 多色支持。",
+    "multiace-upgrade": "将 multiACE 组件更新到当前固件绑定的版本。",
+    "camera-internal": "选择内置 MIPI 摄像头的驱动程序。",
+    "camera-internal-resolution": "设置内置摄像头的视频流帧率（分辨率固定为 1080p）。",
+    "camera-usb": "启用或关闭外接 USB 摄像头视频流。",
+    "camera-usb-resolution": "设置 USB 摄像头的分辨率与帧率（仅 paxx12 驱动支持）。",
+    "camera-rtsp": "为内置摄像头开启 RTSP 推流（仅 paxx12 驱动支持）。",
+    "max_speed": "实验性提高 XY 运动与换头速度上限（需先完成整机校准）。",
+    "tmc_autotune": "优化 TMC2240 步进驱动参数，降低运行噪音并提升性能。",
+    "tmc_reduce_current": "将 X/Y 电机运行电流从 1.2A 降至 1.0A，降低噪音与发热。",
+    "ssh": "允许通过 SSH 远程登录打印机系统终端。",
+    "vpn": "通过 Tailscale VPN 从外部网络安全连接打印机。",
+    "cloud": "启用第三方云端远程访问服务（如 OctoEverywhere）。",
+    "remote-screen": "允许通过浏览器实时查看并操作打印机触摸屏。",
+    "authorization": "通过 Moonraker 账号密码保护 Fluidd 与固件配置页面。",
+    "web-frontend": "在 Fluidd 与 Mainsail 之间选择默认网页控制台界面。",
+    "gui": "选择 U1 触屏界面（233 原生界面或 Snapmaker 原厂界面）。",
+    "firmware-config": "开启或关闭 PAXX 网页高级配置接口。",
+    "chamber_heater": "集成 BIQU Panda Breath 舱温加热器或 DragonBreath 开源固件。",
+    "klipper-metrics": "导出 Klipper 运行指标供 Prometheus 采集监控。",
+    "firmware-upgrade-channel": "设置 PAXX 扩展固件在线更新通道（需使用 Snapmaker 云服务）。",
+    **{
+        "toolhead%d" % i: "当工具头 %d 故障时，临时隔离其热敏电阻或断开主板以便其余喷头继续使用。" % i
+        for i in range(1, 5)
+    },
+}
+PAXX_CONFIRM_TRANSLATIONS = {
+    "Disabling will remove access to this page. Re-enabling requires editing extended2.cfg manually.":
+        "关闭后将无法访问 PAXX 配置网页；如需重新开启，必须手动编辑 extended2.cfg。",
+    "Enable authentication? A new admin user with random password will be created. You will need to log in to access Fluidd and Firmware Config. Note: This is experimental and only works with Fluidd. Mainsail does not support this feature.":
+        "启用网页登录验证？系统将创建带随机密码的 admin 用户，后续访问 Fluidd 与固件配置均需登录。注意：此为实验性功能，仅支持 Fluidd，Mainsail 暂不支持。",
+    "Disable authentication? Anyone on your network will be able to access the printer.":
+        "关闭网页登录验证？关闭后同一网络下的任意设备均可直接访问打印机。",
+    "Please read the relevant documentation for this feature. Bambu Lab and Creality spools are not enabled by default.":
+        "启用前请先阅读相关说明文档。默认不会启用 Bambu Lab 和 Creality 料盘识别。",
+    "Changing the firmware upgrade channel requires a reboot. Reboot now?":
+        "更改固件更新通道需要重启设备。是否立即重启？",
+    "Enable AFC Lite component? This adds support for multi-lane filament management with CHANGE_TOOL and LANE_UNLOAD macros. See documentation for details.":
+        "启用 AFC Lite 组件？启用后将增加 CHANGE_TOOL 与 LANE_UNLOAD 多通道耗材管理宏，详情请查阅文档。",
+    "Enable Spoolman integration? Enter the Spoolman server URL below.\n\nSpoolman tracks filament usage and lets you manage spool metadata from your web frontend.":
+        "启用 Spoolman 集成？请在下方输入 Spoolman 服务器地址，用于记录耗材消耗与管理料盘元数据。",
+    "Enable Spoolman integration with Force Generic Vendor? Enter the Spoolman server URL below.\n\nNon-Snapmaker filament vendors will be exposed to the U1 as Generic while Spoolman metadata and tracking remain unchanged.":
+        "启用 Spoolman（强制通用品牌）？请在下方输入 Spoolman 服务器地址。非 Snapmaker 品牌将统一按通用耗材提供给 U1，Spoolman 数据与统计保持不变。",
+    "Store card links in the card_uids spool field?\n\nWorks with every Spoolman version and every SpoolLink app. Links stored as Spoolman native tags are moved into card_uids and unlinked from Spoolman's Tags. Moonraker restarts.":
+        "将 RFID 卡片关联保存在料盘的 card_uids 字段？兼容所有 Spoolman 版本，原原生标签中的关联会迁移到 card_uids，并重启 Moonraker。",
+    "Store card links as Spoolman native NFC/RFID tags?\n\nNeeds Spoolman v0.27.0 or newer. Every card_uids link is moved to a native tag and cleared from card_uids, so apps that only read card_uids stop finding those spools: check the apps table in the Spoolman docs first. Moonraker restarts.":
+        "将 RFID 卡片关联保存为 Spoolman 原生 NFC/RFID 标签？需要 Spoolman v0.27.0 或更高版本，迁移后会清空 card_uids 并重启 Moonraker。",
+    "Set filament feeders to BIQU PopStation mini? This sets the preload length to 2000 mm on both feeders. Only use this if your feeders are installed in a PopStation mini. On a stock setup, filament may be pushed hard into the toolhead.":
+        "确认将送料器设为 BIQU PopStation mini？这会将双侧预送料长度改为 2000 mm。仅在安装 PopStation mini 时使用，原装结构下可能导致耗材过度顶入喷头。",
+    "Disable the managed Anycubic ACE integration? The package will be removed, the stock Klipper files will be restored on reboot, and persistent ACE configuration will be kept.":
+        "停用固件托管的 Anycubic ACE 集成？系统将移除运行包并在重启后恢复原厂 Klipper 路径，同时保留持久化 ACE 配置。",
+    "Enable experimental multiACE support? This requires ACE Pro or ACE 2 Pro hardware. PAXX will download and verify the provider version pinned to this firmware build, preserve stock Klipper files, and reboot to activate. Remove any standalone multiACE installation first to avoid conflicts.":
+        "启用实验性 multiACE 支持？需连接 ACE Pro 或 ACE 2 Pro 硬件，设备将激活固件绑定的组件版本并重启生效。请先移除独立安装的 multiACE 以避免冲突。",
+    "Force full bed mesh calibration before every print?":
+        "确定在每次打印前强制执行全床网格调平吗？",
+    "Force adaptive bed mesh calibration before every print? Falls back to full mesh when exclude_object is not active. Make sure to enable 'Exclude Object' in your slicer so Klipper receives object boundary data — without it, adaptive mesh always falls back to a full mesh.":
+        "确定在每次打印前强制执行自适应调平吗？未启用切片“排除对象”时将自动回退为全床调平。",
+    "Enable Moonraker object processing? Note: Enabling 'Exclude Object' in your slicer settings is preferred over this option. This can cause long processing times for large gcode files (> 100MB), delays when uploading files, and extended time stuck at 100% in Snapmaker Orca. Only enable if your slicer doesn't support exclude object.":
+        "启用 Moonraker 对象预处理？注意：推荐在切片软件中开启“排除对象”。开启后处理 >100MB 的大型 G-code 耗时较长，可能导致上传延迟。",
+    "Allow TIMELAPSE_START to bypass the Snapmaker timelapse preference? Your slicer must call TIMELAPSE_START, TIMELAPSE_TAKE_FRAME, and TIMELAPSE_STOP.":
+        "允许 TIMELAPSE_START 绕过原厂延时摄影开关？切片中必须显式调用 TIMELAPSE_START、TIMELAPSE_TAKE_FRAME 和 TIMELAPSE_STOP。",
+    "WARNING: EXPERIMENTAL. Raises XY velocity to 600 mm/s (stock 500), tool changes to 550 mm/s and dock grab to 30 mm/s.\nThis runs the printer past its rated limits. It increases wear on your printer and can cause print problems such as Z skipping, layer shifts, and ringing.\nOnly enable on a fully calibrated printer with tool changes already reliable at stock speeds. Set this back to Disabled if prints degrade.":
+        "警告：实验性功能。将 XY 速度上限提升至 600 mm/s（原厂 500）、换头 550 mm/s、取放速度 30 mm/s。超出额定上限会加速磨损并可能引起丢步、错层或振纹，仅建议在充分校准的机器上开启。",
+    "WARNING: EXPERIMENTAL — highest tier. Raises XY velocity to 750 mm/s (stock 500), tool changes to 700 mm/s and dock grab to 50 mm/s.\nThis runs the printer well past its rated limits. It increases wear on your printer and can cause print problems such as Z skipping, layer shifts, and ringing.\nOnly enable on a fully calibrated printer with tool changes already reliable at stock speeds. Drop back if prints degrade.":
+        "警告：实验性最高档位。将 XY 速度上限提升至 750 mm/s（原厂 500）、换头 700 mm/s、取放速度 50 mm/s。远超额定限制，可能引发丢步、错层或振纹，请仅在完全校准的机器上谨慎启用。",
+    "Enable TMC AutoTune? This optimizes TMC2240 driver settings for quieter operation and better performance. Monitor motor temperatures, print quality, and skipped steps during first use.":
+        "启用 TMC AutoTune？该功能会优化 TMC2240 驱动以降低噪音与改善性能。首次使用请留意电机温升、打印质量与是否丢步。",
+    "Enable TMC Reduced Current? This lowers X/Y motor current from 1.2A to 1.0A for quieter operation and less heat. Monitor motor temperatures and print quality after enabling.":
+        "启用 TMC 降流模式？该模式会将 X/Y 电机电流从 1.2A 降至 1.0A 以减少发热和噪音，开启后请注意观察打印稳定性。",
 }
 PAXX_INPUT_LABELS = {
     "SPOOLMAN_URL": "Spoolman 服务器地址",
     "PANDA_BREATH_IP": "Panda Breath IP 地址",
-    "DRAGONBREATH_IP": "DragonBreath IP 地址",
+    "DRAGONBREATH_IP": "DragonBreath 设备 IP 地址",
     "ACKNOWLEDGED": "输入 I UNDERSTAND 确认已阅读说明并理解风险",
 }
+PAXX_STATUS_TITLES = {
+    "System Information": "系统信息",
+    "WLAN Network": "无线网络",
+    "Ethernet Network": "有线网络",
+    "eMMC & Performance": "存储与性能",
+    "Tailscale Network": "Tailscale 网络",
+}
+PAXX_STATUS_ITEM_LABELS = {
+    "Base": "基础固件",
+    "Version": "扩展版本",
+    "Profile": "构建配置",
+    "Active Firmware": "当前启动槽位",
+    "Device Name": "设备名称",
+    "SSID": "Wi-Fi 名称",
+    "BSSID": "BSSID",
+    "Signal": "信号强度",
+    "IP": "IP 地址",
+    "IP Address": "IP 地址",
+    "MAC": "MAC 地址",
+    "Speed": "速率",
+    "Link": "连接状态",
+    "Uptime": "运行时间",
+    "Load Avg": "系统负载",
+    "CPU Freq": "CPU 频率",
+    "CPU Temp": "CPU 温度",
+    "eMMC Pre-EOL": "eMMC 寿命预警",
+    "eMMC Life Time": "eMMC 磨损度",
+    "Status": "连接状态",
+    "Hostname": "主机名",
+}
+PAXX_ACTION_CATEGORIES = {
+    "troubleshooting": "诊断与排障",
+    "recovery": "恢复与启动槽",
+    "services": "后台服务",
+    "system": "系统电源",
+}
+PAXX_ACTIONS_META = {
+    "restart-klipper": {
+        "label": "重启 Klipper 服务",
+        "description": "重启 Klipper 运动控制固件服务。",
+        "confirm": "确定要重启 Klipper 服务吗？当前打印或加热将被中断。",
+        "requires_idle": True,
+        "danger": False,
+    },
+    "restart-moonraker": {
+        "label": "重启 Moonraker 服务",
+        "description": "重启 Moonraker API 服务（网页与控制界面会短暂重连）。",
+        "confirm": "确定要重启 Moonraker 服务吗？网页连接将短暂断开。",
+        "requires_idle": False,
+        "danger": False,
+    },
+    "reboot-system": {
+        "label": "重启打印机系统",
+        "description": "安全重启 U1 主机操作系统。",
+        "confirm": "确定要重启打印机系统吗？请确保当前没有打印或加热任务。",
+        "requires_idle": True,
+        "danger": True,
+    },
+    "show-status": {
+        "label": "检查 MCU 与系统版本状态",
+        "description": "读取主控及各工具头 MCU 的固件版本与连接状态。",
+        "confirm": "",
+        "requires_idle": False,
+        "danger": False,
+    },
+    "collect-logs": {
+        "label": "收集系统诊断日志",
+        "description": "打包生成系统诊断日志归档以便排查问题。",
+        "confirm": "收集系统日志可能需要几分钟，且日志可能包含序列号与 Wi-Fi 名称等敏感信息，请勿公开分享。确定继续吗？",
+        "requires_idle": False,
+        "danger": False,
+    },
+    "tailscale-status": {
+        "label": "查看 Tailscale 连接状态",
+        "description": "显示当前 Tailscale 远程网络在线状态与分配 IP。",
+        "confirm": "",
+        "requires_idle": False,
+        "danger": False,
+    },
+    "reset-extended-to-defaults": {
+        "label": "重置扩展配置为默认值",
+        "description": "清除全部 PAXX 扩展设置并重启恢复到默认配置状态。",
+        "confirm": "危险操作：确定重置全部扩展设置为默认值并立即重启打印机吗？",
+        "requires_idle": True,
+        "danger": True,
+    },
+    "reset-to-backup-firmware": {
+        "label": "恢复出厂/备份固件",
+        "description": "清除扩展设置、切换至备份系统槽位并重启。",
+        "confirm": "危险操作：确定清除扩展配置、切换回备份固件槽位并立即重启吗？",
+        "requires_idle": True,
+        "danger": True,
+    },
+    "switch-to-backup-firmware": {
+        "label": "切换至备用系统启动槽",
+        "description": "下次启动时从备用系统固件槽位引导。",
+        "confirm": "危险操作：确定切换至备用系统启动槽并立即重启打印机吗？",
+        "requires_idle": True,
+        "danger": True,
+    },
+    "spoollink-retry-migration": {
+        "label": "重试 Spoolman 标签迁移",
+        "description": "将遗留的耗材标签关联迁移至当前所选 Spoolman 存储位置（将重启 Moonraker）。",
+        "confirm": "确定迁移遗留的标签关联并重启 Moonraker 吗？",
+        "requires_idle": True,
+        "danger": False,
+    },
+}
+
+
+def translate_option_label(raw_label, raw_value):
+    if raw_label in PAXX_OPTION_LABELS:
+        return PAXX_OPTION_LABELS[raw_label]
+    if raw_value in PAXX_OPTION_LABELS:
+        return PAXX_OPTION_LABELS[raw_value]
+    return raw_label
+
+
+def translate_confirm(raw_confirm):
+    if not raw_confirm:
+        return ""
+    if raw_confirm in PAXX_CONFIRM_TRANSLATIONS:
+        return PAXX_CONFIRM_TRANSLATIONS[raw_confirm]
+    stripped = raw_confirm.strip()
+    if stripped in PAXX_CONFIRM_TRANSLATIONS:
+        return PAXX_CONFIRM_TRANSLATIONS[stripped]
+    match = re.match(
+        r"^Apply the faulty toolhead bypass to Toolhead (\d+)\?", stripped
+    )
+    if match:
+        idx = match.group(1)
+        return (
+            f"确定对工具头 {idx} 启用热敏故障旁路？启用后将屏蔽该喷头的温度报错以便其余喷头继续运行，"
+            "切勿对故障喷头进行加热或打印。"
+        )
+    match = re.match(
+        r"^Apply the MCU bypass to Toolhead (\d+)\?", stripped
+    )
+    if match:
+        idx = match.group(1)
+        return (
+            f"确定对工具头 {idx} 启用主板隔离？仅在该喷头主板损坏或线缆断开时使用。"
+            "隔离后该喷头步进与加热完全失效，但打印机可正常开机使用其余喷头。"
+        )
+    if stripped.startswith("WARNING: Panda Breath significantly raises sustained enclosure temperatures"):
+        mode = "手动" if "manual mode" in stripped.lower() else "自动"
+        return (
+            f"警告：启用 Panda Breath（{mode}模式）会显著提高腔体持续温度，加速电子元件和电机老化（通常不在保修范围内）。"
+            "请务必先按文档加装主板主动散热、升级固件至 v1.0.3、为打印机与 Panda Breath 配置静态 DHCP，并在下方输入 I UNDERSTAND 与设备 IP。"
+        )
+    if stripped.startswith("WARNING: A chamber heater raises sustained enclosure temperatures"):
+        return (
+            "警告：启用 DragonBreath 开源固件会显著提高腔体温度，加速电子元件和电机老化且存在市电加热安全风险（无保修、切勿无人值守运行）。"
+            "请先加装主板主动散热、完成设备刷写与静态 DHCP 配置，并在下方输入 I UNDERSTAND 与设备 IP。"
+        )
+    return raw_confirm
 
 
 def paxx_auth_headers():
@@ -216,19 +490,23 @@ def firmware_settings():
                     field["source_label"] = field.get("label", field.get("name", ""))
                     field["label"] = PAXX_INPUT_LABELS.get(field.get("name"), field["source_label"])
                     inputs.append(field)
+                raw_confirm = raw_option.get("confirm") or ""
                 options.append({
                     **raw_option,
                     "value": str(value),
                     "source_label": raw_label,
-                    "label": PAXX_OPTION_LABELS.get(raw_label, raw_label),
-                    "confirm": raw_option.get("confirm") or "",
+                    "label": translate_option_label(raw_label, str(value)),
+                    "source_confirm": raw_confirm,
+                    "confirm": translate_confirm(raw_confirm),
                     "hidden": bool(raw_option.get("hidden", False)),
                     "inputs": inputs,
                 })
+            raw_description = item.get("description") or ""
             settings.append({
                 "id": setting_id, "group": group, "source_group": source_group,
                 "label": label, "source_label": item.get("label", setting_id),
-                "description": item.get("description") or "",
+                "description": PAXX_DESCRIPTIONS.get(setting_id, raw_description),
+                "source_description": raw_description,
                 "help_url": item.get("help_url") or "",
                 "current": str(item.get("current", "")),
                 "hidden": bool(item.get("hidden", False)),
@@ -309,7 +587,7 @@ def update_firmware_setting(payload):
         LOCK.release()
 
 
-def json_request(url, data=None, method=None, headers=None):
+def json_request(url, data=None, method=None, headers=None, timeout=20):
     req = urllib.request.Request(
         url,
         data=None if data is None else json.dumps(data).encode(),
@@ -317,7 +595,7 @@ def json_request(url, data=None, method=None, headers=None):
         method=method,
     )
     try:
-        with LOCAL_HTTP.open(req, timeout=20) as resp:
+        with LOCAL_HTTP.open(req, timeout=timeout) as resp:
             return json.load(resp)
     except urllib.error.HTTPError as exc:
         try:
@@ -327,8 +605,591 @@ def json_request(url, data=None, method=None, headers=None):
         raise ValueError(str(detail)) from exc
 
 
-def web(path, data=None, method=None):
-    return json_request("http://127.0.0.1:7126/api/" + path, data, method)
+def web(path, data=None, method=None, timeout=20):
+    return json_request("http://127.0.0.1:7126/api/" + path, data, method, timeout=timeout)
+
+
+def moonraker_request(path, data=None, method=None, timeout=5):
+    return json_request(
+        "http://127.0.0.1:7125/" + path.lstrip("/"),
+        data=data,
+        method=method,
+        headers=paxx_auth_headers(),
+        timeout=timeout,
+    )
+
+
+def moonraker_gcode(script, timeout=10):
+    return moonraker_request(
+        "printer/gcode/script",
+        data={"script": script},
+        method="POST",
+        timeout=timeout,
+    )
+
+
+MATERIAL_PROGRESS_LOCK = threading.Lock()
+MATERIAL_PROGRESS_TTL = 0.35
+MATERIAL_PROGRESS_CACHE = {"ts": 0.0, "data": None}
+
+
+def _is_lower_hex(value, size):
+    return (
+        isinstance(value, str)
+        and len(value) == size
+        and all(ch in "0123456789abcdef" for ch in value)
+    )
+
+
+def _invalidate_material_progress_cache():
+    with MATERIAL_PROGRESS_LOCK:
+        MATERIAL_PROGRESS_CACHE["ts"] = 0.0
+        MATERIAL_PROGRESS_CACHE["data"] = None
+
+
+def _synthesize_dryers(web_state, mr_ace):
+    existing = web_state.get("dryers") if isinstance(web_state, dict) else None
+    if isinstance(existing, list):
+        return [dict(row) for row in existing if isinstance(row, dict)]
+    mr_existing = mr_ace.get("dryers") if isinstance(mr_ace, dict) else None
+    if isinstance(mr_existing, list):
+        return [dict(row) for row in mr_existing if isinstance(row, dict)]
+
+    units = []
+    if isinstance(mr_ace, dict) and isinstance(mr_ace.get("aces"), list):
+        units = mr_ace["aces"]
+    elif isinstance(web_state, dict) and isinstance(web_state.get("aces"), list):
+        units = web_state["aces"]
+    if not units:
+        top_dryer = None
+        active_idx = 0
+        if isinstance(mr_ace, dict) and isinstance(mr_ace.get("dryer_status"), dict):
+            top_dryer = mr_ace["dryer_status"]
+            active_idx = mr_ace.get("active_device", 0)
+        elif isinstance(web_state, dict) and isinstance(web_state.get("dryer"), dict):
+            top_dryer = web_state["dryer"]
+            active_idx = web_state.get("active_device", 0)
+        if top_dryer is not None:
+            units = [{"idx": active_idx, "dryer_status": top_dryer}]
+
+    rows = []
+    for pos, unit in enumerate(units):
+        if not isinstance(unit, dict):
+            continue
+        ace_idx = unit.get("idx", pos)
+        if not isinstance(ace_idx, int) or isinstance(ace_idx, bool) or not 0 <= ace_idx <= 3:
+            continue
+        dryer = unit.get("dryer_status") if isinstance(unit.get("dryer_status"), dict) else unit.get("dryer")
+        if not isinstance(dryer, dict):
+            continue
+        d_status = str(dryer.get("status") or "").strip().lower()
+        if d_status in ("stop", "idle", ""):
+            continue
+        raw_state = str(dryer.get("state") or d_status).strip().lower()
+        if raw_state in ("starting", "warming", "drying", "venting", "stopping", "error", "unknown"):
+            phase = raw_state
+        elif raw_state in ("heating", "heat", "preheating"):
+            phase = "warming"
+        elif dryer.get("fault"):
+            phase = "error"
+        else:
+            phase = "drying"
+        cycle_id = dryer.get("cycle_id")
+        if not _is_lower_hex(cycle_id, 32):
+            cycle_id = hashlib.md5(("ace-dryer-%d" % ace_idx).encode()).hexdigest()
+        msg = str(dryer.get("message") or "").strip()
+        if not msg:
+            fault = str(dryer.get("fault") or "").strip()
+            if fault:
+                msg = fault
+            else:
+                parts = []
+                try:
+                    target_temp = int(float(dryer.get("target_temp") or 0))
+                    if target_temp > 0:
+                        parts.append("目标 %d°C" % target_temp)
+                except (TypeError, ValueError):
+                    pass
+                try:
+                    remain_s = int(float(dryer.get("remain_time") or 0))
+                    if remain_s > 0:
+                        parts.append("剩余 %d 分钟" % max(1, (remain_s + 59) // 60))
+                except (TypeError, ValueError):
+                    pass
+                msg = " · ".join(parts) if parts else "正在烘干"
+        rows.append({
+            "ace": ace_idx,
+            "cycle_id": cycle_id,
+            "phase": phase,
+            "message": msg,
+        })
+    return rows
+
+
+def _synthesize_calibration(web_state, mr_ace, cal_state=None):
+    for source in (web_state, mr_ace):
+        if isinstance(source, dict) and isinstance(source.get("path_calibration"), dict):
+            return dict(source["path_calibration"])
+    cal = None
+    for candidate in (
+        cal_state,
+        web_state.get("calibration") if isinstance(web_state, dict) else None,
+        mr_ace.get("calibration") if isinstance(mr_ace, dict) else None,
+    ):
+        if isinstance(candidate, dict) and candidate:
+            cal = candidate
+            break
+    if not isinstance(cal, dict):
+        return {}
+    state_name = str(cal.get("stage") or cal.get("state") or "").strip().lower()
+    if state_name in ("", "idle", "complete", "cancelled", "error"):
+        return {}
+    task_id = cal.get("task_id")
+    if not task_id and cal.get("session_id"):
+        task_id = "cal-%s" % cal["session_id"]
+    if not task_id:
+        return {}
+    version = cal.get("version")
+    if version is None:
+        version = cal.get("session_id", 0)
+    try:
+        version = int(version)
+    except (TypeError, ValueError):
+        version = 0
+    return {
+        "task_id": str(task_id),
+        "version": version,
+        "stage": str(cal.get("stage") or cal.get("state") or "running"),
+        "active": bool(cal.get("active", True)),
+        "message": str(cal.get("error") or cal.get("message") or cal.get("state") or "料管校准进行中"),
+    }
+
+
+def _build_material_progress():
+    web_state = {}
+    mr_ace = {}
+    cal_state = None
+    try:
+        candidate = web("state", timeout=1.5)
+        if isinstance(candidate, dict) and "error" not in candidate and candidate.get("klippy") != "disconnected":
+            web_state = candidate
+    except Exception:
+        web_state = {}
+
+    # Always query Moonraker ace status if multiACE state is missing/disconnected
+    # or lacks per-unit dryer_status/slot_action details.
+    need_mr = (
+        not web_state
+        or "slot_action" not in web_state
+        or not isinstance(web_state.get("aces"), list)
+    )
+    if need_mr:
+        try:
+            mr = moonraker_request("printer/objects/query?ace", timeout=1.5)
+            candidate_ace = mr.get("result", {}).get("status", {}).get("ace")
+            if isinstance(candidate_ace, dict):
+                mr_ace = candidate_ace
+        except Exception:
+            mr_ace = {}
+
+    if (
+        not isinstance(web_state.get("path_calibration"), dict)
+        and not (isinstance(web_state.get("calibration"), dict) and web_state["calibration"])
+        and not (isinstance(mr_ace.get("calibration"), dict) and mr_ace["calibration"])
+    ):
+        try:
+            candidate_cal = web("calibration", timeout=1.5)
+            if isinstance(candidate_cal, dict):
+                cal_state = candidate_cal
+        except Exception:
+            cal_state = None
+
+    primary = web_state or mr_ace
+
+    raw_slot_action = None
+    for source in (web_state, mr_ace):
+        if isinstance(source.get("slot_action"), dict) and source["slot_action"]:
+            raw_slot_action = dict(source["slot_action"])
+            break
+    slot_action = raw_slot_action if isinstance(raw_slot_action, dict) else {}
+
+    raw_tag_op = None
+    for source in (web_state, mr_ace):
+        if isinstance(source.get("tag_op"), dict) and source["tag_op"]:
+            raw_tag_op = dict(source["tag_op"])
+            break
+    tag_op = raw_tag_op if isinstance(raw_tag_op, dict) else {}
+    if tag_op.get("busy") and isinstance(tag_op.get("tasks"), list) and tag_op["tasks"]:
+        first_task = tag_op["tasks"][0]
+        if isinstance(first_task, dict):
+            tag_op.setdefault("ace", first_task.get("ace", -1))
+            tag_op.setdefault("slot", first_task.get("slot", -1))
+            if not tag_op.get("seq"):
+                tag_op["seq"] = first_task.get("seq", 1) or 1
+
+    # material_operation.cpp requires a 16-char lowercase hex slot_action.epoch
+    # whenever slot_action or tag_op carries an actionable operation.
+    has_slot_task = (
+        slot_action.get("kind") in ("insert", "eject", "recover")
+        and isinstance(slot_action.get("seq"), int)
+        and slot_action.get("seq", 0) > 0
+    )
+    has_tag_task = (
+        tag_op.get("kind") in ("read", "insert")
+        and isinstance(tag_op.get("seq"), int)
+        and tag_op.get("seq", 0) > 0
+    )
+    if (has_slot_task or has_tag_task) and not _is_lower_hex(slot_action.get("epoch"), 16):
+        slot_action["epoch"] = "0000000000000001"
+
+    feeds = []
+    for source in (web_state, mr_ace):
+        if isinstance(source.get("feeds"), list):
+            feeds = [dict(f) for f in source["feeds"] if isinstance(f, dict)]
+            break
+
+    paths = []
+    for source in (web_state, mr_ace):
+        if isinstance(source.get("paths"), list):
+            paths = [dict(p) for p in source["paths"] if isinstance(p, dict)]
+            break
+
+    unload_all = {}
+    for source in (web_state, mr_ace):
+        if isinstance(source.get("unload_all"), dict):
+            unload_all = dict(source["unload_all"])
+            break
+
+    unload_all_active = bool(
+        web_state.get("unload_all_active")
+        if "unload_all_active" in web_state
+        else mr_ace.get("unload_all_active", False)
+    )
+    swap_in_progress = bool(
+        web_state.get("swap_in_progress")
+        if "swap_in_progress" in web_state
+        else mr_ace.get("swap_in_progress", False)
+    )
+
+    return {
+        "slot_action": slot_action,
+        "tag_op": tag_op,
+        "path_calibration": _synthesize_calibration(web_state, mr_ace, cal_state),
+        "dryers": _synthesize_dryers(web_state, mr_ace),
+        "feeds": feeds,
+        "paths": paths,
+        "unload_all": unload_all,
+        "unload_all_active": unload_all_active,
+        "swap_in_progress": swap_in_progress,
+        "available": bool(primary),
+    }
+
+
+def material_progress():
+    now = time.monotonic()
+    with MATERIAL_PROGRESS_LOCK:
+        cached = MATERIAL_PROGRESS_CACHE["data"]
+        if cached is not None and (now - MATERIAL_PROGRESS_CACHE["ts"]) < MATERIAL_PROGRESS_TTL:
+            return json.loads(json.dumps(cached))
+    fresh = _build_material_progress()
+    with MATERIAL_PROGRESS_LOCK:
+        MATERIAL_PROGRESS_CACHE["ts"] = time.monotonic()
+        MATERIAL_PROGRESS_CACHE["data"] = fresh
+    return json.loads(json.dumps(fresh))
+
+
+def material_stop(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("停止请求必须为 JSON 对象")
+    kind = str(payload.get("kind") or "").strip().lower()
+    if kind not in {"dry", "calibration", "unload_all", "insert", "eject", "recover", "rfid"}:
+        raise ValueError("不支持的材料停止操作类型")
+    _invalidate_material_progress_cache()
+
+    try:
+        if kind == "dry":
+            ace = payload.get("ace")
+            if isinstance(ace, bool) or not isinstance(ace, int) or not 0 <= ace <= 3:
+                raise ValueError("ACE 编号无效")
+            moonraker_gcode("ACE_STOP_DRYING ACE=%d" % ace)
+            return {"cancelled": True, "message": "已发送停止 ACE %d 烘干指令" % (ace + 1)}
+
+        if kind == "calibration":
+            try:
+                cal = web("calibration", timeout=2.0)
+            except Exception:
+                cal = {}
+            if isinstance(cal, dict) and (cal.get("calibration_unload") or {}).get("active"):
+                web("calibration/unload-cancel", {}, timeout=5.0)
+                return {"cancelled": True, "message": "已发送取消料管校准预卸载指令"}
+            try:
+                web("calibration/action", {"action": "cancel"}, timeout=5.0)
+                return {"cancelled": True, "message": "已发送取消料管校准指令"}
+            except Exception:
+                try:
+                    web("calibration/unload-cancel", {}, timeout=5.0)
+                    return {"cancelled": True, "message": "已发送取消料管校准预卸载指令"}
+                except Exception:
+                    moonraker_gcode("ACE_CALIBRATION_CANCEL")
+                    return {"cancelled": True, "message": "已发送取消料管校准指令"}
+
+        if kind == "unload_all":
+            moonraker_gcode("ACE_UNLOAD_ALL_CANCEL")
+            return {"cancelled": True, "message": "已请求在当前喷头完成后停止全部卸载"}
+
+        task_id = payload.get("task_id") or payload.get("id")
+        if isinstance(task_id, str) and task_id:
+            try:
+                res = web("material/batch/stop", {"task": task_id}, timeout=5.0)
+                accepted = bool(isinstance(res, dict) and res.get("accepted", True))
+                return {
+                    "cancelled": accepted,
+                    "message": "已请求停止料路任务" if accepted else "当前状态不可取消",
+                }
+            except Exception as exc:
+                return {"cancelled": False, "message": str(exc)}
+
+        if kind in ("insert", "eject", "recover"):
+            try:
+                moonraker_gcode("ACE_SLOT_EJECT_STOP")
+                return {"cancelled": True, "message": "已发送停止槽位操作指令"}
+            except Exception as exc:
+                return {"cancelled": False, "message": str(exc)}
+
+        # kind == "rfid"
+        try:
+            moonraker_gcode("ACE_TAG_READ_CANCEL")
+            return {"cancelled": True, "message": "已请求取消 RFID 识别"}
+        except Exception as exc:
+            return {"cancelled": False, "message": str(exc)}
+    except ValueError:
+        raise
+    except Exception as exc:
+        return {"cancelled": False, "message": str(exc)}
+
+
+def _read_text_if_exists(path, default=""):
+    p = Path(path)
+    try:
+        return p.read_text().strip() if p.exists() else default
+    except OSError:
+        return default
+
+
+def _parse_active_slot(raw_status):
+    version_items = (raw_status.get("version") or {}).get("items") or []
+    for item in version_items:
+        if isinstance(item, dict) and item.get("label") == "Active Firmware" and item.get("value"):
+            return str(item["value"]).strip()
+    cmdline = _read_text_if_exists("/proc/cmdline", "")
+    match = re.search(r"slot_suffix=_([abAB])", cmdline)
+    if match:
+        return match.group(1).upper()
+    return ""
+
+
+def _parse_uptime(raw_status):
+    mmc_items = (raw_status.get("mmc") or {}).get("items") or []
+    for item in mmc_items:
+        if isinstance(item, dict) and item.get("label") == "Uptime" and item.get("value"):
+            return str(item["value"]).strip()
+    raw_uptime = _read_text_if_exists("/proc/uptime", "")
+    if raw_uptime:
+        try:
+            seconds = int(float(raw_uptime.split()[0]))
+            days, rem = divmod(seconds, 86400)
+            hours, rem = divmod(rem, 3600)
+            minutes = rem // 60
+            return "%dd %dh %dm" % (days, hours, minutes)
+        except (ValueError, IndexError):
+            pass
+    return ""
+
+
+def _translate_status_panels(raw_status):
+    translated = {}
+    if not isinstance(raw_status, dict):
+        return translated
+    for key, section in raw_status.items():
+        if not isinstance(section, dict):
+            continue
+        source_title = str(section.get("title") or key)
+        items = []
+        for item in section.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            source_label = str(item.get("label") or "")
+            items.append({
+                "label": PAXX_STATUS_ITEM_LABELS.get(source_label, source_label),
+                "source_label": source_label,
+                "value": item.get("value", ""),
+            })
+        translated[key] = {
+            "title": PAXX_STATUS_TITLES.get(source_title, source_title),
+            "source_title": source_title,
+            "hidden": bool(section.get("hidden", False)),
+            "items": items,
+        }
+    return translated
+
+
+def system_overview():
+    available = True
+    error = ""
+    raw_status = {}
+    try:
+        upstream = paxx_request("status")
+        if not isinstance(upstream, dict):
+            raise ValueError("PAXX 状态数据格式不正确")
+        raw_status = upstream
+    except (ConnectionError, ValueError) as exc:
+        available = False
+        error = str(exc)
+
+    current_version = _read_text_if_exists("/etc/FULLVERSION", "unknown") or "unknown"
+    build_version = _read_text_if_exists("/etc/BUILD_VERSION", "")
+    try:
+        kernel = os.uname().release
+    except Exception:
+        kernel = ""
+
+    return {
+        "available": available,
+        "error": error,
+        "current_version": current_version,
+        "build_version": build_version,
+        "active_slot": _parse_active_slot(raw_status),
+        "kernel": kernel,
+        "uptime": _parse_uptime(raw_status),
+        "status": _translate_status_panels(raw_status),
+        "upgrade_status": status(),
+    }
+
+
+def system_actions():
+    upstream = paxx_request("actions")
+    if not isinstance(upstream, dict):
+        raise ValueError("PAXX 系统动作数据格式不正确")
+    categories = []
+    actions = []
+    for cat_id, group in upstream.items():
+        if not isinstance(group, dict) or not isinstance(group.get("items"), list):
+            raise ValueError("PAXX 系统动作分组格式不正确")
+        source_cat_label = str(group.get("label") or cat_id)
+        cat_label = PAXX_ACTION_CATEGORIES.get(cat_id, source_cat_label)
+        has_visible = False
+        for item in group["items"]:
+            if not isinstance(item, dict):
+                raise ValueError("PAXX 系统动作格式不正确")
+            action_id = item.get("id")
+            if not isinstance(action_id, str) or not action_id:
+                raise ValueError("PAXX 系统动作缺少标识")
+            meta = PAXX_ACTIONS_META.get(action_id, {})
+            source_label = str(item.get("label") or action_id)
+            source_desc = item.get("description") or ""
+            raw_confirm = item.get("confirm", False)
+            if isinstance(raw_confirm, str):
+                source_confirm = raw_confirm
+                confirm_text = meta.get("confirm") or translate_confirm(raw_confirm)
+            elif raw_confirm is True:
+                source_confirm = source_label
+                confirm_text = meta.get("confirm") or ("确定要执行「%s」吗？" % meta.get("label", source_label))
+            else:
+                source_confirm = ""
+                confirm_text = meta.get("confirm", "")
+            danger = bool(meta.get("danger", False))
+            requires_idle = bool(meta.get("requires_idle", danger))
+            hidden = bool(item.get("hidden", False))
+            if not hidden:
+                has_visible = True
+            actions.append({
+                "id": action_id,
+                "category": cat_id,
+                "category_label": cat_label,
+                "source_category_label": source_cat_label,
+                "label": meta.get("label", source_label),
+                "source_label": source_label,
+                "description": meta.get("description") or source_desc,
+                "source_description": source_desc,
+                "confirm": confirm_text,
+                "source_confirm": source_confirm,
+                "danger": danger,
+                "requires_idle": requires_idle,
+                "background": bool(item.get("background", False)),
+                "download_file": item.get("download_file"),
+                "help_url": item.get("help_url") or "",
+                "hidden": hidden,
+            })
+        if has_visible:
+            categories.append({"id": cat_id, "label": cat_label, "source_label": source_cat_label})
+    return {
+        "available": True,
+        "source": "paxx",
+        "categories": categories,
+        "actions": actions,
+    }
+
+
+def run_system_action(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("操作请求必须为 JSON 对象")
+    action_id = payload.get("id")
+    if not isinstance(action_id, str) or not action_id:
+        raise ValueError("缺少系统操作标识")
+    if payload.get("confirm") is not True:
+        raise ValueError("请先确认执行此系统操作")
+
+    with device_operation():
+        catalog = system_actions()
+        action = next(
+            (item for item in catalog["actions"] if item["id"] == action_id and not item["hidden"]),
+            None,
+        )
+        if action is None:
+            raise ValueError("当前固件不支持此系统操作，请刷新页面")
+        if action["requires_idle"]:
+            machine_idle()
+        path = "action/" + quote(action_id, safe="")
+        try:
+            output = paxx_request(path, {})
+        except ConnectionError:
+            return {
+                "ok": False,
+                "state": "unverified",
+                "id": action_id,
+                "message": "操作已提交但连接已中断，请等待服务恢复后刷新确认",
+                "output": "",
+            }
+        errors = [
+            line.strip()
+            for line in output.splitlines()
+            if re.match(r"\s*(?:ERROR\b|Error:|Traceback \(most recent call last\))", line)
+        ]
+        if errors:
+            return {
+                "ok": False,
+                "state": "failed",
+                "id": action_id,
+                "error": errors[-1],
+                "message": "PAXX 未能完成此系统操作",
+                "output": output,
+            }
+        if not any(line.strip().startswith("SUCCESS: Completed successfully") for line in output.splitlines()):
+            return {
+                "ok": False,
+                "state": "unverified",
+                "id": action_id,
+                "message": "PAXX 未返回完成确认，请刷新检查结果",
+                "output": output,
+            }
+        return {
+            "ok": True,
+            "state": "completed",
+            "id": action_id,
+            "message": "已完成：" + action["label"],
+            "output": output,
+            "download_file": action.get("download_file"),
+        }
 
 
 def scan_files(roots=ROOTS):
@@ -753,11 +1614,12 @@ def prepare(payload):
                 target=target,
                 file=path.name,
                 sha256=sha,
+                boot_id=boot_id(),
                 scope=dict(UPGRADE_SCOPE),
             )
             return dict(PREPARED)
         except Exception as exc:
-            set_state(state="error", error=str(exc), msg="校验失败")
+            set_state(state="error", error=str(exc), msg="校验失败", boot_id=boot_id())
             raise
 
 
@@ -845,13 +1707,40 @@ def boot_id():
 
 
 def status():
+    current_boot = boot_id()
     if (
         STATE.get("target") == "u1"
         and STATE["state"] in BUSY
         and STATE.get("boot_id")
-        and STATE["boot_id"] != boot_id()
+        and STATE["boot_id"] != current_boot
     ):
         set_state(state="verify_version", msg="打印机已重启，请核对当前版本", pct=100)
+    elif STATE.get("state") == "prepared" and (
+        STATE.get("boot_id") != current_boot or not PREPARED
+    ):
+        set_state(
+            state="idle",
+            pct=0,
+            msg="请选择本地固件",
+            error="",
+            file="",
+            sha256="",
+            target="",
+        )
+    elif (
+        STATE.get("state") == "error"
+        and STATE.get("boot_id")
+        and STATE["boot_id"] != current_boot
+    ):
+        set_state(
+            state="idle",
+            pct=0,
+            msg="请选择本地固件",
+            error="",
+            file="",
+            sha256="",
+            target="",
+        )
     return dict(
         STATE,
         current_version=Path("/etc/FULLVERSION").read_text().strip()
@@ -861,6 +1750,16 @@ def status():
 
 
 class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        if (
+            getattr(self, "command", None) == "GET"
+            and getattr(self, "path", "").split("?", 1)[0] == "/material/progress"
+            and len(args) >= 2
+            and str(args[1]) == "200"
+        ):
+            return
+        super().log_message(fmt, *args)
+
     def handle_request(self):
         try:
             length = int(self.headers.get("Content-Length", 0))
@@ -889,6 +1788,16 @@ class Handler(BaseHTTPRequestHandler):
                 result = prepare(data)
             elif self.command == "POST" and route == "/firmware/start":
                 result = start(data)
+            elif self.command == "GET" and route == "/system/overview":
+                result = system_overview()
+            elif self.command == "GET" and route == "/system/actions":
+                result = system_actions()
+            elif self.command == "POST" and route == "/system/actions":
+                result = run_system_action(data)
+            elif self.command == "GET" and route == "/material/progress":
+                result = material_progress()
+            elif self.command == "POST" and route == "/material/stop":
+                result = material_stop(data)
             elif self.command == "GET" and route == "/state":
                 result = web("state")
             elif self.command == "POST" and route == "/spoolman/sync":
