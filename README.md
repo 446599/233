@@ -1,9 +1,11 @@
-# snapfxxker-os（233 固件）
+# 233 固件
 
 面向 **Snapmaker U1 + Anycubic ACE Pro / ACE 2 Pro** 的集成固件工程。以 **PAXX 12 Extended Firmware** 为系统底座，深度整合 **MultiACE（233 定制分支）** 与 **自制 480×320 原生触屏界面（HelixScreen 233）**，支持多台 ACE 混插（含原厂 / OpenACE / `ace2k` Klipper-MCU 固件）与最多 16 槽多色供料管理。
 
-> **官网介绍页**：[https://446599.github.io/snapfxxker-os/](https://446599.github.io/snapfxxker-os/)（含实机 480×320 界面交互预览与原厂功能对比）  
-> **最新预发布固件**：`2.1.2-233-paxx8d8af0d.2`（[前往 Releases 下载](https://github.com/446599/snapfxxker-os/releases)）
+> **项目介绍与界面演示**：[233 固件](https://446599.github.io/233/)
+>
+> **正式发布**：`2.1.2-233-1902.38`（[发布说明与下载](https://github.com/446599/233/releases/tag/v2.1.2-233-1902.38)）
+>
 > **开发分支 ACE 固件刷写**：MultiACE flow.15.113 在网页里为每台 ACE 2 Pro 提供 ACE2-Open V1.2.04O 与 ace2k 0.16.0-233b 两个刷写选项。[组件、构建与使用说明](bundles/multiace-firmware-selector/README.md)。
 
 ---
@@ -49,7 +51,7 @@
 
 ## 下载、校验与升级注意事项
 
-1. 从 [GitHub Releases](https://github.com/446599/snapfxxker-os/releases) 下载对应版本的 `U1_233_*_upgrade.bin` 与 `SHA256SUMS.txt`。
+1. 从 [GitHub Releases](https://github.com/446599/233/releases) 下载对应版本的 `U1_233_*_upgrade.bin` 与 `SHA256SUMS.txt`。
 2. 刷写前务必校验 SHA-256：
    ```sh
    shasum -a 256 -c SHA256SUMS.txt

@@ -33,7 +33,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api /repos/446599/snapfxxker-os/actions/artifacts/15225956077/zip > "$RUNNER_TEMP/base-1915.zip"
+          gh api /repos/446599/233/actions/artifacts/15225956077/zip > "$RUNNER_TEMP/base-1915.zip"
       - name: Repack provider and screen installation identity and verify final image
         run: |
           sudo bash bundles/full-system-1902/build_1916.sh "$RUNNER_TEMP/base-1915.zip" output

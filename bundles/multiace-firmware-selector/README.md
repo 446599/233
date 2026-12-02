@@ -24,7 +24,7 @@
 | 输入 | 来源 |
 | --- | --- |
 | `multiace-managed-1.27b-233.20261122-flow.15.112.tar.gz` | 已发布整机镜像中的 `/usr/local/share/233-firmware/`，可从该版本的只读系统复制。 |
-| `ace2k-0.16.0-233b.bin` | [U1 2.1.2-233-paxx8d8af0d.2 发布附件](https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-paxx8d8af0d.2) |
+| `ace2k-0.16.0-233b.bin` | [U1 2.1.2-233-paxx8d8af0d.2 发布附件](https://github.com/446599/233/releases/tag/v2.1.2-233-paxx8d8af0d.2) |
 | `ace2k_flash.pyz` | [ace2k v0.16.0 官方发布附件](https://github.com/tobecwb/ace2k/releases/tag/v0.16.0) |
 
 在仓库根目录执行以下命令。示例将三个输入放在 `inputs/`。

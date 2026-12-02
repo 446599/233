@@ -30,7 +30,7 @@ jobs:
       - name: Fetch the verified 1902.16 artifact
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api /repos/446599/snapfxxker-os/actions/artifacts/15254096265/zip > "$RUNNER_TEMP/base-1916.zip"
+        run: gh api /repos/446599/233/actions/artifacts/15254096265/zip > "$RUNNER_TEMP/base-1916.zip"
       - name: Build and read back the complete upgrade image
         run: |
           sudo bash bundles/full-system-1902/build_1916.sh "$RUNNER_TEMP/base-1916.zip" output 1917

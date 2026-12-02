@@ -25,7 +25,7 @@ import ace2k_flasher
 
 CUSTOM_FW_DIR = Path(__file__).resolve().parent / "custom_fw"
 CUSTOM_FW_SOURCE_URL = (
-    "https://github.com/446599/snapfxxker-os/blob/"
+    "https://github.com/446599/233/blob/"
     "experiment/ace2k-empty-spool-rotation/bundles/ace2k-empty-rotation-experiment/continuous-rotation.patch"
 )
 

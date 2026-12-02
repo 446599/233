@@ -108,7 +108,7 @@ jobs:
       - name: Fetch exact released base firmware
         run: |
           mkdir -p inputs
-          curl --fail --location --retry 2 --max-time 300 https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-paxx8d8af0d.2/U1_233_2.1.2-233-paxx8d8af0d.2_upgrade.bin -o inputs/base.bin
+          curl --fail --location --retry 2 --max-time 300 https://github.com/446599/233/releases/download/v2.1.2-233-paxx8d8af0d.2/U1_233_2.1.2-233-paxx8d8af0d.2_upgrade.bin -o inputs/base.bin
           echo '0d7b4039696a0a3b98df093b58a333fb0de5b5372ab665bf4d6a9d3165b942bf  inputs/base.bin' | sha256sum -c -
       - name: Compose and read back complete upgrade image
         run: |

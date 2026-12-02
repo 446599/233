@@ -46,7 +46,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api /repos/446599/snapfxxker-os/actions/artifacts/15224085696/zip > "$RUNNER_TEMP/base-1914.zip"
+          gh api /repos/446599/233/actions/artifacts/15224085696/zip > "$RUNNER_TEMP/base-1914.zip"
       - name: Verify base, install the web console and read back the upgrade
         run: |
           sudo bash bundles/full-system-1902/build_1915.sh "$RUNNER_TEMP/base-1914.zip" output

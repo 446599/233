@@ -265,7 +265,7 @@ class Printer:
                         "filename": "ace2k-0.17.0-r2.bin", "size": 54321,
                         "sha256": "abc123", "available_locally": True,
                         "download_url": "/multiace/api/acefw/custom/ace2k-0.17.0-r2.bin",
-                        "source_url": "https://github.com/446599/snapfxxker-os",
+                        "source_url": "https://github.com/446599/233",
                         "hardware_target": "标准 ACE2K 硬件", "summary": "空槽持续旋转",
                         "differences": ["支持空入口持续旋转烘干"],
                     }],
