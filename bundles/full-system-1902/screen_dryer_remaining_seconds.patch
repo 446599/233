@@ -1,0 +1,23 @@
+--- a/src/printer/ace_slot_parse.cpp
++++ b/src/printer/ace_slot_parse.cpp
+@@ -185,7 +185,8 @@
+         d.duration_min = (*dryer)["duration"].get<int>();
+     }
+     if (dryer->contains("remain_time") && (*dryer)["remain_time"].is_number()) {
+-        d.remaining_min = (*dryer)["remain_time"].get<int>();
++        // MultiACE reports remain_time in seconds; the UI uses minutes.
++        d.remaining_min = (*dryer)["remain_time"].get<int>() / 60;
+     }
+ 
+     // REST-bridge spelling: {active, current_temp, remaining_minutes,
+--- a/tests/unit/test_ams_backend_ace.cpp
++++ b/tests/unit/test_ams_backend_ace.cpp
+@@ -126,7 +126,7 @@
+              {"status", "drying"},
+              {"target_temp", 55},
+              {"duration", 240},
+-             {"remain_time", 180},
++             {"remain_time", 10800}, // seconds: 180 minutes
+          }},
+         {"slots", json::array({
+                       json{{"index", 0},

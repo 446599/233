@@ -1,0 +1,23 @@
+--- a/src/ui/filament/ui_material_workspace.cpp
++++ b/src/ui/filament/ui_material_workspace.cpp
+@@ -1602,10 +1602,19 @@
+                     auto_values_.set_string(
+                         i, found != cfg.end() && found->is_number() ? found->dump() : "");
+                 }
++                const auto dryer = unit.find("dryer");
++                const bool have_dryer = dryer != unit.end() && dryer->is_object();
++                const auto dryer_status = have_dryer ? safe_string(*dryer, "status") : std::string();
++                const auto dryer_state = have_dryer ? safe_string(*dryer, "state") : std::string();
++                const bool drying = safe_bool(unit, "auto_dry_running") ||
++                                    (dryer_status != "" && dryer_status != "stop" &&
++                                     dryer_status != "idle");
++                const char* actual_state = drying ? lv_tr("Drying") :
++                    dryer_state == "cooldown" ? lv_tr("Cooling") : lv_tr("Standby");
+                 lv_subject_copy_string(
+                     &status_, fmt::format("ACE {} · {} · {}", ace_index_ + 1,
+                                           safe_bool(cfg, "enabled") ? lv_tr("Enabled") : lv_tr("Disabled"),
+-                                          safe_bool(unit, "auto_dry_running") ? lv_tr("Drying") : lv_tr("Standby"))
++                                          actual_state)
+                                   .c_str());
+                 return;
+             }
