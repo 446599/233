@@ -507,7 +507,8 @@
       border-bottom: none;
       aspect-ratio: 480 / 320;
       width: 100%;
-      object-fit: cover;
+      height: auto;
+      object-fit: contain;
     }
     .shot-body {
       padding: 13px 14px 15px;
@@ -521,6 +522,31 @@
       font-size: 12.5px;
       color: var(--ink-muted);
       line-height: 1.5;
+    }
+
+    #gallery { scroll-margin-top: 72px; }
+    .simulator-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .gallery-language {
+      display: inline-block;
+      margin-top: 10px;
+      color: var(--terra);
+      font-weight: 700;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    .gallery-language:focus-visible,
+    .shot-card:focus-visible {
+      outline: 2px solid var(--terra);
+      outline-offset: 3px;
+    }
+    .gallery-hardware-heading {
+      margin: 36px 0 16px;
+    }
+    .gallery-hardware-heading h3 {
+      margin: 0 0 4px;
+      font-size: 22px;
     }
 
     /* Ecosystem cards */
@@ -709,14 +735,101 @@
     }
   </style>
 </head><body>
-<header class="topbar"><div class="wrap topbar-inner"><a class="brand" href="#top"><span class="brand-mark">233</span><span>snapfxxker-os</span><small>U1 · PAXX</small></a><nav class="nav" aria-label="Main navigation"><a href="#ease">Features</a><a href="#screens">Screen</a><a href="#gallery">Gallery</a><a href="#compare">Compare</a><a href="#download">Download</a></nav><div class="nav-actions"><a class="btn btn-ghost" href="index.html" lang="zh-CN" hreflang="zh-CN">中文</a><a class="btn btn-ghost" href="https://github.com/446599/snapfxxker-os">GitHub</a><a class="btn btn-primary" href="#download">Get 1902.28</a></div></div></header>
-<main id="top"><section class="hero"><div class="wrap hero-grid"><div><div class="eyebrow"><span class="eyebrow-dot"></span> 1902.28 PRERELEASE · PAXX + MULTIACE 1.94 + 233 SCREEN</div><h1>Multi-material control<br><span class="gradient-text">within reach.</span></h1><p class="hero-desc"><strong>snapfxxker-os</strong> brings MultiACE and a 480 × 320 touchscreen interface to the Snapmaker U1. Manage compatible ACE units and filament paths on screen or through the web console.</p><div class="hero-cta"><a class="btn btn-primary btn-lg" href="https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.28">Download prerelease</a><a class="btn btn-ghost btn-lg" href="#ease">Explore features</a></div><div class="hero-stats"><div class="stat"><strong>4 × 4</strong><span>ACE units and slots</span></div><div class="stat"><strong>1.94</strong><span>MultiACE base</span></div><div class="stat"><strong>480 × 320</strong><span>Touchscreen</span></div><div class="stat"><strong>Web</strong><span>Print management</span></div></div></div>
-<div id="screens" class="bezel-card"><div class="bezel-shell"><div class="bezel-bar"><span class="bezel-led">SNAPMAKER U1 · 480 × 320 SCREENSHOTS</span><span>Device captures in Chinese</span></div><div class="screen-viewport"><img id="en-screen" src="assets/screen-home.png" alt="233 Screen home, device screenshot in Chinese"></div></div><div class="screen-tabs" aria-label="Screen capture selection"><button class="screen-tab active" type="button" data-image="assets/screen-home.png" data-caption="Home: temperatures and material status.">Home</button><button class="screen-tab" type="button" data-image="assets/screen-materials-ace.png" data-caption="Materials: view lanes by ACE unit.">By ACE</button><button class="screen-tab" type="button" data-image="assets/screen-materials-head.png" data-caption="Materials: view lanes by toolhead.">By toolhead</button><button class="screen-tab" type="button" data-image="assets/screen-color-picker.png" data-caption="Choose filament colors.">Color</button><button class="screen-tab" type="button" data-image="assets/screen-control-overview.png" data-caption="Temperature and motion controls.">Controls</button></div><div class="screen-caption" id="en-caption">Home: temperatures and material status.</div></div></div></section>
-<section id="ease"><div class="wrap"><div class="section-head"><span class="section-kicker">1902.28 FEATURES</span><h2>Material management, on the screen and web.</h2><p class="section-sub">Combines upstream MultiACE 1.94 with 233 touchscreen and ACE2K adaptations.</p></div><div class="pillars"><article class="pillar"><div class="pillar-icon">⇄</div><div><h3>Confirmed filament paths</h3><p>Record confirmed ACE2K parking positions. Unload from the toolhead to return filament, or explicitly exit ACE to eject it from the entrance. Optional tube measurement and background swaps depend on your configuration.</p></div></article><article class="pillar"><div class="pillar-icon">▦</div><div><h3>Touchscreen material tasks</h3><p>View slots by ACE or toolhead, select multiple slots, reopen active batch progress, and highlight the loaded slot.</p></div></article><article class="pillar"><div class="pillar-icon">◉</div><div><h3>Material information</h3><p>Read compatible RFID tags and manage material and color on the device. Supported features depend on the ACE firmware and configuration.</p></div></article><article class="pillar"><div class="pillar-icon">▣</div><div><h3>Print from the web</h3><p>View print details, model previews, camera and screen feeds. Select an object in the preview to skip it.</p></div></article></div></div></section>
+<header class="topbar"><div class="wrap topbar-inner"><a class="brand" href="#top"><span class="brand-mark">233</span><span>snapfxxker-os</span><small>U1 · PAXX</small></a><nav class="nav" aria-label="Main navigation"><a href="#ease">Features</a><a href="#screens">Screen</a><a href="#gallery">Gallery</a><a href="#compare">Compare</a><a href="#download">Download</a></nav><div class="nav-actions"><a class="btn btn-ghost" href="index.html" lang="zh-CN" hreflang="zh-CN">中文</a><a class="btn btn-ghost" href="https://github.com/446599/snapfxxker-os">GitHub</a><a class="btn btn-primary" href="#download">Get 1902.38</a></div></div></header>
+<main id="top"><section class="hero"><div class="wrap hero-grid"><div><div class="eyebrow"><span class="eyebrow-dot"></span> 1902.38 RELEASE · PAXX + MULTIACE 1.94 + 233 SCREEN</div><h1>Multi-material control<br><span class="gradient-text">within reach.</span></h1><p class="hero-desc"><strong>snapfxxker-os</strong> brings MultiACE and a 480 × 320 touchscreen interface to the Snapmaker U1. Manage compatible ACE units and filament paths on screen or through the web console.</p><div class="hero-cta"><a class="btn btn-primary btn-lg" href="https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.38">Download 1902.38</a><a class="btn btn-ghost btn-lg" href="#gallery">See screen captures</a></div><div class="hero-stats"><div class="stat"><strong>4 × 4</strong><span>ACE units and slots</span></div><div class="stat"><strong>1.94</strong><span>MultiACE base</span></div><div class="stat"><strong>480 × 320</strong><span>Touchscreen</span></div><div class="stat"><strong>Web</strong><span>Print management</span></div></div></div>
+      <div id="screens" class="bezel-card">
+        <div class="bezel-shell">
+          <div class="bezel-bar"><span class="bezel-led">SNAPMAKER U1 · 480 × 320</span><span>Simulator captures</span></div>
+          <div class="screen-viewport">
+            <img id="en-screen" src="assets/screen-gallery/en-home.png" alt="233 Screen home · simulator capture" width="480" height="320" />
+          </div>
+        </div>
+        <div class="screen-tabs" aria-label="Select a simulator capture">
+          <button class="screen-tab active" type="button" data-image="assets/screen-gallery/en-home.png" data-title="Home" data-caption="See toolhead filament, temperatures and print shortcuts.">Home</button>
+          <button class="screen-tab" type="button" data-image="assets/screen-gallery/en-materials.png" data-title="Filament management" data-caption="Select an ACE 2 slot to see its material, color and assigned toolhead.">Filament management</button>
+          <button class="screen-tab" type="button" data-image="assets/screen-gallery/en-dryer.png" data-title="ACE drying" data-caption="Find drying temperature, duration and empty-slot rotation settings.">ACE drying</button>
+          <button class="screen-tab" type="button" data-image="assets/screen-gallery/en-settings.png" data-title="Settings" data-caption="Find advanced, calibration, network, display and system settings.">Settings</button>
+          <button class="screen-tab" type="button" data-image="assets/screen-gallery/en-controls.png" data-title="Fans and chamber air" data-caption="Set the model, bed, exhaust and recirculation fans, then choose an airflow mode.">Fans and chamber air</button>
+          <button class="screen-tab" type="button" data-image="assets/screen-gallery/en-print.png" data-title="Print progress" data-caption="See the model preview, percent complete and time remaining. Pause or stop the job.">Print progress</button>
+        </div>
+        <div class="screen-caption" id="en-caption">See toolhead filament, temperatures and print shortcuts.</div>
+      </div>
+    </div>
+  </section>
+<section id="ease"><div class="wrap"><div class="section-head"><span class="section-kicker">1902.38 FEATURES</span><h2>Material management, on the screen and web.</h2><p class="section-sub">Combines upstream MultiACE 1.94 with 233 touchscreen and ACE2K adaptations.</p></div><div class="pillars"><article class="pillar"><div class="pillar-icon">⇄</div><div><h3>Confirmed filament paths</h3><p>Record confirmed ACE2K parking positions. Unload from the toolhead to return filament, or explicitly exit ACE to eject it from the entrance. Optional tube measurement and background swaps depend on your configuration.</p></div></article><article class="pillar"><div class="pillar-icon">▦</div><div><h3>Touchscreen material tasks</h3><p>View slots by ACE or toolhead, select multiple slots, reopen active batch progress, and highlight the loaded slot.</p></div></article><article class="pillar"><div class="pillar-icon">◉</div><div><h3>Material information</h3><p>Read compatible RFID tags and manage material and color on the device. Supported features depend on the ACE firmware and configuration.</p></div></article><article class="pillar"><div class="pillar-icon">▣</div><div><h3>Print from the web</h3><p>View print details, model previews, camera and screen feeds. Select an object in the preview to skip it.</p></div></article></div></div></section>
 <section id="compare"><div class="wrap"><div class="section-head"><span class="section-kicker">STOCK U1 AND 233</span><h2>What does 233 add?</h2><p class="section-sub">A comparison of common workflows. Actual capabilities depend on hardware, firmware and configuration.</p></div><div class="table-card"><div class="table-scroll"><table><thead><tr><th>Feature</th><th>Stock U1</th><th class="col-new">233 firmware</th><th>Purpose</th></tr></thead><tbody><tr><td>Material units</td><td class="col-stock">Stock U1 spool holders and feeders</td><td class="col-new">MultiACE support for up to four compatible ACE units and 16 slots</td><td>Expanded material selection</td></tr><tr><td>Touchscreen</td><td class="col-stock">Stock material and print controls</td><td class="col-new">View by ACE or toolhead, batch tasks and source-aware unload</td><td>Manage paths on the device</td></tr><tr><td>RFID and drying</td><td class="col-stock">Stock compatible hardware</td><td class="col-new">Compatible tag reading and ACE drying controls</td><td>Manage supported material units</td></tr><tr><td>Web controls</td><td class="col-stock">Snapmaker App and Orca</td><td class="col-new">Unified print details, preview, camera and screen feeds</td><td>Monitor and control on the local network</td></tr></tbody></table></div></div></div></section>
-<section id="gallery"><div class="wrap"><div class="section-head"><span class="section-kicker">DEVICE SCREENSHOTS</span><h2>A closer look at the screen.</h2><p class="section-sub">These captures show the device interface in Chinese. Select an image to view it full size.</p></div><div class="gallery-grid"><a class="shot-card" href="assets/screen-home.png"><div class="shot-thumb"><img src="assets/screen-home.png" alt="Home, screenshot in Chinese" loading="lazy"></div><div class="shot-body"><h3>Home</h3><p>Temperatures and active material colors.</p></div></a><a class="shot-card" href="assets/screen-materials-ace.png"><div class="shot-thumb"><img src="assets/screen-materials-ace.png" alt="Materials by ACE, screenshot in Chinese" loading="lazy"></div><div class="shot-body"><h3>Materials by ACE</h3><p>Switch between units and view lanes.</p></div></a><a class="shot-card" href="assets/screen-materials-head.png"><div class="shot-thumb"><img src="assets/screen-materials-head.png" alt="Materials by toolhead, screenshot in Chinese" loading="lazy"></div><div class="shot-body"><h3>Materials by toolhead</h3><p>See the lanes associated with each toolhead.</p></div></a><a class="shot-card" href="assets/screen-slot-menu.png"><div class="shot-thumb"><img src="assets/screen-slot-menu.png" alt="Slot actions, screenshot in Chinese" loading="lazy"></div><div class="shot-body"><h3>Slot actions</h3><p>Access RFID identification and editing.</p></div></a><a class="shot-card" href="assets/screen-color-picker.png"><div class="shot-thumb"><img src="assets/screen-color-picker.png" alt="Color picker, screenshot in Chinese" loading="lazy"></div><div class="shot-body"><h3>Color picker</h3><p>Choose a filament color.</p></div></a><a class="shot-card" href="assets/screen-control-overview.png"><div class="shot-thumb"><img src="assets/screen-control-overview.png" alt="Controls, screenshot in Chinese" loading="lazy"></div><div class="shot-body"><h3>Controls</h3><p>Temperatures and printer controls.</p></div></a><a class="shot-card" href="assets/screen-control-motion.png"><div class="shot-thumb"><img src="assets/screen-control-motion.png" alt="Motion, screenshot in Chinese" loading="lazy"></div><div class="shot-body"><h3>Motion</h3><p>Jog and home controls.</p></div></a><a class="shot-card" href="assets/screen-display-settings.png"><div class="shot-thumb"><img src="assets/screen-display-settings.png" alt="Display settings, screenshot in Chinese" loading="lazy"></div><div class="shot-body"><h3>Display settings</h3><p>Brightness, rotation and sleep settings.</p></div></a></div></div></section>
-<section id="ecosystem"><div class="wrap"><div class="section-head"><span class="section-kicker">SOURCES &amp; VALIDATION</span><h2>Open-source foundations.</h2><p class="section-sub">Built from upstream projects and the 233 integration.</p></div><div class="eco-grid"><div class="eco-card"><h3>Upstream</h3><ul class="eco-list"><li><a href="https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware">PAXX Extended Firmware</a></li><li><a href="https://github.com/decay71/multiACE">MultiACE</a> 1.94</li><li><a href="https://github.com/prestonbrown/helixscreen">HelixScreen</a> and <a href="https://github.com/tobecwb/ace2k">ACE2K</a></li></ul></div><div class="eco-card"><h3>Validation</h3><p>Cloud contract tests, image build and readback passed. This version booted on one U1 with four ACE units online.</p><p>Some load, unload and swap paths were tested. A full 16-slot hardware regression remains outstanding.</p></div><div class="eco-card"><h3>Before upgrading</h3><p>Back up configuration and calibration, confirm the printer is idle, and check the release notes. A system upgrade does not automatically flash ACE MCU firmware.</p><p>Some bootloaders require 1,000,000 baud; the default web flasher may not connect.</p></div></div></div></section>
-<section id="download"><div class="wrap"><div class="download-box"><div><span class="section-kicker" style="color:#F59E2D">Latest prerelease · 2.1.2-233-1902.28</span><h2>Get the firmware</h2><p class="section-sub">Verify the SHA-256 before installing.</p><div class="sha-bar"><span>SHA-256: ee633488904d724f8f9f13aeebf808b6b1e9366eee97f550a2c1bdd6dca7f79f</span></div></div><div class="download-links"><a class="dl-item" href="https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.28/U1_233_2.1.2-233-1902.28_upgrade.bin"><div><strong>U1 upgrade image</strong><small>PAXX + MultiACE 1.94 + 233 Screen · about 289 MiB</small></div><span class="dl-arrow">↓</span></a><a class="dl-item" href="https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.28/SHA256SUMS.txt"><div><strong>SHA-256 checksums</strong><small>Firmware and provenance files</small></div><span class="dl-arrow">↓</span></a><a class="dl-item" href="https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.28"><div><strong>Release notes</strong><small>Sources, changes and limitations</small></div><span class="dl-arrow">→</span></a></div></div></div></section>
+<section id="gallery">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Explore 233 Screen</h2>
+          <p class="section-sub">These 480 × 320 simulator captures use the 1902.37 screen source shipped with 1902.38. Print and filament data are simulated. Select an image to view it full size.</p>
+          <a class="gallery-language" href="index.html#gallery" lang="zh-CN" hreflang="zh-CN">查看中文截图</a>
+        </div>
+        <div class="gallery-grid simulator-grid">
+          <a class="shot-card" href="assets/screen-gallery/en-home.png">
+            <div class="shot-thumb"><img src="assets/screen-gallery/en-home.png" alt="Home · simulator capture" width="480" height="320" loading="lazy" decoding="async" /></div>
+            <div class="shot-body">
+              <h3>Home</h3>
+              <p>See toolhead filament, temperatures and print shortcuts.</p>
+            </div>
+          </a>
+          <a class="shot-card" href="assets/screen-gallery/en-materials.png">
+            <div class="shot-thumb"><img src="assets/screen-gallery/en-materials.png" alt="Filament management · simulator capture" width="480" height="320" loading="lazy" decoding="async" /></div>
+            <div class="shot-body">
+              <h3>Filament management</h3>
+              <p>Select an ACE 2 slot to see its material, color and assigned toolhead.</p>
+            </div>
+          </a>
+          <a class="shot-card" href="assets/screen-gallery/en-dryer.png">
+            <div class="shot-thumb"><img src="assets/screen-gallery/en-dryer.png" alt="ACE drying · simulator capture" width="480" height="320" loading="lazy" decoding="async" /></div>
+            <div class="shot-body">
+              <h3>ACE drying</h3>
+              <p>Find drying temperature, duration and empty-slot rotation settings.</p>
+            </div>
+          </a>
+          <a class="shot-card" href="assets/screen-gallery/en-settings.png">
+            <div class="shot-thumb"><img src="assets/screen-gallery/en-settings.png" alt="Settings · simulator capture" width="480" height="320" loading="lazy" decoding="async" /></div>
+            <div class="shot-body">
+              <h3>Settings</h3>
+              <p>Find advanced, calibration, network, display and system settings.</p>
+            </div>
+          </a>
+          <a class="shot-card" href="assets/screen-gallery/en-controls.png">
+            <div class="shot-thumb"><img src="assets/screen-gallery/en-controls.png" alt="Fans and chamber air · simulator capture" width="480" height="320" loading="lazy" decoding="async" /></div>
+            <div class="shot-body">
+              <h3>Fans and chamber air</h3>
+              <p>Set the model, bed, exhaust and recirculation fans, then choose an airflow mode.</p>
+            </div>
+          </a>
+          <a class="shot-card" href="assets/screen-gallery/en-print.png">
+            <div class="shot-thumb"><img src="assets/screen-gallery/en-print.png" alt="Print progress · simulator capture" width="480" height="320" loading="lazy" decoding="async" /></div>
+            <div class="shot-body">
+              <h3>Print progress</h3>
+              <p>See the model preview, percent complete and time remaining. Pause or stop the job.</p>
+            </div>
+          </a>
+          <a class="shot-card" href="assets/screen-gallery/en-swap.png">
+            <div class="shot-thumb"><img src="assets/screen-gallery/en-swap.png" alt="Toolhead filament change · simulator capture" width="480" height="320" loading="lazy" decoding="async" /></div>
+            <div class="shot-body">
+              <h3>Toolhead filament change</h3>
+              <p>Confirm the current and new slots before parking the old filament and loading the new one.</p>
+            </div>
+          </a>
+          <a class="shot-card" href="assets/screen-gallery/en-language.png">
+            <div class="shot-thumb"><img src="assets/screen-gallery/en-language.png" alt="Language and time · simulator capture" width="480" height="320" loading="lazy" decoding="async" /></div>
+            <div class="shot-body">
+              <h3>Language and time</h3>
+              <p>Switch between Chinese and English, and set your time zone and clock format.</p>
+            </div>
+          </a>
+        </div>
+        <div class="gallery-hardware-heading">
+          <h3>More screens from the printer</h3>
+          <p class="section-sub">Earlier captures from the printer itself, shown in Chinese. Select an image to view it full size.</p>
+        </div>
+        <div class="gallery-grid"><a class="shot-card" href="assets/screen-home.png"><div class="shot-thumb"><img src="assets/screen-home.png" alt="Home, screenshot in Chinese" loading="lazy"></div><div class="shot-body"><h3>Home</h3><p>Temperatures and active material colors.</p></div></a><a class="shot-card" href="assets/screen-materials-ace.png"><div class="shot-thumb"><img src="assets/screen-materials-ace.png" alt="Materials by ACE, screenshot in Chinese" loading="lazy"></div><div class="shot-body"><h3>Materials by ACE</h3><p>Switch between units and view lanes.</p></div></a><a class="shot-card" href="assets/screen-materials-head.png"><div class="shot-thumb"><img src="assets/screen-materials-head.png" alt="Materials by toolhead, screenshot in Chinese" loading="lazy"></div><div class="shot-body"><h3>Materials by toolhead</h3><p>See the lanes associated with each toolhead.</p></div></a><a class="shot-card" href="assets/screen-slot-menu.png"><div class="shot-thumb"><img src="assets/screen-slot-menu.png" alt="Slot actions, screenshot in Chinese" loading="lazy"></div><div class="shot-body"><h3>Slot actions</h3><p>Access RFID identification and editing.</p></div></a><a class="shot-card" href="assets/screen-color-picker.png"><div class="shot-thumb"><img src="assets/screen-color-picker.png" alt="Color picker, screenshot in Chinese" loading="lazy"></div><div class="shot-body"><h3>Color picker</h3><p>Choose a filament color.</p></div></a><a class="shot-card" href="assets/screen-control-overview.png"><div class="shot-thumb"><img src="assets/screen-control-overview.png" alt="Controls, screenshot in Chinese" loading="lazy"></div><div class="shot-body"><h3>Controls</h3><p>Temperatures and printer controls.</p></div></a><a class="shot-card" href="assets/screen-control-motion.png"><div class="shot-thumb"><img src="assets/screen-control-motion.png" alt="Motion, screenshot in Chinese" loading="lazy"></div><div class="shot-body"><h3>Motion</h3><p>Jog and home controls.</p></div></a><a class="shot-card" href="assets/screen-display-settings.png"><div class="shot-thumb"><img src="assets/screen-display-settings.png" alt="Display settings, screenshot in Chinese" loading="lazy"></div><div class="shot-body"><h3>Display settings</h3><p>Brightness, rotation and sleep settings.</p></div></a></div></div></section>
+<section id="ecosystem"><div class="wrap"><div class="section-head"><span class="section-kicker">SOURCES &amp; VALIDATION</span><h2>Open-source foundations.</h2><p class="section-sub">Built from upstream projects and the 233 integration.</p></div><div class="eco-grid"><div class="eco-card"><h3>Upstream</h3><ul class="eco-list"><li><a href="https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware">PAXX Extended Firmware</a></li><li><a href="https://github.com/decay71/multiACE">MultiACE</a> 1.94</li><li><a href="https://github.com/prestonbrown/helixscreen">HelixScreen</a> and <a href="https://github.com/tobecwb/ace2k">ACE2K</a></li></ul></div><div class="eco-card"><h3>Validation</h3><p>The release image passed system tests and full-image readback.</p><p>The features shown here were tested on physical hardware during development. Stability over extended use and across different configurations remains to be verified.</p></div><div class="eco-card"><h3>Before upgrading</h3><p>Back up configuration and calibration, confirm the printer is idle, and check the release notes. A system upgrade does not automatically flash ACE MCU firmware.</p><p>Some bootloaders require 1,000,000 baud; the default web flasher may not connect.</p></div></div></div></section>
+<section id="download"><div class="wrap"><div class="download-box"><div><span class="section-kicker" style="color:#F59E2D">Latest release · 2.1.2-233-1902.38</span><h2>Get the firmware</h2><p class="section-sub">Verify the SHA-256 before installing.</p><div class="sha-bar"><span>SHA-256: 70d66da81d1681fd17ff8ca8d9378a4f6393f82be640189341e264a4f0152839</span></div></div><div class="download-links"><a class="dl-item" href="https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.38/U1_233_2.1.2-233-1902.38_upgrade.bin"><div><strong>U1 upgrade image</strong><small>PAXX + MultiACE 1.94 + 233 Screen · about 290 MiB</small></div><span class="dl-arrow">↓</span></a><a class="dl-item" href="https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.38/SHA256SUMS.txt"><div><strong>SHA-256 checksums</strong><small>Firmware and provenance files</small></div><span class="dl-arrow">↓</span></a><a class="dl-item" href="https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.38"><div><strong>Release notes</strong><small>Sources, changes and limitations</small></div><span class="dl-arrow">→</span></a></div></div></div></section>
 </main><footer><div class="wrap footer-inner"><div><strong>snapfxxker-os</strong> · Community firmware for Snapmaker U1.</div><div class="footer-links"><a href="https://github.com/446599/snapfxxker-os">GitHub</a><a href="https://github.com/446599/snapfxxker-os/releases">Releases</a></div></div></footer>
-<script>document.querySelectorAll('.screen-tab').forEach(tab => tab.addEventListener('click', () => { document.querySelectorAll('.screen-tab').forEach(t => t.classList.remove('active')); tab.classList.add('active'); const img=document.getElementById('en-screen'); img.src=tab.dataset.image; img.alt=tab.dataset.caption+' Device screenshot in Chinese.'; document.getElementById('en-caption').textContent=tab.dataset.caption; }));</script>
+<script>document.querySelectorAll('.screen-tab').forEach(tab => tab.addEventListener('click', () => { document.querySelectorAll('.screen-tab').forEach(t => t.classList.remove('active')); tab.classList.add('active'); const img=document.getElementById('en-screen'); img.src=tab.dataset.image; img.alt=tab.dataset.title + ' · simulator capture'; document.getElementById('en-caption').textContent=tab.dataset.caption; }));</script>
 </body></html>
