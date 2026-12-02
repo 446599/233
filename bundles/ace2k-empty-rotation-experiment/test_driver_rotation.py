@@ -20,7 +20,7 @@ class DriverRotationTest(unittest.TestCase):
         self.link = driver.Ace2kLink(types.SimpleNamespace(is_open=True), clock=lambda: 1.)
         self.link.dictionary = Mock()
         self.link.dictionary.has.return_value = True
-        self.link.dictionary.constant.return_value = 1
+        self.link.dictionary.constant.side_effect = lambda name, *args: int(name == 'ACE2K_FEED_DRY_ROTATE')
         self.link._dryer_state = Mock(return_value=2)
         self.link._in_use = 0
         self.link._native_exit = Mock()
@@ -36,6 +36,7 @@ class DriverRotationTest(unittest.TestCase):
         return {k: kw[k] for k in ('lane', 'seq', 'token_hi', 'token_lo')} | {'accepted': 1, 'stopped': 1}
 
     def test_unsupported_mcu_never_receives_command(self):
+        self.link.dictionary.constant.side_effect = None
         self.link.dictionary.constant.return_value = 0
         self.link._call = Mock()
         self.assertNotEqual(self.link._dry_rotation_request('dry_rotate_start', self.params, 1)['code'], 0)
@@ -135,6 +136,37 @@ class DriverRotationTest(unittest.TestCase):
         self.link._call = Mock()
         self.link._dry_rotation_tick()
         self.link._call.assert_not_called()
+
+    def test_continuous_rotation_renews_without_stopping_and_stops_when_disabled(self):
+        now = [1.0]
+        self.link._now = lambda: now[0]
+        self.link.dictionary.constant.side_effect = lambda name, *args: int(name in (
+            'ACE2K_FEED_DRY_ROTATE', 'ACE2K_FEED_DRY_ROTATE_RENEW'))
+        self.link._evidence_sensors = (1., 0xE)  # only slot 1 is empty
+        def answer(command, response, **kw):
+            return self.answer(command, response, **kw) | {'renewed': 1}
+        self.link._call = Mock(side_effect=answer)
+        self.link._dry_rotation_enabled = True
+        self.link._dry_rotation_tick()
+        start = self.link._call.call_args
+        self.assertEqual(start.args[0], 'ace2k_dry_rotate_start')
+        self.assertEqual(start.kwargs['length_um'], 100000)
+        now[0] += 2.1
+        self.link._dry_rotation_tick()
+        self.assertEqual(self.link._call.call_args.args[0], 'ace2k_dry_rotate_renew')
+        self.assertIn(0, self.link._dry_rotations)
+        self.link._dry_rotation_enabled = False
+        self.link._dry_rotation_tick()
+        self.assertEqual(self.link._call.call_args.args[0], 'ace2k_dry_rotate_stop')
+        self.assertFalse(self.link._dry_rotations)
+
+    def test_continuous_rotation_starts_all_empty_lanes(self):
+        self.link.dictionary.constant.side_effect = lambda name, *args: int(name in (
+            'ACE2K_FEED_DRY_ROTATE', 'ACE2K_FEED_DRY_ROTATE_RENEW'))
+        self.link._call = Mock(side_effect=self.answer)
+        self.link._dry_rotation_enabled = True
+        self.link._dry_rotation_tick()
+        self.assertEqual(set(self.link._dry_rotations), {0, 1, 2, 3})
 
 
 if __name__ == '__main__':

@@ -372,6 +372,7 @@ DRYER_METHODS = ('drying', 'drying_stop')
 DRY_ROTATION_METHODS = ('dry_rotate_start', 'dry_rotate_stop', 'dry_rotate_config')
 DRY_ROTATION_INTERVAL_S = 240.0
 DRY_ROTATION_SETTLE_S = 2.0
+DRY_ROTATION_RENEW_S = 2.0
 # The firmware's own load parameters, re-sent with auto_load off. The read
 # with motion runs at the load speed (ace2k's own default 60 mm/s).
 LOAD_PARK_UM = 300000
@@ -1675,7 +1676,8 @@ class Ace2kLink(object):
             command, response = 'ace2k_dry_rotate_start', 'ace2k_dry_rotate_start_response'
         args = {'lane': lane, 'seq': attempt['seq'], 'token_hi': hi, 'token_lo': lo}
         if method == 'dry_rotate_start':
-            args.update(length_um=5000, speed_um_s=9000)
+            continuous = d.constant('ACE2K_FEED_DRY_ROTATE_RENEW', 0) == 1 and d.has('ace2k_dry_rotate_renew')
+            args.update(length_um=100000 if continuous else 5000, speed_um_s=9000)
         ans = self._call(command, response, **args)
         if not isinstance(ans, dict) or any(ans.get(k) != v for k, v in
                 (('lane', lane), ('seq', attempt['seq']), ('token_hi', hi), ('token_lo', lo))):
@@ -1698,7 +1700,7 @@ class Ace2kLink(object):
             return {'id': rid, 'code': FAILED, 'msg': str(exc), 'result': {}}
 
     def _dry_rotation_tick(self):
-        """One short, bounded empty-inlet turn per lane every four minutes."""
+        """Keep supported empty lanes turning while drying; old MCUs use short turns."""
         now = self._now()
         dryer_state = self._dryer_state()
         if self._dry_rotation_stop_requested and dryer_state is not None:
@@ -1709,17 +1711,33 @@ class Ace2kLink(object):
                 self._dry_rotation_stop_seen_off = False
         enabled = (self._dry_rotation_enabled and not self._dry_rotation_stop_requested
                    and dryer_state in DRYER_RUNNING)
+        d = self.dictionary
+        continuous = bool(d and d.constant('ACE2K_FEED_DRY_ROTATE_RENEW', 0) == 1
+                          and d.has('ace2k_dry_rotate_renew'))
         # A stop is token-scoped: it cannot cancel a later normal feed, even
         # if the latter preempted this rotation after the last state report.
         for lane, attempt in list(self._dry_rotations.items()):
-            if enabled and now - attempt['started'] < DRY_ROTATION_SETTLE_S:
+            if enabled and continuous:
+                if now - attempt.get('renewed', attempt['started']) < DRY_ROTATION_RENEW_S:
+                    continue
+                hi, lo = attempt['token']
+                args = {'lane': lane, 'seq': attempt['seq'], 'token_hi': hi, 'token_lo': lo}
+                ans = self._call('ace2k_dry_rotate_renew', 'ace2k_dry_rotate_renew_response', **args)
+                if not isinstance(ans, dict) or any(ans.get(k) != v for k, v in args.items()):
+                    continue  # retain token ownership until a validated response or stop
+                if ans.get('renewed'):
+                    attempt['renewed'] = now
+                    continue
+            elif enabled and now - attempt['started'] < DRY_ROTATION_SETTLE_S:
                 continue
             hi, lo = attempt['token']
             self._dry_rotation_request('dry_rotate_stop',
                 {'index': lane, 'token_hi': hi, 'token_lo': lo}, 0)
-        if not enabled or self._dry_rotations:
+        if not enabled or (self._dry_rotations and not continuous):
             return
         for lane in range(4):
+            if lane in self._dry_rotations:
+                continue
             if now < self._dry_rotation_next[lane]:
                 continue
             token = int.from_bytes(os.urandom(8), 'big') or 1
@@ -1728,8 +1746,9 @@ class Ace2kLink(object):
             # A busy, loaded or temporarily stale lane does not block any
             # other lane; recheck it on the next short interval.
             self._dry_rotation_next[lane] = now + (
-                DRY_ROTATION_INTERVAL_S if response.get('code') == 0 else 30.0)
-            if lane in self._dry_rotations:
+                (0.0 if continuous else DRY_ROTATION_INTERVAL_S) if response.get('code') == 0
+                else (2.0 if continuous else 30.0))
+            if lane in self._dry_rotations and not continuous:
                 return
 
     # -- dryer, identify --------------------------------------------------

@@ -1,0 +1,116 @@
+--- a/src/ace2k/lane/lane.h
++++ b/src/ace2k/lane/lane.h
+@@ -313,0 +314,3 @@
++/* Extend only an active motor-only move, by a bounded distance from now. */
++bool ace2k_lane_renew_motor(struct ace2k_lane *self, uint8_t lane, uint32_t now_ms);
++
+--- a/src/ace2k/lane/lane.c
++++ b/src/ace2k/lane/lane.c
+@@ -614,0 +615,13 @@
++bool ace2k_lane_renew_motor(struct ace2k_lane *self, uint8_t lane, uint32_t now_ms)
++{
++    if (lane >= ACE2K_LANE_COUNT) return false;
++    struct ace2k_lane_counters *l = &self->lane[lane];
++    struct ace2k_lane_move *m = &l->move;
++    if (!m->active || !m->motor_target) return false;
++    uint32_t traveled = ace2k_lane_fg_to_um(l->fg_raw - m->fg_start);
++    if (traveled > UINT32_MAX - 100000U) return false;
++    m->target_motor_um = traveled + 100000U;
++    m->deadline_ms = deadline_for(100000U, m->speed_um_s, now_ms);
++    return true;
++}
++
+--- a/src/ace2k/feed/feed.h
++++ b/src/ace2k/feed/feed.h
+@@ -754,0 +755,2 @@
++bool ace2k_feed_dry_rotate_renew(struct ace2k_feed *self, uint8_t lane, uint8_t seq,
++                                 uint32_t token_hi, uint32_t token_lo, uint32_t now_ms);
+--- a/src/ace2k/feed/feed.c
++++ b/src/ace2k/feed/feed.c
+@@ -225,0 +226,3 @@
++    for (uint8_t i = 0; i < ACE2K_LANE_COUNT; i++) {
++        if (self->l[i].mode == ACE2K_FEED_LOADING) return ACE2K_FEED_REFUSED_BUSY;
++    }
+@@ -251,0 +255,10 @@
++}
++
++bool ace2k_feed_dry_rotate_renew(struct ace2k_feed *self, uint8_t lane, uint8_t seq,
++                                 uint32_t token_hi, uint32_t token_lo, uint32_t now_ms)
++{
++    if (lane >= ACE2K_LANE_COUNT || seq == 0 || self->shut_down || !self->last.link_ok ||
++        self->l[lane].seq != seq || self->l[lane].mode != ACE2K_FEED_DRY_ROTATING ||
++        self->l[lane].dry_token_hi != token_hi || self->l[lane].dry_token_lo != token_lo ||
++        self->last.insert_unknown || ace2k_feed_bit(self->last.insert, lane)) return false;
++    return ace2k_lane_renew_motor(self->lane, lane, now_ms);
+@@ -654,0 +668,13 @@
++    /* Loading and its RFID search have priority over a cosmetic spool turn. */
++    bool loading = false;
++    for (uint8_t i = 0; i < ACE2K_LANE_COUNT; i++) {
++        bool rose = self->primed && !self->insert_was_unknown && !seen.insert_unknown &&
++                    !self->l[i].insert_last && ace2k_feed_bit(seen.insert, i);
++        loading = loading || rose || self->l[i].mode == ACE2K_FEED_LOADING;
++    }
++    if (loading) {
++        for (uint8_t i = 0; i < ACE2K_LANE_COUNT; i++) {
++            if (self->l[i].mode == ACE2K_FEED_DRY_ROTATING)
++                ace2k_feed_finish(self, i, ACE2K_FEED_STOPPED, now_ms);
++        }
++    }
+--- a/src/ace2k/feed/feed_cmds.c
++++ b/src/ace2k/feed/feed_cmds.c
+@@ -61,0 +62 @@
++DECL_CONSTANT("ACE2K_FEED_DRY_ROTATE_RENEW", 1);
+@@ -454,0 +456,15 @@
++void ace2k_feed_cmd_dry_rotate_renew(uint32_t *args)
++{
++    ensure_ready();
++    uint8_t lane = ACE2K_ARG_LANE(args[0], "ace2k_dry_rotate_renew: lane out of range");
++    uint8_t seq = ACE2K_ARG_U8(args[1], "ace2k_dry_rotate_renew: seq out of range");
++    irqstatus_t flag = irq_save();
++    bool renewed = ace2k_feed_dry_rotate_renew(&ace2k_feed_instance, lane, seq, args[2], args[3],
++                                                ace2k_tick_now_ms());
++    irq_restore(flag);
++    sendf("ace2k_dry_rotate_renew_response lane=%c seq=%c renewed=%c token_hi=%u token_lo=%u",
++          lane, seq, renewed ? 1 : 0, args[2], args[3]);
++}
++DECL_COMMAND(ace2k_feed_cmd_dry_rotate_renew,
++             "ace2k_dry_rotate_renew lane=%c seq=%c token_hi=%u token_lo=%u");
++
+--- a/tests/feed/test_dry_rotate_proof.c
++++ b/tests/feed/test_dry_rotate_proof.c
+@@ -180,0 +181,35 @@
++TEST(rotation_renews_only_the_owned_live_move_and_expires_without_renewal)
++{
++    struct world w;
++    world_init(&w);
++    w.in.insert = 0;
++    step(&w, 0, 0);
++    ASSERT_EQ(ace2k_feed_dry_rotate(&w.feed, 0, 100000, 9000, 41, 1234, 41, w.now), ACE2K_FEED_ACCEPTED);
++    for (int i = 0; i < 2000; i++) {
++        step(&w, 2, 0);
++        if (i % 200 == 0) {
++            ASSERT_TRUE(!ace2k_feed_dry_rotate_renew(&w.feed, 0, 41, 1234, 42, w.now));
++            ASSERT_TRUE(ace2k_feed_dry_rotate_renew(&w.feed, 0, 41, 1234, 41, w.now));
++        }
++        ASSERT_TRUE(w.run[0]);
++    }
++    for (int i = 0; i < 2000 && w.run[0]; i++) step(&w, 2, 0);
++    ASSERT_TRUE(!w.run[0]);
++    ASSERT_TRUE(!ace2k_feed_dry_rotate_renew(&w.feed, 0, 41, 1234, 41, w.now));
++}
++
++TEST(inserting_another_lane_preempts_rotation_for_the_new_load)
++{
++    struct world w;
++    world_init(&w);
++    w.in.insert = 0;
++    step(&w, 0, 0);
++    w.feed.load.auto_load = true;
++    ASSERT_EQ(ace2k_feed_dry_rotate(&w.feed, 0, 100000, 9000, 41, 1234, 41, w.now), ACE2K_FEED_ACCEPTED);
++    w.in.insert = 2;
++    step(&w, 2, 0);
++    ASSERT_TRUE(!w.run[0]);
++    ASSERT_EQ(ace2k_feed_mode(&w.feed, 1), ACE2K_FEED_LOADING);
++    ASSERT_EQ(ace2k_feed_dry_rotate(&w.feed, 0, 100000, 9000, 42, 1234, 42, w.now), ACE2K_FEED_REFUSED_BUSY);
++}
++
