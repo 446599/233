@@ -21,3 +21,25 @@
           }},
          {"slots", json::array({
                        json{{"index", 0},
+--- a/tests/fixtures/multiace/head_mode_4ace.json
++++ b/tests/fixtures/multiace/head_mode_4ace.json
+@@ -381,7 +381,7 @@
+         "status": "drying",
+         "target_temp": 45,
+         "duration": 240,
+-        "remain_time": 180
++        "remain_time": 10800
+       },
+       "gate_status": [
+         1,
+--- a/tests/unit/test_ace_status_parse.cpp
++++ b/tests/unit/test_ace_status_parse.cpp
+@@ -183,7 +183,7 @@
+     const ObjectDelta klipper = parse_ace_object(json{
+         {"temp", 41},
+         {"dryer_status",
+-         json{{"status", "run"}, {"target_temp", 55}, {"duration", 240}, {"remain_time", 200}}}});
++         json{{"status", "run"}, {"target_temp", 55}, {"duration", 240}, {"remain_time", 12000}}}});
+     CHECK(klipper.dryer.active == true);
+     CHECK(klipper.dryer.target_temp_c == Catch::Approx(55.0f));
+     CHECK(klipper.dryer.duration_min == 240);
