@@ -1,0 +1,133 @@
+--- a/include/ace_slot_parse.h
++++ b/include/ace_slot_parse.h
+@@ -79,6 +79,7 @@
+ /// second set's value is the reading.
+ struct DryerDelta {
+     std::optional<bool> active;
++    std::optional<bool> cooling;
+     /// A dryer current temp, else the ambient `temp`.
+     std::optional<float> current_temp_c;
+     std::optional<float> target_temp_c;
+--- a/include/ams_drying_types.h
++++ b/include/ams_drying_types.h
+@@ -66,6 +66,7 @@
+ struct DryerInfo {
+     bool supported = false;           ///< Does this AMS have a dryer?
+     bool active = false;              ///< Currently drying?
++    bool cooling = false;             ///< Heater stopped; cooling cycle in progress
+     bool allows_during_print = false; ///< Can run while printing? (backend capability)
+ 
+     // Current state
+--- a/src/printer/ace_slot_parse.cpp
++++ b/src/printer/ace_slot_parse.cpp
+@@ -135,6 +135,9 @@
+     if (active) {
+         dryer.active = *active;
+     }
++    if (cooling) {
++        dryer.cooling = *cooling;
++    }
+     if (current_temp_c) {
+         dryer.current_temp_c = *current_temp_c;
+     }
+@@ -171,6 +174,11 @@
+     }
+     if (dryer == nullptr) {
+         return d;
++    }
++
++    // A stated state clears the previous cooling indication when the cycle ends.
++    if (dryer->contains("state") && (*dryer)["state"].is_string()) {
++        d.cooling = (*dryer)["state"].get<std::string>() == "cooldown";
+     }
+ 
+     // Klipper-object spelling: {status, target_temp, duration, remain_time}
+--- a/src/ui/filament/u1_filament_overview.cpp
++++ b/src/ui/filament/u1_filament_overview.cpp
+@@ -2315,7 +2315,9 @@
+         info.active ? (info.duration_min > 0 ? fmt::format(lv_tr("{}h{:02}m left"), info.remaining_min / 60,
+                                                         info.remaining_min % 60) : lv_tr("Drying")) :
+         job && !info.allows_during_print ? lv_tr("Printing active") : lv_tr("Standby");
+-    if (cycle && !cycle->idle() && !dryer_pending_action_) {
++    if (connected && ready && info.cooling && !dryer_pending_action_) {
++        status = lv_tr("Dryer cooling");
++    } else if (cycle && !cycle->idle() && !dryer_pending_action_) {
+         const std::pair<const char*, const char*> phases[] = {
+             {"starting", lv_tr("Starting")}, {"warming", lv_tr("Warming up")}, {"drying", lv_tr("Drying")},
+             {"venting", lv_tr("Venting")}, {"stopping", lv_tr("Stopping")}, {"error", lv_tr("Fault")}, {"unknown", lv_tr("Unconfirmed")}};
+--- a/src/ui/filament/ui_material_workspace.cpp
++++ b/src/ui/filament/ui_material_workspace.cpp
+@@ -1607,8 +1607,8 @@
+                 const bool drying = safe_bool(unit, "auto_dry_running") ||
+                                     (dryer_status != "" && dryer_status != "stop" &&
+                                      dryer_status != "idle");
+-                const char* actual_state = drying ? lv_tr("Drying") :
+-                    dryer_state == "cooldown" ? lv_tr("Cooling") : lv_tr("Standby");
++                const char* actual_state = dryer_state == "cooldown" ? lv_tr("Dryer cooling") :
++                    drying ? lv_tr("Drying") : lv_tr("Standby");
+                 lv_subject_copy_string(
+                     &status_, fmt::format("ACE {} · {} · {}", ace_index_ + 1,
+                                           safe_bool(cfg, "enabled") ? lv_tr("Enabled") : lv_tr("Disabled"),
+--- a/tests/unit/test_ace_status_parse.cpp
++++ b/tests/unit/test_ace_status_parse.cpp
+@@ -200,6 +200,20 @@
+     CHECK(parse_ace_object(json{{"dryer", json{{"status", "stop"}}}}).dryer.active == false);
+ }
+ 
++TEST_CASE("ACE dryer cooling follows the reported state", "[ace][status_parse]") {
++    DryerInfo dryer;
++    apply_dryer_state(json{{"dryer_status", json{{"status", "stop"}, {"state", "cooldown"}}}}, dryer);
++    CHECK_FALSE(dryer.active);
++    CHECK(dryer.cooling);
++    apply_dryer_state(json{{"temp", 32}}, dryer);
++    CHECK(dryer.cooling); // Unrelated partial updates do not erase the state.
++    apply_dryer_state(json{{"dryer_status", json{{"status", "stop"}, {"state", "idle"}}}}, dryer);
++    CHECK_FALSE(dryer.cooling);
++    apply_dryer_state(json{{"dryer_status", json{{"status", "drying"}, {"state", "heating"}}}}, dryer);
++    CHECK(dryer.active);
++    CHECK_FALSE(dryer.cooling);
++}
++
+ TEST_CASE("ACE status parse reads the REST info response", "[ace][status_parse]") {
+     const InfoResponse ok =
+         parse_info_response(json{{"model", "ACE Pro"}, {"version", "1.2.3"}, {"slot_count", 4}});
+--- a/translations/zh.yml
++++ b/translations/zh.yml
+@@ -915,6 +915,7 @@
+   Cool Down: 冷却
+   Cool nozzle after filament ops: 耗材操作后冷却喷嘴
+   Cooling: 冷却中
++  Dryer cooling: 正在冷却
+   Cooling Tube Length: '冷却管长度'
+   Cooling Tube Retraction: '冷却管回抽'
+   Cooling for probing...: 正在降温以便探测...
+--- a/ui_xml/translations/en.xml
++++ b/ui_xml/translations/en.xml
+@@ -900,6 +900,7 @@
+   <translation tag="Cool Down" en="Cool Down"/>
+   <translation tag="Cool nozzle after filament ops" en="Cool nozzle after filament ops"/>
+   <translation tag="Cooling" en="Cooling"/>
++  <translation tag="Dryer cooling" en="Cooling"/>
+   <translation tag="Cooling Tube Length" en="Cooling Tube Length"/>
+   <translation tag="Cooling Tube Retraction" en="Cooling Tube Retraction"/>
+   <translation tag="Cooling for probing..." en="Cooling for probing..."/>
+--- a/ui_xml/translations/translations.xml
++++ b/ui_xml/translations/translations.xml
+@@ -946,6 +946,7 @@
+   <translation tag="Cool Down" de="Abkühlen" en="Cool Down" es="Enfriar" fr="Refroidir" it="Raffredda" ja="冷却" pt="Resfriar" ru="Охладить" zh="冷却"/>
+   <translation tag="Cool nozzle after filament ops" de="Düse nach Filamentvorgängen abkühlen" en="Cool nozzle after filament ops" es="Enfriar boquilla tras cargar/descargar" fr="Refroidir la buse après opérations filament" it="Raffredda ugello dopo operazioni filamento" ja="フィラメント操作後にノズルを冷却" pt="Resfriar bico após operações de filamento" ru="Остужать сопло после операций с филаментом" zh="耗材操作后冷却喷嘴"/>
+   <translation tag="Cooling" de="Kühlung" en="Cooling" es="Enfriamiento" fr="Refroidissement" it="Raffreddamento" ja="冷却中" pt="Resfriamento" ru="Охлаждение" zh="冷却中"/>
++  <translation tag="Dryer cooling" en="Cooling" zh="正在冷却"/>
+   <translation tag="Cooling Tube Length" de="Länge des Kühlrohrs" en="Cooling Tube Length" es="Longitud del tubo de enfriamiento" fr="Longueur du tube de refroidissement" it="Lunghezza del tubo di raffreddamento" ja="冷却チューブ長" pt="Comprimento do tubo de resfriamento" ru="Длина трубки охлаждения" zh="冷却管长度"/>
+   <translation tag="Cooling Tube Retraction" de="Kühlrohr-Rückzug" en="Cooling Tube Retraction" es="Retracción del tubo de enfriamiento" fr="Rétraction du tube de refroidissement" it="Retrazione del tubo di raffreddamento" ja="冷却チューブの引き戻し" pt="Retração do tubo de resfriamento" ru="Ретракция в трубке охлаждения" zh="冷却管回抽"/>
+   <translation tag="Cooling for probing..." de="Abkühlen zum Abtasten..." en="Cooling for probing..." es="Enfriando para el sondeo..." fr="Refroidissement avant palpage..." it="Raffreddamento per il sondaggio..." ja="プローブのため冷却中..." pt="Resfriando para sondagem..." ru="Охлаждение перед зондированием..." zh="正在降温以便探测..."/>
+--- a/ui_xml/translations/zh.xml
++++ b/ui_xml/translations/zh.xml
+@@ -906,6 +906,7 @@
+   <translation tag="Cool Down" zh="冷却"/>
+   <translation tag="Cool nozzle after filament ops" zh="耗材操作后冷却喷嘴"/>
+   <translation tag="Cooling" zh="冷却中"/>
++  <translation tag="Dryer cooling" zh="正在冷却"/>
+   <translation tag="Cooling Tube Length" zh="冷却管长度"/>
+   <translation tag="Cooling Tube Retraction" zh="冷却管回抽"/>
+   <translation tag="Cooling for probing..." zh="正在降温以便探测..."/>

@@ -4,8 +4,8 @@ on:
     branches: [experiment/ace2k-empty-spool-rotation]
   workflow_dispatch:
 env:
-  U1_PROFILE: '1935'
-  SCREEN_VERSION: '1.2.0-233.20261202.1935'
+  U1_PROFILE: '1936'
+  SCREEN_VERSION: '1.2.0-233.20261202.1936'
 permissions:
   contents: read
   actions: read
@@ -88,6 +88,7 @@ jobs:
           patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_dryer_keypad_return.patch
           patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_dryer_remaining_seconds.patch
           patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_dryer_status.patch
+          patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_dryer_cooldown.patch
           SCREEN_TREE="$screen" python3 -m unittest discover -s bundles/full-system-1902 -p test_screen_i18n_source.py -v
           echo "SCREEN_TREE=$screen" >> "$GITHUB_ENV"
       - name: Restore the pinned font sources and regenerate runtime Chinese fonts
@@ -176,7 +177,7 @@ jobs:
           (cd "$RUNNER_TEMP/mcu-output" && sha256sum *.bin > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: U1-1935-ace2k-rotation-candidates
+          name: U1-1936-ace2k-rotation-candidates
           path: ${{ runner.temp }}/mcu-output/
           if-no-files-found: error
           retention-days: 14
@@ -188,11 +189,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: U1-1935-screen-build
+          name: U1-1936-screen-build
           path: screen-input/
       - uses: actions/download-artifact@v4
         with:
-          name: U1-1935-ace2k-rotation-candidates
+          name: U1-1936-ace2k-rotation-candidates
           path: mcu-input/
       - name: Include verified ACE2K candidates
         run: |
@@ -207,12 +208,12 @@ jobs:
         run: gh api /repos/446599/snapfxxker-os/actions/artifacts/15254096265/zip > "$RUNNER_TEMP/base-1916.zip"
       - name: Compose and verify complete candidate image
         run: |
-          sudo bash bundles/full-system-1902/build_1916.sh "$RUNNER_TEMP/base-1916.zip" output 1935 screen-input/screen.tar.gz screen-input/screen.tar.json
+          sudo bash bundles/full-system-1902/build_1916.sh "$RUNNER_TEMP/base-1916.zip" output 1936 screen-input/screen.tar.gz screen-input/screen.tar.json
           (cd output && sha256sum -c SHA256SUMS.txt)
           cat output/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: U1-233-1935-dryer-rotation-candidate
+          name: U1-233-1936-dryer-cooling-candidate
           path: output/
           if-no-files-found: error
           compression-level: 0

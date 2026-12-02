@@ -41,6 +41,8 @@ PROFILES = {
              'Restore the dryer page after keypad use and include Chinese rotation labels.'),
     '1935': ('2.1.2-233-1902.35', '1.94-233.20261202-paxx.35',
              'Display actual dryer state and support continuous empty-inlet rotation.'),
+    '1936': ('2.1.2-233-1902.36', '1.94-233.20261202-paxx.35',
+             'Show the actual dryer cooling state on the screen.'),
 }
 
 
@@ -63,9 +65,10 @@ def stage_provider(provider):
 
 def compose(root, previous, output, commit, screen_archive, screen_provenance, profile='1923'):
     version, provider, scope = PROFILES[profile]
-    rebuild_screen = profile in ('1926', '1927', '1929', '1930', '1931', '1932', '1933', '1934', '1935')
+    rebuild_screen = profile in ('1926', '1927', '1929', '1930', '1931', '1932', '1933', '1934', '1935', '1936')
     screen_commit = commit if rebuild_screen else SCREEN_COMMIT
-    screen_version = ('1.2.0-233.20261202.1935' if profile == '1935' else
+    screen_version = ('1.2.0-233.20261202.1936' if profile == '1936' else
+                      '1.2.0-233.20261202.1935' if profile == '1935' else
                       '1.2.0-233.20261202.1934' if profile == '1934' else
                       '1.2.0-233.20261202.1933' if profile == '1933' else
                       '1.2.0-233.20261201.1932' if profile == '1932' else
