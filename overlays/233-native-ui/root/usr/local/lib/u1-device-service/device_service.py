@@ -983,15 +983,22 @@ def _read_text_if_exists(path, default=""):
         return default
 
 
+def _cmdline_active_slot():
+    cmdline = _read_text_if_exists("/proc/cmdline", "")
+    match = re.search(r"(?:android_slotsufix|slot_suffix)=_([abAB])", cmdline)
+    if match:
+        return match.group(1).upper()
+    return ""
+
+
 def _parse_active_slot(raw_status):
+    slot = _cmdline_active_slot()
+    if slot:
+        return slot
     version_items = (raw_status.get("version") or {}).get("items") or []
     for item in version_items:
         if isinstance(item, dict) and item.get("label") == "Active Firmware" and item.get("value"):
             return str(item["value"]).strip()
-    cmdline = _read_text_if_exists("/proc/cmdline", "")
-    match = re.search(r"slot_suffix=_([abAB])", cmdline)
-    if match:
-        return match.group(1).upper()
     return ""
 
 
@@ -1013,7 +1020,7 @@ def _parse_uptime(raw_status):
     return ""
 
 
-def _translate_status_panels(raw_status):
+def _translate_status_panels(raw_status, active_slot=""):
     translated = {}
     if not isinstance(raw_status, dict):
         return translated
@@ -1026,10 +1033,13 @@ def _translate_status_panels(raw_status):
             if not isinstance(item, dict):
                 continue
             source_label = str(item.get("label") or "")
+            value = item.get("value", "")
+            if source_label == "Active Firmware" and active_slot:
+                value = active_slot
             items.append({
                 "label": PAXX_STATUS_ITEM_LABELS.get(source_label, source_label),
                 "source_label": source_label,
-                "value": item.get("value", ""),
+                "value": value,
             })
         translated[key] = {
             "title": PAXX_STATUS_TITLES.get(source_title, source_title),
@@ -1060,15 +1070,16 @@ def system_overview():
     except Exception:
         kernel = ""
 
+    slot = _parse_active_slot(raw_status)
     return {
         "available": available,
         "error": error,
         "current_version": current_version,
         "build_version": build_version,
-        "active_slot": _parse_active_slot(raw_status),
+        "active_slot": slot,
         "kernel": kernel,
         "uptime": _parse_uptime(raw_status),
-        "status": _translate_status_panels(raw_status),
+        "status": _translate_status_panels(raw_status, active_slot=slot),
         "upgrade_status": status(),
     }
 
