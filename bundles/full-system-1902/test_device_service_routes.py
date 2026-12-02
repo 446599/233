@@ -494,6 +494,37 @@ class RebootAndTranslationTests(unittest.TestCase):
         unknown = "Some brand new PAXX confirmation text?"
         self.assertEqual(service.translate_confirm(unknown), unknown)
 
+    def test_material_batch_routes_forward_and_reject_unknown(self):
+        from http.server import ThreadingHTTPServer
+        import threading
+        from http.client import HTTPConnection
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), service.Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+
+        def post_json(path, payload):
+            conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            try:
+                conn.request("POST", path, body=json.dumps(payload).encode(),
+                             headers={"Content-Type": "application/json"})
+                resp = conn.getresponse()
+                return resp.status, json.loads(resp.read().decode())
+            finally:
+                conn.close()
+
+        with patch.object(service, "web", return_value={"ticket": "t-1", "slots": []}) as mock_web:
+            for op in ("preview", "start", "status", "stop", "parking_preview"):
+                code, body = post_json("/material/batch/" + op, {"action": "eject"})
+                self.assertEqual(code, 200)
+                self.assertEqual(body["ticket"], "t-1")
+                mock_web.assert_called_with("material/batch/" + op, {"action": "eject"}, "POST")
+            code, body = post_json("/material/batch/unknown_op", {"action": "eject"})
+            self.assertEqual(code, 400)
+            self.assertIn("Unknown material batch operation", body["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

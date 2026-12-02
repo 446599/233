@@ -838,6 +838,13 @@ def _build_material_progress():
         tag_op.get("kind") in ("read", "insert")
         and isinstance(tag_op.get("seq"), int)
         and tag_op.get("seq", 0) > 0
+        and (
+            bool(tag_op.get("busy"))
+            or (
+                isinstance(tag_op.get("result"), dict)
+                and tag_op["result"].get("seq") == tag_op.get("seq")
+            )
+        )
     )
     if (has_slot_task or has_tag_task) and not _is_lower_hex(slot_action.get("epoch"), 16):
         slot_action["epoch"] = "0000000000000001"
@@ -1800,6 +1807,11 @@ class Handler(BaseHTTPRequestHandler):
                 result = material_stop(data)
             elif self.command == "GET" and route == "/state":
                 result = web("state")
+            elif self.command == "POST" and route.startswith("/material/batch/"):
+                operation = route[len("/material/batch/"):]
+                if operation not in ("preview", "start", "status", "stop", "parking_preview"):
+                    raise ValueError("Unknown material batch operation")
+                result = web("material/batch/" + operation, data, "POST")
             elif self.command == "POST" and route == "/spoolman/sync":
                 result = sync_spoolman(data)
             else:

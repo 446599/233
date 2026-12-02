@@ -97,7 +97,9 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
         extra_runtime = []
         ds_src = REPO / 'overlays/233-native-ui/root' / DEVICE_SERVICE_REL
         ds_dst = root / DEVICE_SERVICE_REL
-        compile(ds_src.read_text(), DEVICE_SERVICE_REL, 'exec')
+        ds_text = ds_src.read_text()
+        require('route.startswith("/material/batch/")' in ds_text, 'device_service missing /material/batch/ handler')
+        compile(ds_text, DEVICE_SERVICE_REL, 'exec')
         shutil.copyfile(ds_src, ds_dst)
         ds_dst.chmod(0o644)
         extra_runtime.append(DEVICE_SERVICE_REL)
