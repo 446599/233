@@ -1,16 +1,17 @@
+import { t } from './i18n.js';
 const API = '/multiace/api';
 const taskLabels = {
-  queued: '排队中', sampling: '检查料路', head_running: '喷头操作中',
-  native: '正在退出 ACE', stopping: '正在停止', awaiting_parking: '需要检查停泊位置',
-  recovery: '需要恢复', complete: '完成', cancelled: '已取消', rejected: '未执行', failed: '失败',
-  head_load: '装入喷头', head_unload: '从喷头退回 ACE', inspect_parked: '需检查独立支管',
+  queued: t('排队中', "Queued"), sampling: t('检查料路', "Checking filament path"), head_running: t('喷头操作中', "Toolhead operation in progress"),
+  native: t('正在退出 ACE', "Ejecting from ACE"), stopping: t('正在停止', "Stopping"), awaiting_parking: t('需要检查停泊位置', "Check parking position"),
+  recovery: t('需要恢复', "Recovery needed"), complete: t('完成', "Complete"), cancelled: t('已取消', "Canceled"), rejected: t('未执行', "Skipped"), failed: t('失败', "Failed"),
+  head_load: t('装入喷头', "Load into toolhead"), head_unload: t('从喷头退回 ACE', "Retract from toolhead to ACE"), inspect_parked: t('需检查独立支管', "Check individual feed tube"),
 };
-const actionLabels = {load: '装入喷头', unload: '退回 ACE', eject: '退出 ACE'};
+const actionLabels = {load: t('装入喷头', "Load into toolhead"), unload: t('退回 ACE', "Retract to ACE"), eject: t('退出 ACE', "Eject from ACE")};
 const terminal = new Set(['complete', 'cancelled', 'rejected', 'failed']);
-const slotStates = {empty: '空槽', ready: '有料', unknown: '状态未知', nosensor: '无检测', loading: '进料中', unloading: '退料中', feeding: '送料中', assist: '辅助送料', error: '异常'};
+const slotStates = {empty: t('空槽', "Empty"), ready: t('有料', "Filament present"), unknown: t('状态未知', "Status unknown"), nosensor: t('无检测', "No sensor"), loading: t('进料中', "Loading"), unloading: t('退料中', "Retracting"), feeding: t('送料中', "Feeding"), assist: t('辅助送料', "Assisting feed"), error: t('异常', "Error")};
 const validIndex = value => Number.isInteger(value) && value >= 0 && value < 4;
 const key = (ace, slot) => ace + '_' + slot;
-const target = (ace, slot) => 'ACE ' + (ace + 1) + ' · 槽 ' + (slot + 1);
+const target = (ace, slot) => 'ACE ' + (ace + 1) + t(' · 槽 ', " · Slot ") + (slot + 1);
 const hex = value => /^#[0-9a-f]{6}$/i.test(value || '');
 const available = unit => unit?.connected === true && !unit.unit_removed;
 const nativeUnit = unit => available(unit) && unit.protocol?.toLowerCase() === 'ace2k' && unit.unit_key?.startsWith('uid:');
@@ -67,8 +68,8 @@ export function mountMaterial(ctx) {
     .u1-material .mat-toggle {display:inline-flex;align-items:center;gap:.45rem;font-size:14px;cursor:pointer}
   `;
   const head = node('div', null, 'mat-line');
-  head.append(node('h2', '料盒与料槽'), button('MultiACE 完整面板', () => ctx.open('multiace')));
-  const status = node('p', '正在读取料盒…', 'muted mat-message');
+  head.append(node('h2', t('料盒与料槽', "ACE units and slots")), button(t('MultiACE 完整面板', "Full MultiACE panel"), () => ctx.open('multiace')));
+  const status = node('p', t('正在读取料盒…', "Reading ACE status…"), 'muted mat-message');
   const grid = node('div', null, 'mat-grid');
   const tools = node('div', null, 'card mat-box');
   const editor = node('div', null, 'card mat-box');
@@ -117,7 +118,8 @@ export function mountMaterial(ctx) {
   const formatRemain = seconds => {
     const s = Number(seconds);
     if (!Number.isFinite(s) || s <= 0) return '';
-    return '剩余 ' + Math.max(1, Math.round(s / 60)) + ' 分钟';
+    const minutes = Math.max(1, Math.round(s / 60));
+    return t(`剩余 ${minutes} 分钟`, `${minutes} min left`);
   };
   function describeDryer(unit) {
     const dryer = unit?.dryer || {};
@@ -126,22 +128,22 @@ export function mountMaterial(ctx) {
     const fault = String(dryer.fault || '').trim();
     const badges = [];
     if (fault || rawState === 'fault' || ['ptc_error', 'ntc_error', 'error', 'fault'].includes(rawStatus)) {
-      badges.push({tone: 'fault', text: fault ? '烘干故障：' + fault : '烘干故障'});
+      badges.push({tone: 'fault', text: fault ? t('烘干故障：', "Dryer fault: ") + fault : t('烘干故障', "Dryer fault")});
     } else if (rawState === 'cooling' || rawState === 'cooldown' || rawStatus === 'cooling' || rawStatus === 'cooldown') {
-      badges.push({tone: 'cool', text: '正在冷却'});
+      badges.push({tone: 'cool', text: t('正在冷却', "Cooling")});
     } else if (['drying', 'warming', 'heating', 'starting', 'keeping', 'stopping', 'venting'].includes(rawState) ||
         (rawStatus && !['stop', 'idle', ''].includes(rawStatus))) {
       const targetTemp = Number(dryer.target_temp);
       const remain = formatRemain(dryer.remain_time);
-      const parts = ['烘干中'];
+      const parts = [t('烘干中', "Drying")];
       if (Number.isFinite(targetTemp) && targetTemp > 0) parts.push(Math.round(targetTemp) + ' °C');
       if (remain) parts.push(remain);
       badges.push({tone: 'active', text: parts.join(' · ')});
     }
     if (unit?.auto_dry_running) {
-      badges.push({tone: 'auto', text: '自动除湿中'});
+      badges.push({tone: 'auto', text: t('自动除湿中', "Auto dehumidifying")});
     } else if (unit?.auto_dry?.enabled) {
-      badges.push({tone: 'auto', text: '自动除湿已开'});
+      badges.push({tone: 'auto', text: t('自动除湿已开', "Auto dehumidification on")});
     }
     return badges;
   }
@@ -157,13 +159,13 @@ export function mountMaterial(ctx) {
       [...selected], actionBusy, error, catalogUnits.size]);
     if (!force && fingerprint === lastPaint) return;
     lastPaint = fingerprint;
-    status.textContent = error || (model ? ('在线料盒 ' + units().filter(available).length + ' / ' + units().length +
-      (model.mode === 'multi' ? ' · Multi 模式' : ' · ' + String(model.mode || '未知') + ' 模式')) : '正在读取料盒…');
+    status.textContent = error || (model ? (t('在线料盒 ', "Online units ") + units().filter(available).length + ' / ' + units().length +
+      (model.mode === 'multi' ? t(' · Multi 模式', " · Multi mode") : ' · ' + String(model.mode || t('未知', "Unknown")) + t(' 模式', " mode"))) : t('正在读取料盒…', "Reading ACE status…"));
     grid.replaceChildren(...units().map(unit => {
       const card = node('section', null, 'card mat-unit');
       const title = node('div', null, 'mat-line');
       title.append(node('h3', 'ACE ' + (unit.idx + 1) + (unit.unit_name ? ' · ' + unit.unit_name : '')),
-        node('small', available(unit) ? '在线' : '离线', 'muted'));
+        node('small', available(unit) ? t('在线', "Online") : t('离线', "Offline"), 'muted'));
       const slots = node('div', null, 'mat-slots');
       for (const slot of unit.slots || []) {
         if (!validIndex(slot.idx)) continue;
@@ -180,9 +182,9 @@ export function mountMaterial(ctx) {
         const chip = node('span', '', 'mat-chip');
         if (hex(slot.color)) chip.style.backgroundColor = slot.color;
         const source = heading(unit, slot);
-        identity.append(chip, document.createTextNode(slot.material || '未标记'));
-        pick.append(node('small', '槽 ' + (slot.idx + 1)), identity, node('small',
-          source ? ('供料 → 喷头 ' + (source.idx + 1)) : slotStates[slot.state] || '状态未知', 'muted'));
+        identity.append(chip, document.createTextNode(slot.material || t('未标记', "Unlabeled")));
+        pick.append(node('small', t('槽 ', "Slot ") + (slot.idx + 1)), identity, node('small',
+          source ? (t('供料 → 喷头 ', "Feeds toolhead ") + (source.idx + 1)) : slotStates[slot.state] || t('状态未知', "Status unknown"), 'muted'));
         slots.append(pick);
       }
       card.append(title, slots);
@@ -198,7 +200,7 @@ export function mountMaterial(ctx) {
           tag.dataset.tone = badge.tone;
           info.append(tag);
         }
-        foot.append(info, button('烘干',() => showDryer(unit),actionBusy || !available(unit) || !!error));
+        foot.append(info, button(t('烘干', "Drying"),() => showDryer(unit),actionBusy || !available(unit) || !!error));
         card.append(foot);
       }
       return card;
@@ -213,11 +215,11 @@ export function mountMaterial(ctx) {
         !operates || (action === 'load' && new Set(rows.map(s => s.slot)).size !== rows.length),
         action === 'load' ? 'primary' : ''));
     }
-    row.append(button('编辑耗材', () => showEditor(rows[0]), busy || rows.length !== 1),
-      button('清除选择', () => { selected.clear(); resetEditor(); paint(true); }, actionBusy || !rows.length));
-    tools.replaceChildren(node('strong', rows.length ? '已选 ' + rows.length + ' 槽' : '选择要操作的料槽'), row);
+    row.append(button(t('编辑耗材', "Edit filament"), () => showEditor(rows[0]), busy || rows.length !== 1),
+      button(t('清除选择', "Clear selection"), () => { selected.clear(); resetEditor(); paint(true); }, actionBusy || !rows.length));
+    tools.replaceChildren(node('strong', rows.length ? t(`已选 ${rows.length} 槽`, `${rows.length} selected`) : t('选择要操作的料槽', "Select a slot")), row);
     if (rows.length > 1 && new Set(rows.map(s => s.slot)).size < rows.length && model?.mode === 'multi') {
-      tools.append(node('small', '装入喷头时，同一喷头每次只能选择一个料槽。', 'muted'));
+      tools.append(node('small', t('装入喷头时，同一喷头每次只能选择一个料槽。', "Select one slot per toolhead when loading filament."), 'muted'));
     }
     if (edit && (!model || !at(edit) || !selected.has(key(edit.ace,edit.slot)))) resetEditor();
     if (edit) editor.querySelectorAll('button,input').forEach(el => { el.disabled = busy; });
@@ -249,20 +251,20 @@ export function mountMaterial(ctx) {
     const row = node('div',null,'mat-actions');
     const control = async start => {
       if (start && (![minutes,degrees].every(input => Number.isInteger(input.valueAsNumber) && input.valueAsNumber >= Number(input.min) && input.valueAsNumber <= Number(input.max)))) {
-        throw Error(`温度范围 35–${maxTemp} °C，时长范围 1–600 分钟`);
+        throw Error(t(`温度范围 35–${maxTemp} °C，时长范围 1–600 分钟`, `Enter 35–${maxTemp} °C and 1–600 minutes.`));
       }
       const args = {ACE:entry.ace};
       if (start) Object.assign(args,{TEMP:degrees.valueAsNumber,DURATION:minutes.valueAsNumber});
-      const action = start ? ('开始 ' + args.TEMP + ' °C 烘干，持续 ' + args.DURATION + ' 分钟') : '停止烘干';
-      if (!await ctx.confirm('ACE ' + (entry.ace+1) + ' ' + action + '？') || !alive) return;
-      if (!at(entry) || dryUnit !== entry) throw Error('料盒身份已改变，请重新选择');
+      const action = start ? t(`开始 ${args.TEMP} °C 烘干，持续 ${args.DURATION} 分钟`, `start drying at ${args.TEMP} °C for ${args.DURATION} min`) : t('停止烘干', "Stop drying");
+      if (!await ctx.confirm(t(`ACE ${entry.ace + 1} ${action}？`, `ACE ${entry.ace + 1}: ${action}?`)) || !alive) return;
+      if (!at(entry) || dryUnit !== entry) throw Error(t('料盒身份已改变，请重新选择', "The ACE unit has changed. Select it again."));
       await request('macro',{name:start ? 'ACE_DRY' : 'ACE_STOP_DRYING',args});
-      notify('已提交烘干指令，请核对料盒状态');
+      notify(t('已提交烘干指令，请核对料盒状态', "Drying command submitted. Check the ACE status."));
       closeDryer();
     };
-    row.append(field(`温度（35–${maxTemp} °C）`,degrees),field('时长（分钟）',minutes),
-      button('开始烘干',() => perform(() => control(true)),false,'primary'),
-      button('停止烘干',() => perform(() => control(false))),button('收起',closeDryer));
+    row.append(field(t(`温度（35–${maxTemp} °C）`, `Temperature (35–${maxTemp} °C)`),degrees),field(t('时长（分钟）', "Duration (min)"),minutes),
+      button(t('开始烘干', "Start drying"),() => perform(() => control(true)),false,'primary'),
+      button(t('停止烘干', "Stop drying"),() => perform(() => control(false))),button(t('收起', "Close"),closeDryer));
     const extras = [];
     if (dryRotationSupported(unit)) {
       const toggle = node('input');
@@ -271,18 +273,18 @@ export function mountMaterial(ctx) {
       toggle.addEventListener('change', () => {
         const next = toggle.checked;
         perform(async () => {
-          const confirmed = await ctx.confirm(`ACE ${entry.ace + 1} ${next ? '开启' : '关闭'}空槽烘干旋转？`);
+          const confirmed = await ctx.confirm(t(`ACE ${entry.ace + 1} ${next ? '开启' : '关闭'}空槽烘干旋转？`, `${next ? 'Enable' : 'Disable'} empty-slot rotation on ACE ${entry.ace + 1}?`));
           if (!confirmed || !alive) {
             toggle.checked = !next;
             return;
           }
-          if (!at(entry) || dryUnit !== entry) throw Error('料盒身份已改变，请重新选择');
+          if (!at(entry) || dryUnit !== entry) throw Error(t('料盒身份已改变，请重新选择', "The ACE unit has changed. Select it again."));
           try {
             await request('macro', {name: 'ACE_SET_DRY_ROTATION', args: {ACE: entry.ace, ENABLE: next ? 1 : 0}});
             const meta = catalogUnits.get(entry.ace);
             if (meta) meta.dry_rotation_enabled = next;
             if (unit) unit.dry_rotation_enabled = next;
-            notify(`已${next ? '开启' : '关闭'} ACE ${entry.ace + 1} 空槽烘干旋转`);
+            notify(t(`已${next ? '开启' : '关闭'} ACE ${entry.ace + 1} 空槽烘干旋转`, `Empty-slot rotation ${next ? 'enabled' : 'disabled'} on ACE ${entry.ace + 1}.`));
           } catch (err) {
             toggle.checked = !next;
             throw err;
@@ -290,12 +292,12 @@ export function mountMaterial(ctx) {
         });
       });
       const label = node('label', null, 'mat-toggle');
-      label.append(toggle, document.createTextNode('空槽烘干旋转（空入口持续旋转烘干）'));
+      label.append(toggle, document.createTextNode(t('空槽烘干旋转（空入口持续旋转烘干）', "Rotate empty slots while drying (continuous rotation when the inlet is empty)")));
       extras.push(label);
     } else {
-      extras.push(node('small', '当前下位机固件不支持空槽旋转（可在设置 → 烘干与 ACE 硬件查看 -r2 构建）', 'muted'));
+      extras.push(node('small', t('当前下位机固件不支持空槽旋转（可在设置 → 烘干与 ACE 硬件查看 -r2 构建）', "This ACE firmware does not support empty-slot rotation. See the -r2 build under Settings → Drying and ACE hardware."), 'muted'));
     }
-    dryerBox.replaceChildren(node('h3','ACE ' + (entry.ace+1) + ' 烘干'), ...(statusRow.childNodes.length ? [statusRow] : []), row, ...extras);
+    dryerBox.replaceChildren(node('h3','ACE ' + (entry.ace+1) + t(' 烘干', " drying")), ...(statusRow.childNodes.length ? [statusRow] : []), row, ...extras);
     dryerBox.hidden = false;
     degrees.focus();
   }
@@ -324,8 +326,8 @@ export function mountMaterial(ctx) {
     let colorEdited = false;
     color.addEventListener('input', () => { colorEdited = true; });
     const row = node('div',null,'mat-actions');
-    const save = button('保存耗材', () => perform(async () => {
-      if (!at(entry) || edit !== entry) throw Error('料盒已切换，请重新选择');
+    const save = button(t('保存耗材', "Save filament"), () => perform(async () => {
+      if (!at(entry) || edit !== entry) throw Error(t('料盒已切换，请重新选择', "The selected ACE unit has changed. Select it again."));
       const payload = {ace:entry.ace, slot:entry.slot};
       if (mat.value.trim() !== (slot.material || '')) payload.material = mat.value.trim();
       if (colorEdited) payload.color = color.value.toUpperCase();
@@ -334,19 +336,19 @@ export function mountMaterial(ctx) {
       const actual = saved?.override;
       if (!saved?.ok || actual?.ace !== entry.ace || actual?.slot !== entry.slot ||
           (payload.material !== undefined && actual.material !== payload.material) ||
-          (payload.color && String(actual.color).toUpperCase() !== payload.color)) throw Error('服务未确认保存，请刷新料槽');
+          (payload.color && String(actual.color).toUpperCase() !== payload.color)) throw Error(t('服务未确认保存，请刷新料槽', "Save not confirmed. Refresh the slot."));
       resetEditor();
-      notify('已保存 ' + target(entry.ace,entry.slot));
+      notify(t('已保存 ', "Saved ") + target(entry.ace,entry.slot));
     }), false, 'primary');
-    row.append(field('材料',mat),list,field('颜色',color),save,button('取消',resetEditor));
+    row.append(field(t('材料', "Material"),mat),list,field(t('颜色', "Color"),color),save,button(t('取消', "Cancel"),resetEditor));
     editor.hidden = false;
     editor.replaceChildren(node('h3',target(entry.ace,entry.slot)),row);
-    if (slot.uid) editor.append(node('small', '标签 UID ' + slot.uid, 'muted'));
-    if (unit.tag_read === true) editor.append(button('读取 RFID', () => perform(async () => {
-      if (!await ctx.confirm('读取 ' + target(entry.ace,entry.slot) + ' 的 RFID？该料槽可能会短距离转动。') || !alive) return;
-      if (!at(entry)) throw Error('料盒身份已改变');
+    if (slot.uid) editor.append(node('small', t('标签 UID ', "Tag UID ") + slot.uid, 'muted'));
+    if (unit.tag_read === true) editor.append(button(t('读取 RFID', "Read RFID"), () => perform(async () => {
+      if (!await ctx.confirm(t(`读取 ${target(entry.ace,entry.slot)} 的 RFID？该料槽可能会短距离转动。`, `Read RFID for ${target(entry.ace,entry.slot)}? The slot may turn briefly.`)) || !alive) return;
+      if (!at(entry)) throw Error(t('料盒身份已改变', "The ACE unit has changed"));
       await request('macro', {name:'ACE_TAG_READ', args:{ACE:entry.ace,SLOT:entry.slot}});
-      notify('已提交 RFID 读取，请以设备返回的标签为准');
+      notify(t('已提交 RFID 读取，请以设备返回的标签为准', "RFID read requested. Check the tag reported by the device."));
       resetEditor();
     })));
     mat.focus();
@@ -356,27 +358,27 @@ export function mountMaterial(ctx) {
     const preview = continuingBatch ? await batch('parking_preview',{batch:continuingBatch})
       : await batch('preview',{action,slots:rows});
     if (!alive) return;
-    if (!Array.isArray(preview.slots)) throw Error('未收到设备的料槽预检结果');
-    const lines = preview.slots.map(s => target(s.ace,s.slot) + '：' + (s.detail || taskLabels[s.state] || s.state));
-    if (!preview.ticket) throw Error(lines.join('\n') || '当前没有可执行的料槽');
+    if (!Array.isArray(preview.slots)) throw Error(t('未收到设备的料槽预检结果', "Slot preflight results were not returned."));
+    const lines = preview.slots.map(s => target(s.ace,s.slot) + t('：', ": ") + (s.detail || taskLabels[s.state] || s.state));
+    if (!preview.ticket) throw Error(lines.join('\n') || t('当前没有可执行的料槽', "No slots are eligible for this operation."));
     const physical = preview.needs_parking_confirmation === true;
     const prompt = [actionLabels[action],...lines,
-      physical ? '请到机器旁逐一检查标为“需检查独立支管”的耗材。确认尖端都已离开公共料管，位于各自的独立支管后，再确认执行。' : '确认执行上述可用料槽？'];
+      physical ? t('请到机器旁逐一检查标为“需检查独立支管”的耗材。确认尖端都已离开公共料管，位于各自的独立支管后，再确认执行。', "Check each slot marked “Check individual feed tube” at the printer. Confirm that every filament tip has cleared the shared tube and is parked in its own tube before proceeding.") : t('确认执行上述可用料槽？', "Run this operation on the eligible slots listed above?")];
     if (!await ctx.confirm(prompt.join('\n')) || !alive) return;
     const accepted = await batch('start',{ticket:preview.ticket,confirm_parked:physical});
-    if (!accepted.batch || !Array.isArray(accepted.tasks) || !accepted.tasks.length) throw Error('设备未确认受理，请检查任务记录');
+    if (!accepted.batch || !Array.isArray(accepted.tasks) || !accepted.tasks.length) throw Error(t('设备未确认受理，请检查任务记录', "The printer did not accept the operation. Check the task log."));
     lastBatch = accepted.batch;
     try { sessionStorage.setItem('u1.material.batch',lastBatch); } catch {}
     selected.clear();
     resetEditor();
-    notify('已受理 ' + accepted.tasks.length + ' 个料槽，请查看各槽任务状态');
+    notify(t(`已受理 ${accepted.tasks.length} 个料槽，请查看各槽任务状态`, `Accepted ${accepted.tasks.length} slot requests. Check each slot’s task status.`));
   }
 
   function paintTasks() {
     if (!alive) return;
     const rows = [...taskData.filter(t => !terminal.has(t.state)),...taskData.filter(t => terminal.has(t.state)).slice(-16).reverse()];
     tasksBox.hidden = !rows.length && !taskError;
-    tasksBox.replaceChildren(node('h3','料槽任务'));
+    tasksBox.replaceChildren(node('h3',t('料槽任务', "Slot tasks")));
     if (taskError) tasksBox.append(node('p',taskError,'mat-message'));
     const parkingBatches = new Set();
     for (const task of rows) {
@@ -386,11 +388,11 @@ export function mountMaterial(ctx) {
         (taskLabels[task.state] || task.state)));
       if (task.detail) row.append(node('small',task.detail, 'muted'));
       if (!terminal.has(task.state) && task.cancel_mode && task.cancel_mode !== 'none' && task.state !== 'stopping') {
-        row.append(button('停止此槽',() => perform(async () => {
-          if (!await ctx.confirm('停止 ' + target(task.ace,task.slot) + ' 的此项任务？') || !alive) return;
+        row.append(button(t('停止此槽', "Stop this slot"),() => perform(async () => {
+          if (!await ctx.confirm(t(`停止 ${target(task.ace,task.slot)} 的此项任务？`, `Stop this task for ${target(task.ace,task.slot)}?`)) || !alive) return;
           const result = await batch('stop',{task:task.id});
-          if (!result.accepted) throw Error('停止未受理，请核对当前任务状态');
-          notify(result.state === 'after_head' ? '将在当前喷头操作结束时停止' : '已受理停止请求');
+          if (!result.accepted) throw Error(t('停止未受理，请核对当前任务状态', "Stop request not accepted. Check the task status."));
+          notify(result.state === 'after_head' ? t('将在当前喷头操作结束时停止', "Stopping after the current toolhead operation") : t('已受理停止请求', "Stop request accepted"));
         }), actionBusy || !!taskError));
       }
       if (task.state === 'awaiting_parking') parkingBatches.add(task.batch);
@@ -398,7 +400,7 @@ export function mountMaterial(ctx) {
     }
     for (const id of parkingBatches) {
       const bays = rows.filter(t => t.batch === id && t.state === 'awaiting_parking').map(t => target(t.ace,t.slot));
-      tasksBox.append(button('检查停泊 · ' + bays.join('、'), () => perform(() => begin('eject', [], id)),actionBusy || !!taskError));
+      tasksBox.append(button(t('检查停泊 · ', "Check parking · ") + bays.join(t('、', ", ")), () => perform(() => begin('eject', [], id)),actionBusy || !!taskError));
     }
   }
 
@@ -408,9 +410,9 @@ export function mountMaterial(ctx) {
       const tasks = data?.result?.status?.ace?.material_batch_tasks;
       if (Array.isArray(tasks)) return tasks;
     } catch (err) { if (!lastBatch) throw err; }
-    if (!lastBatch) throw Error('任务状态未知');
+    if (!lastBatch) throw Error(t('任务状态未知', "Task status unknown"));
     const data = await batch('status',{batch:lastBatch});
-    if (!Array.isArray(data.tasks)) throw Error('任务状态未知');
+    if (!Array.isArray(data.tasks)) throw Error(t('任务状态未知', "Task status unknown"));
     return data.tasks;
   }
 
@@ -426,13 +428,13 @@ export function mountMaterial(ctx) {
         for (const [id,entry] of selected) if (!at(entry) || !findSlot(findUnit(entry.ace),entry.slot)) selected.delete(id);
       } else {
         model = null;
-        error = state.status === 'rejected' ? '耗材状态读取失败：' + state.reason.message :
-          '未取得打印机的实时耗材状态';
+        error = state.status === 'rejected' ? t('耗材状态读取失败：', "Could not read filament status: ") + state.reason.message :
+          t('未取得打印机的实时耗材状态', "No current filament status was returned.");
         selected.clear();
       }
       const changed = tasks.status === 'fulfilled' ? JSON.stringify(tasks.value) !== JSON.stringify(taskData) || taskError : true;
       if (tasks.status === 'fulfilled') { taskData = tasks.value; taskError = ''; }
-      else { taskError = '任务状态读取失败：' + tasks.reason.message; }
+      else { taskError = t('任务状态读取失败：', "Could not read task status: ") + tasks.reason.message; }
       paint();
       if (changed) paintTasks();
     } finally { polling = false; }

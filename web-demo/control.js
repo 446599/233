@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { createPrintDetails, printObjects } from './print-details.js';
 import { createCameraCard, createMonitorMedia } from './monitor-media.js';
 
@@ -7,7 +8,7 @@ const apiBase = '/multiace/api';
 const heaters = ['extruder', 'extruder1', 'extruder2', 'extruder3'];
 const machineQuery = '/printer/objects/query?' + printObjects + '&toolhead=position,homed_axes,extruder&heater_bed=temperature,target&'
   + heaters.map(name => name + '=temperature,target').join('&');
-const jobNames = {standby:'待机', printing:'打印中', paused:'已暂停', complete:'打印完成', cancelled:'已取消', error:'打印错误'};
+const jobNames = {standby:t('待机', "Standby"), printing:t('打印中', "Printing"), paused:t('已暂停', "Paused"), complete:t('打印完成', "Print complete"), cancelled:t('已取消', "Canceled"), error:t('打印错误', "Print error")};
 const numeric = value => typeof value === 'number' && Number.isFinite(value);
 const deg = value => numeric(value) ? Math.round(value) + ' °C' : '—';
 const readStatus = response => response?.result?.status || {};
@@ -55,10 +56,10 @@ function controlPanel(ctx, overview) {
   `;
   pane.append(style);
   ctx.root.replaceChildren(pane);
-  const stateText = node('p','muted','正在读取打印机状态…');
+  const stateText = node('p','muted',t('正在读取打印机状态…', "Reading printer status…"));
   stateText.setAttribute('role','status');
   pane.append(stateText);
-  const headPanel = card('喷头');
+  const headPanel = card(t('喷头', "Toolheads"));
   const heads = node('div','op-heads');
   let selected = Number.isInteger(ctx.head) && ctx.head >= 0 && ctx.head < 4 ? ctx.head : 0;
   let machine = {}, machineTime, printControl = null, routes = null, cfg = {};
@@ -112,10 +113,10 @@ function controlPanel(ctx, overview) {
       if (closed) return;
       await readMachine();
       if (closed) return;
-      if (!allowed()) throw new Error('设备状态已变化，请核对后重试。');
+      if (!allowed()) throw new Error(t('设备状态已变化，请核对后重试。', "The printer status changed. Check it and try again."));
       const result = await send();
-      if (result?.ok === false) throw new Error(result.detail || '设备拒绝了操作');
-      if (!closed) ctx.notice(result?.queued ? '命令已排队，请等待设备执行。' : '命令已提交，正在读取设备状态。');
+      if (result?.ok === false) throw new Error(result.detail || t('设备拒绝了操作', "The printer rejected the operation."));
+      if (!closed) ctx.notice(result?.queued ? t('命令已排队，请等待设备执行。', "Command queued. Waiting for the printer.") : t('命令已提交，正在读取设备状态。', "Command sent. Reading printer status."));
     } catch (error) {
       if (!closed) ctx.notice(error.message || String(error));
     } finally {
@@ -135,9 +136,10 @@ function controlPanel(ctx, overview) {
 
   onUpdate(() => {
     const state = machine.webhooks?.state;
-    stateText.textContent = !state ? '无法读取打印机状态，请检查连接。'
-      : state !== 'ready' ? 'Klipper 状态 · ' + state
-      : '模拟打印机就绪' + (routes ? ' · ACE 在线 ' + (routes.aces || []).filter(a => a.connected === true).length + ' 台' : ' · 暂无 ACE 数据');
+    const online = routes?.aces?.filter(a => a.connected === true).length ?? 0;
+    stateText.textContent = !state ? t('无法读取打印机状态，请检查连接。', "Could not read printer status. Check the connection.")
+      : state !== 'ready' ? t('Klipper 状态 · ', "Klipper status · ") + state
+      : t('模拟打印机就绪', "Simulated printer ready") + (routes ? t(` · ACE 在线 ${online} 台`, ` · ${online} ACE units online`) : t(' · 暂无 ACE 数据', " · No ACE data"));
   });
   heaters.forEach((name, index) => {
     const select = button('', () => {
@@ -147,7 +149,7 @@ function controlPanel(ctx, overview) {
       if (overview) ctx.open('control');
       else { nozzleInput.value = ''; update(); }
     });
-    const title = node('span','op-head-label', '喷头 ' + (index+1));
+    const title = node('span','op-head-label', t('喷头 ', "Toolhead ") + (index+1));
     const temp = node('strong');
     const route = node('span','muted op-route');
     select.append(title, temp, route);
@@ -157,41 +159,41 @@ function controlPanel(ctx, overview) {
       select.disabled = busy;
       select.setAttribute('aria-pressed', String(!overview && index === selected));
       temp.textContent = deg(machine[name]?.temperature);
-      if (lane?.filament_at_extruder === false) route.textContent = '喷头空载';
+      if (lane?.filament_at_extruder === false) route.textContent = t('喷头空载', "Toolhead empty");
       else if (lane?.head_source_known === true && Number.isInteger(lane.ace) && Number.isInteger(lane.slot))
-        route.textContent = 'ACE ' + (lane.ace+1) + ' · 槽 ' + (lane.slot+1);
-      else route.textContent = lane?.manual ? '手动供料' : lane?.feeder ? '侧边供料' : '来源待确认';
+        route.textContent = 'ACE ' + (lane.ace+1) + t(' · 槽 ', " · Slot ") + (lane.slot+1);
+      else route.textContent = lane?.manual ? t('手动供料', "Manual feed") : lane?.feeder ? t('侧边供料', "Side feed") : t('来源待确认', "Source unknown");
     });
   });
   headPanel.append(heads);
   const columns = node('div','op-section');
-  const printCard = card('打印任务');
+  const printCard = card(t('打印任务', "Print job"));
   const printDetails = createPrintDetails(ctx, {showTune:overview});
   printCard.append(printDetails.root);
   onUpdate(() => printDetails.update(machine, machineTime));
-  appendRow(printCard, button('文件与打印预检', () => ctx.open('jobs')));
+  appendRow(printCard, button(t('文件与打印预检', "Files and print preflight"), () => ctx.open('jobs')));
   if (overview) pane.append(printCard, createMonitorMedia(ctx), headPanel, columns);
   else {
     pane.append(headPanel, columns);
     columns.append(printCard);
   }
 
-  const temperature = card('机内温度');
+  const temperature = card(t('机内温度', "Printer temperatures"));
   const stats = node('div','op-stats');
   const bedValue = node('b'), chamber = node('b'), mounted = node('b');
-  labelValue(stats,'热床 / 目标',bedValue); labelValue(stats,'腔体',chamber); labelValue(stats,'当前挤出机',mounted);
+  labelValue(stats,t('热床 / 目标', "Bed / target"),bedValue); labelValue(stats,t('腔体', "Chamber"),chamber); labelValue(stats,t('当前挤出机', "Active extruder"),mounted);
   temperature.append(stats);
   columns.append(temperature);
   onUpdate(() => {
     bedValue.textContent = deg(machine.heater_bed?.temperature) + ' / ' + deg(machine.heater_bed?.target);
     chamber.textContent = deg(printControl?.enclosure?.temp);
     const i = heaters.indexOf(machine.toolhead?.extruder);
-    mounted.textContent = i === -1 ? '—' : '喷头 ' + (i+1);
+    mounted.textContent = i === -1 ? '—' : t('喷头 ', "Toolhead ") + (i+1);
   });
 
   let nozzleInput;
   if (!overview) {
-    const heat = card('温度设定');
+    const heat = card(t('温度设定', "Temperature settings"));
     function temperatureRow(bed) {
       const label = node('label');
       const text = node('span');
@@ -203,18 +205,18 @@ function controlPanel(ctx, overview) {
       const heater = () => bed ? 'heater_bed' : heaters[selected];
       const limit = () => Number(cfg[heater()]?.max_temp);
       const can = () => ready() && validJob() && numeric(machine[heater()]?.temperature) && Number.isFinite(limit()) && limit() > 0;
-      const set = button('应用', () => {
+      const set = button(t('应用', "Apply"), () => {
         const id = heater();
         const target = input.valueAsNumber;
         if (!Number.isInteger(target) || target < 0 || target > limit()) {
-          ctx.notice('请输入 0 至 ' + limit() + ' 的整数温度。'); return;
+          ctx.notice(t(`请输入 0 至 ${limit()} 的整数温度。`, `Enter a whole number from 0 to ${limit()} °C.`)); return;
         }
         void execute(() => can() && heater() === id && target <= limit(), () =>
           ctx.api('/printer/gcode/script', {method:'POST',body:{script:'SET_HEATER_TEMPERATURE HEATER=' + id + ' TARGET=' + target}}));
       });
       enabled.push([set, can]);
       onUpdate(() => {
-        text.textContent = bed ? '热床' : '喷头 ' + (selected+1);
+        text.textContent = bed ? t('热床', "Bed") : t('喷头 ', "Toolhead ") + (selected+1);
         const target = machine[heater()]?.target;
         input.placeholder = numeric(target) ? String(Math.round(target)) : '—';
         if (Number.isFinite(limit())) input.max = String(limit());
@@ -227,30 +229,30 @@ function controlPanel(ctx, overview) {
     temperatureRow(true);
     columns.append(heat);
 
-    const movement = card('移动与喷头操作');
+    const movement = card(t('移动与喷头操作', "Motion and toolhead controls"));
     const xyz = node('p','muted');
     movement.append(xyz);
     onUpdate(() => {
       const pos = machine.toolhead?.position;
       xyz.textContent = Array.isArray(pos) && pos.slice(0,3).length === 3 && pos.slice(0,3).every(numeric)
         ? ['X','Y','Z'].map((a,i) => a + ' ' + pos[i].toFixed(1)).join('   ') + ' mm'
-        : '位置未读取';
+        : t('位置未读取', "Position unavailable");
     });
-    appendRow(movement, button('机身控制 · 移动、取放喷头与挤出', () => ctx.open('screen')));
-    movement.append(node('p','muted','取放喷头或手动挤出时，请在机身控制画面中确认目标喷头。'));
+    appendRow(movement, button(t('机身控制 · 移动、取放喷头与挤出', "Printer screen · Motion, tool changes and extrusion"), () => ctx.open('screen')));
+    movement.append(node('p','muted',t('取放喷头或手动挤出时，请在机身控制画面中确认目标喷头。', "Confirm the target toolhead on the printer screen before changing tools or extruding manually.")));
     columns.append(movement);
-    const tuning = card('打印调节');
+    const tuning = card(t('打印调节', "Print tuning"));
     for (const [name,label,statusKey,min,max] of [
-      ['speed','速度','speed_factor',25,300], ['flow','流量','extrude_factor',75,125], ['fan','部件风扇','fan',0,100]
+      ['speed',t('速度', "Speed"),'speed_factor',25,300], ['flow',t('流量', "Flow"),'extrude_factor',75,125], ['fan',t('部件风扇', "Part-cooling fan"),'fan',0,100]
     ]) {
       const tag = node('label','',label);
       const input = node('input');
       input.type = 'number'; input.step='1'; input.min=String(min); input.max=String(max);
       tag.append(input, document.createTextNode(' %'));
       const can = () => ready() && validJob() && numeric(printControl?.[statusKey]);
-      const b = button('应用', () => {
+      const b = button(t('应用', "Apply"), () => {
         const value = input.valueAsNumber;
-        if (!Number.isInteger(value) || value < min || value > max) {ctx.notice('请输入 ' + min + ' 至 ' + max + ' 的整数百分比。'); return;}
+        if (!Number.isInteger(value) || value < min || value > max) {ctx.notice(t(`请输入 ${min} 至 ${max} 的整数百分比。`, `Enter a whole percentage from ${min} to ${max}.`)); return;}
         void execute(can, () => verb(name,value));
       });
       enabled.push([b,can]);

@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { createPlatePreview, printObjectsOnPlate } from './print-plate.js';
 
 const printControl = '/multiace/api/print-control';
@@ -26,12 +27,12 @@ export function createPrintActions(ctx, refresh, {showTune = true} = {}) {
   const plate = el('div', {class:'print-plate-mount'});
   const absent = el('p', {class:'muted print-plate-note'});
   const count = el('p', {class:'print-selection-count', role:'status'});
-  const apply = el('button', {type:'button', class:'primary', onclick:skipSelected}, '跳过所选模型');
-  const picker = el('details', {class:'print-object-picker'}, el('summary', {}, '跳过模型'),
+  const apply = el('button', {type:'button', class:'primary', onclick:skipSelected}, t('跳过所选模型', "Skip selected models"));
+  const picker = el('details', {class:'print-object-picker'}, el('summary', {}, t('跳过模型', "Skip models")),
     el('div', {class:'print-plate-layout'}, plate, el('div', {class:'print-plate-guide'},
-      el('p', {}, '在俯视预览中点击模型勾选。'), count,
-      el('div', {class:'print-plate-legend'}, ...[['current','正在打印'], ['selected','已勾选'],
-        ['skipped','已跳过']].map(([state,label]) => el('span', {'data-state':state}, label))),
+      el('p', {}, t('在俯视预览中点击模型勾选。', "Select models in the top view.")), count,
+      el('div', {class:'print-plate-legend'}, ...[['current',t('正在打印', "Printing")], ['selected',t('已勾选', "Selected")],
+        ['skipped',t('已跳过', "Skipped")]].map(([state,label]) => el('span', {'data-state':state}, label))),
       apply)), absent);
   const bar = el('div', {class:'row print-action-bar'});
   const root = el('div', {class:'print-actions'}, bar, picker);
@@ -51,10 +52,10 @@ export function createPrintActions(ctx, refresh, {showTune = true} = {}) {
       const current = await refresh();
       if (ctx.signal.aborted) return;
       if (!sameJob(before, current) || !allowed(current))
-        throw new Error('打印任务或对象状态已变化，请重新核对。');
+        throw new Error(t('打印任务或对象状态已变化，请重新核对。', "The job or model status has changed. Check the selection again."));
       const result = await command(current);
-      if (result?.ok === false) throw new Error(result.detail || '打印机拒绝了操作');
-      if (!ctx.signal.aborted) ctx.notice(result?.queued ? '操作已排队，等待打印机确认。' : '操作已提交，正在读取打印机状态。');
+      if (result?.ok === false) throw new Error(result.detail || t('打印机拒绝了操作', "The printer rejected the command"));
+      if (!ctx.signal.aborted) ctx.notice(result?.queued ? t('操作已排队，等待打印机确认。', "Command queued. Waiting for the printer.") : t('操作已提交，正在读取打印机状态。', "Command sent. Checking printer status."));
     } catch (error) {
       if (!ctx.signal.aborted) ctx.notice(error.message || String(error));
     } finally {
@@ -83,7 +84,8 @@ export function createPrintActions(ctx, refresh, {showTune = true} = {}) {
       const excluded = exclusions(status);
       return targets.every(name => canSkip(status, name, known, excluded));
     };
-    const confirm = '跳过已勾选的 ' + targets.length + ' 个模型？本次打印将停止打印这些模型，已打印部分会保留。';
+    const confirm = t(`跳过已勾选的 ${targets.length} 个模型？本次打印将停止打印这些模型，已打印部分会保留。`,
+      `Skip ${targets.length} selected ${targets.length === 1 ? 'model' : 'models'}? The printed parts will remain on the bed.`);
     void execute(stillValid, async status => {
       const script = targets.map(name => 'EXCLUDE_OBJECT NAME=' + name).join('\n');
       const response = await post('/printer/gcode/script', {script});
@@ -98,28 +100,29 @@ export function createPrintActions(ctx, refresh, {showTune = true} = {}) {
   }
 
   const controls = [
-    ['暂停', allowed(['printing']), () => post(printControl,{verb:'pause'})],
-    ['继续', allowed(['paused']), () => post(printControl,{verb:'resume'}),
-      () => '继续当前打印任务？'],
-    ['取消打印', allowed(['printing','paused']), () => post(printControl,{verb:'cancel'}),
-      () => '取消当前打印任务？本次打印将结束。'],
-    ['重新打印', status => ready(status) && Boolean(job(status).filename) && ended(job(status).state),
+    ['pause', t('暂停', "Pause"), allowed(['printing']), () => post(printControl,{verb:'pause'})],
+    ['resume', t('继续', "Resume"), allowed(['paused']), () => post(printControl,{verb:'resume'}),
+      () => t('继续当前打印任务？', "Resume the current print?")],
+    ['cancel', t('取消打印', "Cancel print"), allowed(['printing','paused']), () => post(printControl,{verb:'cancel'}),
+      () => t('取消当前打印任务？本次打印将结束。', "Cancel the current print? This ends the job.")],
+    ['reprint', t('重新打印', "Reprint"), status => ready(status) && Boolean(job(status).filename) && ended(job(status).state),
       status => post('/multiace/api/history/reprint',{filename:job(status).filename}),
-      status => '重新打印「' + job(status).filename + '」？将沿用打印机里的原文件和换料设置，请先核对耗材。']
-  ].map(([label, allow, command, confirmation]) => {
-    const button = el('button', {type:'button', class:label === '取消打印' ? 'danger' : '',
+      status => t(`重新打印「${job(status).filename}」？将沿用打印机里的原文件和换料设置，请先核对耗材。`,
+        `Reprint “${job(status).filename}”? Check the filament before reusing the saved file and swap settings.`)]
+  ].map(([id, label, allow, command, confirmation]) => {
+    const button = el('button', {type:'button', class:id === 'cancel' ? 'danger' : '',
       onclick:() => void execute(allow, command, confirmation)}, label);
     bar.append(button);
-    return {button, allow, label};
+    return {button, allow, id};
   });
-  const tune = showTune ? el('a', {class:'print-tune', href:'#control'}, '打印调节') : null;
+  const tune = showTune ? el('a', {class:'print-tune', href:'#control'}, t('打印调节', "Print tuning")) : null;
   if (tune) bar.append(tune);
 
   function render() {
     const state = job(latest).state;
     const filePresent = Boolean(job(latest).filename);
-    for (const {button, allow, label} of controls) {
-      button.hidden = !filePresent || (label === '重新打印' ? !ended(state) : !running(state));
+    for (const {button, allow, id} of controls) {
+      button.hidden = !filePresent || (id === 'reprint' ? !ended(state) : !running(state));
       button.disabled = busy || !allow(latest);
     }
     if (tune) tune.hidden = !running(state);
@@ -144,11 +147,12 @@ export function createPrintActions(ctx, refresh, {showTune = true} = {}) {
     }
     const missing = known.length - rows.length;
     absent.hidden = Boolean(rows.length && !missing);
-    absent.textContent = missing ? missing + ' 个模型没有俯视定位信息，无法从预览中选择。'
-      : '当前任务未提供模型的俯视定位信息。';
+    absent.textContent = missing ? t(`${missing} 个模型没有俯视定位信息，无法从预览中选择。`,
+      `${missing} ${missing === 1 ? 'model has' : 'models have'} no position data and cannot be selected.`)
+      : t('当前任务未提供模型的俯视定位信息。', "This job does not include top-view model positions.");
     plate.parentElement.hidden = !rows.length;
-    count.textContent = '已勾选 ' + selected.size + ' 个'
-      + (waiting.size ? ' · ' + waiting.size + ' 个等待设备确认' : '');
+    count.textContent = t(`已勾选 ${selected.size} 个`, `${selected.size} selected`)
+      + (waiting.size ? t(` · ${waiting.size} 个等待设备确认`, ` · ${waiting.size} awaiting printer confirmation`) : '');
     apply.disabled = busy || !selected.size || !hasActiveJob(latest);
     const signature = JSON.stringify(rows);
     if (signature === lastPlot) return;

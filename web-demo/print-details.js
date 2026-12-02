@@ -1,10 +1,11 @@
+import { locale, t } from './i18n.js';
 import { createPrintActions } from './print-actions.js';
 
 const stats = 'print_stats=filename,state,print_duration,total_duration,filament_used,info,message';
 export const printObjects = 'webhooks=state&' + stats
   + '&display_status=progress,message&virtual_sdcard=progress,file_position,file_size'
   + '&exclude_object=objects,excluded_objects,current_object';
-const states = {printing:'打印中', paused:'已暂停', complete:'打印完成', cancelled:'已取消', error:'打印失败'};
+const states = {printing:t('打印中', "Printing"), paused:t('已暂停', "Paused"), complete:t('打印完成', "Print complete"), cancelled:t('已取消', "Canceled"), error:t('打印失败', "Print failed")};
 const running = state => state === 'printing' || state === 'paused';
 const number = value => Number.isFinite(value) && value >= 0;
 const count = value => Number.isInteger(value) && value > 0;
@@ -13,9 +14,10 @@ const missing = '—';
 function duration(value) {
   if (!number(value)) return missing;
   const minutes = Math.floor(value / 60);
-  if (minutes < 1 && value > 0) return '不到 1 分钟';
-  if (minutes < 60) return minutes + ' 分钟';
-  return Math.floor(minutes / 60) + ' 小时 ' + minutes % 60 + ' 分钟';
+  if (minutes < 1 && value > 0) return t('不到 1 分钟', "Less than 1 min");
+  if (minutes < 60) return t(`${minutes} 分钟`, `${minutes} min`);
+  const hours = Math.floor(minutes / 60), remainder = minutes % 60;
+  return t(`${hours} 小时 ${remainder} 分钟`, `${hours} h ${remainder} min`);
 }
 
 function ratio(...candidates) {
@@ -48,19 +50,19 @@ export function createPrintDetails(ctx, options) {
   const name = el('strong', {class:'print-file'});
   const badge = el('span', {class:'print-state'});
   const percent = el('strong', {class:'print-percent'});
-  const progress = el('progress', {max:100, 'aria-label':'打印进度'});
+  const progress = el('progress', {max:100, 'aria-label':t('打印进度', "Print progress")});
   const message = el('p', {class:'print-message muted', hidden:true});
   const metrics = el('dl', {class:'print-metrics'});
   const values = new Map();
-  for (const label of ['层数', '已用时间', '预计剩余', '预计完成', '已用耗材']) {
+  for (const label of [t('层数', "Layer"), t('已用时间', "Elapsed"), t('预计剩余', "Time left"), t('预计完成', "Estimated finish"), t('已用耗材', "Filament used")]) {
     const value = el('dd');
     metrics.append(el('div', {}, el('dt', {}, label), value));
     values.set(label, value);
   }
   const preview = el('figure', {class:'print-preview', hidden:true});
-  const previewState = el('span', {class:'muted'}, '正在读取预览…');
+  const previewState = el('span', {class:'muted'}, t('正在读取预览…', "Loading preview…"));
   const previewButton = el('button', {type:'button', class:'print-preview-trigger',
-    title:'打开模型俯视选图', 'aria-label':'打开模型俯视选图', onclick:() => actions.openPicker()});
+    title:t('打开模型俯视选图', "Open the model selector"), 'aria-label':t('打开模型俯视选图', "Open the model selector"), onclick:() => actions.openPicker()});
   const body = el('div', {class:'print-main'}, preview, el('div', {class:'print-content'},
     el('div', {class:'print-summary'}, el('div', {class:'print-identity'}, badge, name), percent),
     progress, metrics, message));
@@ -89,7 +91,7 @@ export function createPrintDetails(ctx, options) {
         if (!blob.type.startsWith('image/') || !blob.size || blob.size > 3 * 1024 * 1024)
           throw new Error('Invalid thumbnail');
         source = URL.createObjectURL(blob);
-        const image = el('img', {alt:'当前模型预览', src:source});
+        const image = el('img', {alt:t('当前模型预览', "Preview of the current model"), src:source});
         await image.decode();
         if (request !== generation || ctx.signal.aborted) return;
         releasePreview();
@@ -104,7 +106,7 @@ export function createPrintDetails(ctx, options) {
         if (source) URL.revokeObjectURL(source);
       }
     }
-    if (request === generation && !ctx.signal.aborted) previewState.textContent = '暂无模型预览';
+    if (request === generation && !ctx.signal.aborted) previewState.textContent = t('暂无模型预览', "No model preview");
   }
 
   function render() {
@@ -119,10 +121,10 @@ export function createPrintDetails(ctx, options) {
     const total = count(job.info?.total_layer) ? job.info.total_layer : metadata?.layer_count;
     const totalDuration = number(job.total_duration) ? job.total_duration : elapsed;
 
-    badge.textContent = states[state] || (state === 'standby' ? '待机' : '状态不可用');
+    badge.textContent = states[state] || (state === 'standby' ? t('待机', "Idle") : t('状态不可用', "Status unavailable"));
     badge.dataset.state = state || '';
     previewButton.disabled = !running(state);
-    name.textContent = file || (state === 'standby' ? '等待打印任务' : '未读取到打印任务');
+    name.textContent = file || (state === 'standby' ? t('等待打印任务', "Waiting for a print job") : t('未读取到打印任务', "No print job found"));
     progress.hidden = percent.hidden = !file || p === undefined;
     if (!progress.hidden) {
       progress.value = p * 100;
@@ -130,16 +132,16 @@ export function createPrintDetails(ctx, options) {
     }
 
     metrics.hidden = !file;
-    values.get('层数').textContent = count(total)
+    values.get(t('层数', "Layer")).textContent = count(total)
       ? (count(current) ? current : missing) + ' / ' + total
-      : count(current) ? '第 ' + current + ' 层' : missing;
-    values.get('已用时间').textContent = duration(totalDuration);
-    values.get('预计剩余').textContent = duration(remaining);
-    values.get('预计完成').textContent = state === 'printing' && number(remaining)
-      ? new Date(Date.now() + remaining * 1000).toLocaleString('zh-CN',
+      : count(current) ? t(`第 ${current} 层`, `Layer ${current}`) : missing;
+    values.get(t('已用时间', "Elapsed")).textContent = duration(totalDuration);
+    values.get(t('预计剩余', "Time left")).textContent = duration(remaining);
+    values.get(t('预计完成', "Estimated finish")).textContent = state === 'printing' && number(remaining)
+      ? new Date(Date.now() + remaining * 1000).toLocaleString(locale,
           {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit', hour12:false})
       : missing;
-    values.get('已用耗材').textContent = number(job.filament_used)
+    values.get(t('已用耗材', "Filament used")).textContent = number(job.filament_used)
       ? (job.filament_used / 1000).toFixed(2) + ' m' : missing;
 
     const detail = job.message || (running(state) ? latest.display_status?.message : '');
@@ -167,7 +169,7 @@ export function createPrintDetails(ctx, options) {
       releasePreview();
       preview.hidden = !file;
       if (file) {
-        previewState.textContent = '正在读取预览…';
+        previewState.textContent = t('正在读取预览…', "Loading preview…");
         preview.append(previewState);
         ctx.api('/server/files/metadata?' + new URLSearchParams({filename:file}), {signal:ctx.signal})
           .then(data => data.result || null).catch(() => null).then(data => {

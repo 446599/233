@@ -182,3 +182,4 @@ dialog{width:min(450px,92vw);border:1px solid var(--line);border-radius:16px;pad
 .demo-screen{display:block;max-width:100%;height:auto;border:1px solid var(--line);border-radius:10px}
 
 .demo-credits{display:flex;flex-wrap:wrap;gap:12px;color:var(--muted);font-size:12px;margin-top:20px}
+.demo-header-links{display:flex;align-items:center;gap:14px;font-size:13px;color:var(--muted)}

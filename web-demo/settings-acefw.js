@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 export const ACEFW_CATALOG_URL = '/multiace/api/acefw/catalog';
 export const ACEFW_STATUS_URL = '/multiace/api/acefw/status';
 export const ACEFW_FLASH_URL = '/multiace/api/acefw/flash';
@@ -18,8 +20,8 @@ export function renderAceFwSection(ctx, state, helpers) {
   const cat = state.acefwCatalog;
   if (!cat) {
     return [el('article', {class: 'card stack settings-card'},
-      el('h2', {}, 'ACE2K 固件版本、自构建下载与单台手动烧写'),
-      el('p', {class: 'muted u1-soft-note'}, state.acefwNote || 'ACE 固件管理接口暂未连接。'))];
+      el('h2', {}, t('ACE2K 固件版本、自构建下载与单台手动烧写', 'ACE2K versions, custom builds and manual updates')),
+      el('p', {class: 'muted u1-soft-note'}, state.acefwNote || t('ACE 固件管理接口暂未连接。', 'The ACE firmware service is disconnected.')))];
   }
 
   const units = cat.units || [];
@@ -32,28 +34,31 @@ export function renderAceFwSection(ctx, state, helpers) {
 
   // 1. Live 4-unit version overview
   const unitCard = el('article', {class: 'card stack settings-card'});
-  unitCard.append(el('h2', {}, 'ACE2K 设备构建版本一览'),
-    el('p', {class: 'muted'}, '实时查看已连接 ACE 的型号、协议、当前固件版本、空槽旋转支持与序列号 UID。'));
+  unitCard.append(el('h2', {}, t('ACE2K 设备构建版本一览', 'ACE2K firmware by device')),
+    el('p', {class: 'muted'}, t(
+      '实时查看已连接 ACE 的型号、协议、当前固件版本、空槽旋转支持与序列号 UID。',
+      'See the model, protocol, firmware, empty-slot rotation support and UID for each connected ACE.',
+    )));
 
   if (!units.length) {
-    unitCard.append(el('p', {class: 'muted'}, '暂未检测到 ACE 单元。'));
+    unitCard.append(el('p', {class: 'muted'}, t('暂未检测到 ACE 单元。', 'No ACE units detected.')));
   } else {
     const tblWrap = el('div', {class: 'u1-table-wrap'});
     const table = el('table', {class: 'u1-table'},
       el('thead', {}, el('tr', {},
-        el('th', {}, '料盒'), el('th', {}, '型号 / 协议'), el('th', {}, '当前固件'),
-        el('th', {}, '空槽旋转'), el('th', {}, 'UID / 串口'))));
+        el('th', {}, t('料盒', 'ACE unit')), el('th', {}, t('型号 / 协议', 'Model / Protocol')), el('th', {}, t('当前固件', 'Current firmware')),
+        el('th', {}, t('空槽旋转', 'Empty-slot rotation')), el('th', {}, t('UID / 串口', 'UID / Serial port')))));
     const tbody = el('tbody');
     for (const u of units) {
       const rotBadge = u.dry_rotation_supported
-        ? el('span', {class: 'u1-badge u1-badge-live'}, u.dry_rotation_enabled ? '已支持（已开）' : '已支持')
-        : el('span', {class: 'u1-badge u1-badge-muted'}, '不支持');
+        ? el('span', {class: 'u1-badge u1-badge-live'}, u.dry_rotation_enabled ? t('已支持（已开）', 'Supported (enabled)') : t('已支持', 'Supported'))
+        : el('span', {class: 'u1-badge u1-badge-muted'}, t('不支持', 'Unsupported'));
       const fwBadge = el('span', {class: 'u1-badge ' + (u.firmware ? 'u1-badge-live' : 'u1-badge-muted')},
-        u.firmware || (u.connected ? '未知' : '离线'));
+        u.firmware || (u.connected ? t('未知', 'Unknown') : t('离线', 'Offline')));
       tbody.append(el('tr', {},
         el('td', {}, el('strong', {}, u.label || `ACE ${u.idx + 1}`),
           u.unit_name ? el('div', {class: 'muted'}, u.unit_name) : null,
-          el('div', {class: 'muted'}, u.connected ? '在线' : '离线')),
+          el('div', {class: 'muted'}, u.connected ? t('在线', 'Online') : t('离线', 'Offline'))),
         el('td', {}, `${u.model || '—'} / ${u.protocol || '—'}`),
         el('td', {}, fwBadge),
         el('td', {}, rotBadge),
@@ -69,18 +74,24 @@ export function renderAceFwSection(ctx, state, helpers) {
 
   // 2. Standard ACE2K comparison and download card
   const cmpCard = el('article', {class: 'card stack settings-card'});
-  cmpCard.append(el('h2', {}, '标准 ACE2K 固件下载与功能对比'),
+  cmpCard.append(el('h2', {}, t('标准 ACE2K 固件下载与功能对比', 'Standard ACE2K downloads and feature comparison')),
     el('div', {class: 'u1-warn-box'},
-      el('strong', {}, '请先核对目标 ACE 和当前固件'),
-      el('p', {}, '0.17.0-r2 适用于运行标准 ACE2K 固件的 ACE 2 Pro。使用专用固件的设备，请保留对应的固件。'),
-      el('p', {}, '• 注意：刷写固件后烘干学习计数会清零，首次完整加热周期会重新学习升温速率。')));
+      el('strong', {}, t('请先核对目标 ACE 和当前固件', 'Check the target ACE and its current firmware')),
+      el('p', {}, t(
+        '0.17.0-r2 适用于运行标准 ACE2K 固件的 ACE 2 Pro。使用专用固件的设备，请保留对应的固件。',
+        '0.17.0-r2 is for ACE 2 Pro units running standard ACE2K firmware. Keep any device-specific firmware on its intended unit.',
+      )),
+      el('p', {}, t(
+        '• 注意：刷写固件后烘干学习计数会清零，首次完整加热周期会重新学习升温速率。',
+        '• Flashing clears the drying calibration counter. The first complete heating cycle learns the heating rate again.',
+      ))));
 
   if (comparisons.length) {
     const cWrap = el('div', {class: 'u1-table-wrap'});
     const cTable = el('table', {class: 'u1-table'},
       el('thead', {}, el('tr', {},
-        el('th', {}, '版本'), el('th', {}, '来源'), el('th', {}, '适用硬件'),
-        el('th', {}, '空槽旋转'), el('th', {}, '说明'))));
+        el('th', {}, t('版本', 'Version')), el('th', {}, t('来源', 'Source')), el('th', {}, t('适用硬件', 'Supported hardware')),
+        el('th', {}, t('空槽旋转', 'Empty-slot rotation')), el('th', {}, t('说明', 'Notes')))));
     const cBody = el('tbody');
     for (const row of comparisons) {
       cBody.append(el('tr', {},
@@ -88,8 +99,8 @@ export function renderAceFwSection(ctx, state, helpers) {
         el('td', {}, row.source || '—'),
         el('td', {}, row.hardware_target || '—'),
         el('td', {}, row.empty_dry_rotation
-          ? el('span', {class: 'u1-badge u1-badge-live'}, '支持')
-          : el('span', {class: 'u1-badge u1-badge-muted'}, '不支持')),
+          ? el('span', {class: 'u1-badge u1-badge-live'}, t('支持', 'Supported'))
+          : el('span', {class: 'u1-badge u1-badge-muted'}, t('不支持', 'Unsupported'))),
         el('td', {}, row.notes || '')));
     }
     cTable.append(cBody);
@@ -104,12 +115,12 @@ export function renderAceFwSection(ctx, state, helpers) {
       type: 'button',
       class: 'primary',
       disabled: b.available_locally === false,
-    }, `暂存 ${b.version} 用于单台烧写`);
+    }, t(`暂存 ${b.version} 用于单台烧写`, `Stage ${b.version} for one ACE`));
     stageBtn.onclick = async () => {
       stageBtn.disabled = true;
       try {
         await ctx.api(ACEFW_STAGE_CUSTOM_URL, {method: 'POST', body: {version: b.version}});
-        ctx.notice(`已暂存自构建固件 ${b.version}，请在下方选择单台 ACE 后烧写`);
+        ctx.notice(t(`已暂存自构建固件 ${b.version}，请在下方选择单台 ACE 后烧写`, `Staged custom firmware ${b.version}. Select one ACE below to install it.`));
         await helpers.reloadAceFw?.();
       } catch (e) {
         ctx.notice(e.message);
@@ -122,15 +133,15 @@ export function renderAceFwSection(ctx, state, helpers) {
     for (const d of b.differences || []) diffs.append(el('li', {}, d));
 
     const links = el('div', {class: 'row'},
-      el('a', {class: 'u1-pill-link', href: dlUrl, download: b.filename}, `下载 ${b.filename}`),
-      b.source_url ? el('a', {class: 'u1-pill-link', href: b.source_url, target: '_blank', rel: 'noopener'}, '源码与补丁说明 ↗') : null,
+      el('a', {class: 'u1-pill-link', href: dlUrl, download: b.filename}, t(`下载 ${b.filename}`, `Download ${b.filename}`)),
+      b.source_url ? el('a', {class: 'u1-pill-link', href: b.source_url, target: '_blank', rel: 'noopener'}, t('源码与补丁说明 ↗', 'Source and patch notes ↗')) : null,
       stageBtn);
 
     buildsGrid.append(el('div', {class: 'u1-subpanel stack'},
       el('div', {class: 'row u1-between'},
         el('strong', {}, b.label || b.version),
         el('span', {class: 'u1-badge ' + (b.available_locally ? 'u1-badge-live' : 'u1-badge-restart')},
-          b.available_locally ? `本地就绪 · ${formatBytes(b.size)}` : '本地镜像缺失')),
+          b.available_locally ? t(`本地就绪 · ${formatBytes(b.size)}`, `Local file ready · ${formatBytes(b.size)}`) : t('本地镜像缺失', 'Local image unavailable'))),
       el('p', {class: 'muted'}, b.hardware_target || ''),
       el('p', {}, b.summary || ''),
       diffs,
@@ -142,17 +153,20 @@ export function renderAceFwSection(ctx, state, helpers) {
 
   // 3. Single-unit manual flash console
   const flashCard = el('article', {class: 'card stack settings-card'});
-  flashCard.append(el('h2', {}, '单台手动烧写控制台（严禁批量自动刷写）'),
-    el('p', {class: 'muted'}, '每次仅释放并烧写您明确选定的一台 ACE 串口，其余料盒保持正常连接。'));
+  flashCard.append(el('h2', {}, t('单台手动烧写控制台（严禁批量自动刷写）', 'Manual update for one ACE')),
+    el('p', {class: 'muted'}, t(
+      '每次仅释放并烧写您明确选定的一台 ACE 串口，其余料盒保持正常连接。',
+      'Only the selected ACE serial port is released for the update. Other units stay connected.',
+    )));
 
   const stageRow = el('div', {class: 'row'});
   for (const up of upstreamBuilds) {
-    const btn = el('button', {type: 'button'}, `拉取上游 ${up.version}`);
+    const btn = el('button', {type: 'button'}, t(`拉取上游 ${up.version}`, `Download upstream ${up.version}`));
     btn.onclick = async () => {
       btn.disabled = true;
       try {
         await ctx.api(ACEFW_DOWNLOAD_URL, {method: 'POST', body: {version: up.version}});
-        ctx.notice(`已下载并暂存上游 ${up.version}`);
+        ctx.notice(t(`已下载并暂存上游 ${up.version}`, `Downloaded and staged upstream ${up.version}`));
         await helpers.reloadAceFw?.();
       } catch (e) { ctx.notice(e.message); }
       finally { btn.disabled = false; }
@@ -160,17 +174,17 @@ export function renderAceFwSection(ctx, state, helpers) {
     stageRow.append(btn);
   }
 
-  const fileInput = el('input', {type: 'file', accept: '.bin,.swu', 'aria-label': '上传本地 ACE 固件 (.bin / .swu)'});
-  const uploadBtn = el('button', {type: 'button'}, '上传本地固件 (.bin/.swu)');
+  const fileInput = el('input', {type: 'file', accept: '.bin,.swu', 'aria-label': t('上传本地 ACE 固件 (.bin / .swu)', 'Upload local ACE firmware (.bin / .swu)')});
+  const uploadBtn = el('button', {type: 'button'}, t('上传本地固件 (.bin/.swu)', 'Upload local firmware (.bin/.swu)'));
   uploadBtn.onclick = async () => {
     const file = fileInput.files?.[0];
-    if (!file) { ctx.notice('请先选择一个 .bin 或 .swu 固件文件'); return; }
+    if (!file) { ctx.notice(t('请先选择一个 .bin 或 .swu 固件文件', 'Choose a .bin or .swu firmware file first')); return; }
     const fd = new FormData();
     fd.append('file', file);
     uploadBtn.disabled = true;
     try {
       await ctx.api(ACEFW_UPLOAD_URL, {method: 'POST', body: fd});
-      ctx.notice('已上传并暂存：' + file.name);
+      ctx.notice(t('已上传并暂存：', 'Uploaded and staged: ') + file.name);
       await helpers.reloadAceFw?.();
     } catch (e) { ctx.notice(e.message); }
     finally { uploadBtn.disabled = false; }
@@ -179,34 +193,43 @@ export function renderAceFwSection(ctx, state, helpers) {
   const stagedInfo = el('div', {class: 'u1-subpanel stack'});
   const img = staged.ace2k_image;
   if (staged.file) {
-    const verLabel = img ? `ace2k ${img.version || '未知'}${img.known ? '（已校验白名单）' : '（未在白名单）'}` : '非 ace2k 镜像（如原厂 .bin / .swu）';
+    const verLabel = img ? `ace2k ${img.version || t('未知', 'Unknown')}${img.known ? t('（已校验白名单）', ' (allowlist verified)') : t('（未在白名单）', ' (outside the allowlist)')}` : t('非 ace2k 镜像（如原厂 .bin / .swu）', 'Non-ACE2K image (for example, a stock .bin or .swu)');
     stagedInfo.append(
       el('div', {class: 'row u1-between'},
-        el('strong', {}, `当前暂存：${staged.file}`),
+        el('strong', {}, t(`当前暂存：${staged.file}`, `Staged: ${staged.file}`)),
         el('span', {class: 'u1-badge u1-badge-live'}, formatBytes(staged.size))),
-      el('p', {class: 'muted'}, verLabel + (img?.tested ? ` · ${img.tested}` : '') + (img?.error ? ` · 错误：${img.error}` : '')));
+      el('p', {class: 'muted'}, verLabel + (img?.tested ? ` · ${img.tested}` : '') + (img?.error ? t(` · 错误：${img.error}`, ` · Error: ${img.error}`) : '')));
   } else {
-    stagedInfo.append(el('p', {class: 'muted'}, '还没有暂存固件。可暂存标准 -r2、下载上游固件，或上传适用的本地文件。'));
+    stagedInfo.append(el('p', {class: 'muted'}, t(
+      '还没有暂存固件。可暂存标准 -r2、下载上游固件，或上传适用的本地文件。',
+      'No staged firmware. Stage standard -r2, download upstream firmware, or upload a suitable local file.',
+    )));
   }
 
-  const targetSelect = el('select', {'aria-label': '选择要烧写的单台 ACE'});
-  targetSelect.append(el('option', {value: '', selected: true}, '请选择要烧写的单台 ACE'));
+  const targetSelect = el('select', {'aria-label': t('选择要烧写的单台 ACE', 'Select one ACE to update')});
+  targetSelect.append(el('option', {value: '', selected: true}, t('请选择要烧写的单台 ACE', 'Choose one ACE to update')));
   for (const u of units) {
     targetSelect.append(el('option', {value: String(u.idx)},
-      `${u.label || 'ACE ' + (u.idx + 1)} · 固件 ${u.firmware || '未知'} · ${u.unit_key || '无 UID'}`));
+      t(
+        `${u.label || 'ACE ' + (u.idx + 1)} · 固件 ${u.firmware || '未知'} · ${u.unit_key || '无 UID'}`,
+        `${u.label || 'ACE ' + (u.idx + 1)} · Firmware ${u.firmware || 'unknown'} · ${u.unit_key || 'No UID'}`,
+      )));
   }
 
   const factoryVerIn = el('input', {
     type: 'text',
     value: img ? '' : '1.1.31',
-    placeholder: '若刷回原厂，填写目标版本号如 1.1.31',
-    'aria-label': '目标固件版本号（刷回原厂时必填）',
+    placeholder: t('若刷回原厂，填写目标版本号如 1.1.31', 'Enter the stock firmware version, such as 1.1.31'),
+    'aria-label': t('目标固件版本号（刷回原厂时必填）', 'Target firmware version (required for stock firmware)'),
   });
   const factoryRow = el('label', {class: 'u1-field', hidden: Boolean(!staged.file || img)},
-    el('small', {class: 'muted'}, '非 ace2k 镜像目标版本（如刷回原厂填 1.1.31）'), factoryVerIn);
+    el('small', {class: 'muted'}, t(
+      '非 ace2k 镜像目标版本（如刷回原厂填 1.1.31）',
+      'Target version for a non-ACE2K image (e.g. 1.1.31 for stock firmware)',
+    )), factoryVerIn);
 
-  const dryRunBtn = el('button', {type: 'button'}, '试运行检查 (Dry Run)');
-  const flashBtn = el('button', {type: 'button', class: 'primary'}, '开始单台烧写');
+  const dryRunBtn = el('button', {type: 'button'}, t('试运行检查 (Dry Run)', 'Dry run'));
+  const flashBtn = el('button', {type: 'button', class: 'primary'}, t('开始单台烧写', 'Start ACE update'));
   const statusBox = el('div', {class: 'u1-subpanel stack'});
   const logPre = el('pre', {class: 'u1-log-out', hidden: true});
   let pollTimer = null;
@@ -217,9 +240,9 @@ export function renderAceFwSection(ctx, state, helpers) {
     const aceTxt = Number.isInteger(st.ace) ? `ACE ${st.ace + 1} · ` : '';
     statusBox.replaceChildren(
       el('div', {class: 'row u1-between'},
-        el('strong', {}, `${aceTxt}烧写状态：${st.state || 'idle'}${pct}`),
-        st.calibration ? el('small', {class: 'muted'}, `校准备份：${st.calibration}`) : null),
-      el('p', {class: 'muted u1-wrap'}, (st.msg || '待命中') + (st.error ? `\n错误：${st.error}` : '')));
+        el('strong', {}, t(`${aceTxt}烧写状态：${st.state || 'idle'}${pct}`, `${aceTxt}Update status: ${st.state || 'idle'}${pct}`)),
+        st.calibration ? el('small', {class: 'muted'}, t(`校准备份：${st.calibration}`, `Calibration backup: ${st.calibration}`)) : null),
+      el('p', {class: 'muted u1-wrap'}, (st.msg || t('待命中', 'Standby')) + (st.error ? t(`\n错误：${st.error}`, `\nError: ${st.error}`) : '')));
     const lines = Array.isArray(st.log) ? st.log : [];
     if (lines.length) {
       logPre.hidden = false;
@@ -251,22 +274,25 @@ export function renderAceFwSection(ctx, state, helpers) {
 
   async function triggerFlash(dryRun) {
     if (targetSelect.value === '') {
-      ctx.notice('请先在下拉框中选择要烧写的单台 ACE');
+      ctx.notice(t('请先在下拉框中选择要烧写的单台 ACE', 'Choose one ACE from the list first'));
       return;
     }
     const aceIdx = Number.parseInt(targetSelect.value, 10);
     const unit = units.find(u => u.idx === aceIdx);
-    if (!unit) { ctx.notice('未找到所选 ACE'); return; }
-    if (!dryRun && !staged.file) { ctx.notice('请先暂存或上传要烧写的固件文件'); return; }
-    const targetVer = img ? (img.version || staged.file) : (factoryVerIn.value.trim() || staged.file || '未知');
-    const title = dryRun ? '试运行检查 (Dry Run)' : '单台手动烧写';
+    if (!unit) { ctx.notice(t('未找到所选 ACE', 'The selected ACE could not be found')); return; }
+    if (!dryRun && !staged.file) { ctx.notice(t('请先暂存或上传要烧写的固件文件', 'Stage or upload a firmware file first')); return; }
+    const targetVer = img ? (img.version || staged.file) : (factoryVerIn.value.trim() || staged.file || t('未知', 'Unknown'));
+    const title = dryRun ? t('试运行检查 (Dry Run)', 'Dry run') : t('单台手动烧写', 'Manual ACE update');
     const confirmMsg = [
-      `确认执行「${title}」？`,
-      `目标设备：${unit.label || 'ACE ' + (aceIdx + 1)}`,
-      `设备 UID：${unit.unit_key || '未知'}`,
-      `当前固件：${unit.firmware || '未知'}`,
-      `目标镜像：${staged.file || '未指定'} (${targetVer})`,
-      dryRun ? '仅释放并查询单台串口，不写入闪存。' : '将只释放此单台 ACE 的串口并写入固件，写入期间切勿断电或拔出 USB。',
+      t(`确认执行「${title}」？`, `Run ${title}?`),
+      t(`目标设备：${unit.label || 'ACE ' + (aceIdx + 1)}`, `Target device: ${unit.label || 'ACE ' + (aceIdx + 1)}`),
+      t(`设备 UID：${unit.unit_key || '未知'}`, `Device UID: ${unit.unit_key || 'unknown'}`),
+      t(`当前固件：${unit.firmware || '未知'}`, `Current firmware: ${unit.firmware || 'unknown'}`),
+      t(`目标镜像：${staged.file || '未指定'} (${targetVer})`, `Target image: ${staged.file || 'unspecified'} (${targetVer})`),
+      dryRun ? t('仅释放并查询单台串口，不写入闪存。', 'The dry run opens and queries one serial port without writing to flash.') : t(
+        '将只释放此单台 ACE 的串口并写入固件，写入期间切勿断电或拔出 USB。',
+        'Only the selected ACE serial port will be released and written. Keep it powered on and the USB cable connected.',
+      ),
     ].join('\n');
     if (!(await ctx.confirm(confirmMsg))) return;
     flashBtn.disabled = true;
@@ -276,7 +302,7 @@ export function renderAceFwSection(ctx, state, helpers) {
       if (staged.upload_id) body.upload_id = staged.upload_id;
       if (!img && factoryVerIn.value.trim()) body.version = factoryVerIn.value.trim();
       await ctx.api(ACEFW_FLASH_URL, {method: 'POST', body});
-      ctx.notice(`已启动 ACE ${aceIdx + 1} ${dryRun ? '试运行检查' : '单台烧写'}`);
+      ctx.notice(t(`已启动 ACE ${aceIdx + 1} ${dryRun ? '试运行检查' : '单台烧写'}`, `ACE ${aceIdx + 1} ${dryRun ? 'dry run' : 'firmware update'} started`));
       const st = await ctx.api(ACEFW_STATUS_URL, {signal: ctx.signal}).catch(() => null);
       if (st) drawFlashStatus(st);
     } catch (e) {
@@ -293,7 +319,7 @@ export function renderAceFwSection(ctx, state, helpers) {
     el('div', {class: 'row'}, stageRow, fileInput, uploadBtn),
     stagedInfo,
     el('div', {class: 'u1-inline-grid'},
-      el('label', {class: 'u1-field'}, el('small', {class: 'muted'}, '目标单台 ACE（每次仅选一台）'), targetSelect),
+      el('label', {class: 'u1-field'}, el('small', {class: 'muted'}, t('目标单台 ACE（每次仅选一台）', 'Target ACE (one unit at a time)')), targetSelect),
       factoryRow),
     el('div', {class: 'row'}, flashBtn, dryRunBtn),
     statusBox,
@@ -302,10 +328,13 @@ export function renderAceFwSection(ctx, state, helpers) {
 
   // 4. Calibration backups
   const calCard = el('article', {class: 'card stack settings-card'});
-  calCard.append(el('h2', {}, 'ACE 出厂校准备份'),
-    el('p', {class: 'muted'}, '刷写 ace2k 前自动保存的出厂校准文件（每个 UID 保留最原始备份）。'));
+  calCard.append(el('h2', {}, t('ACE 出厂校准备份', 'ACE factory calibration backups')),
+    el('p', {class: 'muted'}, t(
+      '刷写 ace2k 前自动保存的出厂校准文件（每个 UID 保留最原始备份）。',
+      'The original factory calibration is saved for each UID before installing ACE2K.',
+    )));
   if (!calibrations.length) {
-    calCard.append(el('p', {class: 'muted'}, '暂无出厂校准备份记录。'));
+    calCard.append(el('p', {class: 'muted'}, t('暂无出厂校准备份记录。', 'No factory calibration backups yet.')));
   } else {
     const calList = el('div', {class: 'stack'});
     for (const c of calibrations) {
@@ -313,7 +342,7 @@ export function renderAceFwSection(ctx, state, helpers) {
       const meta = typeof c === 'string' ? '' : `${c.uid ? 'UID ' + c.uid + ' · ' : ''}${c.stamp || ''} · ${formatBytes(c.size)}`;
       calList.append(el('div', {class: 'u1-action-item'},
         el('div', {}, el('strong', {class: 'u1-mono'}, name), meta ? el('div', {class: 'muted'}, meta) : null),
-        el('a', {class: 'u1-pill-link', href: `/multiace/api/acefw/calibration/${encodeURIComponent(name)}`, download: name}, '下载备份')));
+        el('a', {class: 'u1-pill-link', href: `/multiace/api/acefw/calibration/${encodeURIComponent(name)}`, download: name}, t('下载备份', 'Download backup'))));
     }
     calCard.append(calList);
   }

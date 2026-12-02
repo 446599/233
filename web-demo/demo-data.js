@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 // Fictional values for the public, read-only U1 console demonstration.
 const version = '2.1.2-233-1902.38';
 const filename = '3DBenchy.gcode';
@@ -48,7 +49,7 @@ const machineStatus = {
     state: 'printing', filename, print_duration: 912, total_duration: 966,
     filament_used: 2380, info: {current_layer: 76, total_layer: 200},
   },
-  display_status: {progress: 0.38, message: '正在打印外壁'},
+  display_status: {progress: 0.38, message: t('正在打印外壁', "Printing outer wall")},
   virtual_sdcard: {progress: 0.38, file_position: 748600, file_size: 1970000},
   exclude_object: {objects, excluded_objects: [], current_object: objects[0].name},
   toolhead: {extruder: 'extruder', position: [94.2, 109.8, 15.2, 0], homed_axes: 'xyz'},
@@ -63,18 +64,18 @@ for (const heater of ['extruder', 'extruder1', 'extruder2', 'extruder3']) {
   heaterLimits[heater] = {max_temp: 300};
 }
 
-const onOffOptions = [{value: 'off', label: '关闭'}, {value: 'on', label: '开启'}];
+const onOffOptions = [{value: 'off', label: t('关闭', "Off")}, {value: 'on', label: t('开启', "On")}];
 const paxxSettings = {
   available: true,
   groups: [
-    {id: 'printing', label: '打印设置'},
-    {id: 'interface', label: '屏幕与界面'},
-    {id: 'camera', label: '摄像头'},
+    {id: 'printing', label: t('打印设置', "Print settings")},
+    {id: 'interface', label: t('屏幕与界面', "Screen and interface")},
+    {id: 'camera', label: t('摄像头', "Camera")},
   ],
   settings: [
-    {id: 'bed_mesh', group: 'printing', label: '打印前强制床网调平', current: 'off', options: onOffOptions},
-    {id: 'display_sleep', group: 'interface', label: '屏幕休眠', current: 'on', options: onOffOptions},
-    {id: 'recording', group: 'camera', label: '打印录像', current: 'off', options: onOffOptions},
+    {id: 'bed_mesh', group: 'printing', label: t('打印前强制床网调平', "Force bed mesh before printing"), current: 'off', options: onOffOptions},
+    {id: 'display_sleep', group: 'interface', label: t('屏幕休眠', "Screen sleep"), current: 'on', options: onOffOptions},
+    {id: 'recording', group: 'camera', label: t('打印录像', "Print recording"), current: 'off', options: onOffOptions},
   ],
 };
 const multiAceSettings = {
@@ -83,26 +84,26 @@ const multiAceSettings = {
   mode: 'multi',
   language: 'zh',
   heads: toolheads.map(({idx, ace}) => ({
-    idx, name: '喷头 ' + (idx + 1), ace_index: ace, manual: false, feeder: false, bg_enabled: true,
+    idx, name: t('喷头 ', "Toolhead ") + (idx + 1), ace_index: ace, manual: false, feeder: false, bg_enabled: true,
   })),
   aces,
   groups: [
     {
-      id: 'mode_wiring', title: '模式、驱动与界面', description: 'ACE 与喷头连接方式',
+      id: 'mode_wiring', title: t('模式、驱动与界面', "Mode, drivers and interface"), description: t('ACE 与喷头连接方式', "ACE and toolhead routing"),
       items: [{
-        key: 'mode', section: 'live', group: 'mode_wiring', label: 'MultiACE 运行模式',
+        key: 'mode', section: 'live', group: 'mode_wiring', label: t('MultiACE 运行模式', "MultiACE mode"),
         type: 'select', value: 'multi', effect: 'live',
         options: [{value: 'normal', label: 'Normal'}, {value: 'multi', label: 'Multi'}],
       }],
     },
     {
-      id: 'purge_swap', title: '冲刷、换料与速度长度', description: '进退料参数与换料设置',
+      id: 'purge_swap', title: t('冲刷、换料与速度长度', "Purging, filament changes and feed settings"), description: t('进退料参数与换料设置', "Feed, retraction and filament change settings"),
       items: [{
-        key: 'feed_speed', section: 'ace', group: 'purge_swap', label: '进料速度',
+        key: 'feed_speed', section: 'ace', group: 'purge_swap', label: t('进料速度', "Feed speed"),
         type: 'int', value: 60, min: 10, max: 120, step: 5, unit: 'mm/s', effect: 'restart',
       }],
     },
-    {id: 'dryer', title: '烘干与温度保护', items: []},
+    {id: 'dryer', title: t('烘干与温度保护', "Drying and temperature protection"), items: []},
   ],
   bg_swap: {available: true, version: '1.0', mode: 'full', enabled_heads: [0, 1, 2, 3]},
   tipform: {supported: true, mode: 'stock', tables: {}},
@@ -112,7 +113,7 @@ const multiAceSettings = {
   snapshots: {items: [], head_items: []},
 };
 
-const aceFwStatus = {state: 'idle', msg: '演示模式', error: '', log: []};
+const aceFwStatus = {state: 'idle', msg: t('演示模式', "Demo mode"), error: '', log: []};
 const fixtures = {
   '/multiace/api/state': {aces, toolheads, mode: 'multi', printer_state: 'printing'},
   '/multiace/api/print-control': {
@@ -130,7 +131,7 @@ const fixtures = {
     content: '[ace]\nfeed_speed: 60\nretract_speed: 55\ndryer_temp: 50\ndryer_duration: 120\n',
     sha1: 'demo-config-revision',
   },
-  '/multiace/api/spoolman/ping': {ok: false, message: '演示中未连接耗材库'},
+  '/multiace/api/spoolman/ping': {ok: false, message: t('演示中未连接耗材库', "Spool library unavailable in the demo")},
   '/multiace/api/acefw/catalog': {
     units: aces, custom_builds: [], upstream_builds: [], version_comparison: [],
     staged: {}, flash_status: aceFwStatus, calibrations: [],
@@ -138,17 +139,17 @@ const fixtures = {
   '/multiace/api/acefw/status': aceFwStatus,
   '/u1/device/firmware/settings': paxxSettings,
   '/u1/device/firmware/files': {files: []},
-  '/u1/device/firmware/status': {state: 'idle', pct: 0, current_version: version, msg: '演示模式'},
+  '/u1/device/firmware/status': {state: 'idle', pct: 0, current_version: version, msg: t('演示模式', "Demo mode")},
   '/u1/device/system/actions': {available: true, actions: []},
   '/u1/device/system/overview': {
     available: true, current_version: version, build_version: '1902.38',
-    active_slot: 'A', kernel: '5.10.160', uptime: '2 小时 16 分钟',
+    active_slot: 'A', kernel: '5.10.160', uptime: t('2 小时 16 分钟', "2 hours 16 minutes"),
     status: {
       version: {
-        title: '系统信息', hidden: false, items: [
-          {label: '基础固件', value: '2.1.2'},
+        title: t('系统信息', "System information"), hidden: false, items: [
+          {label: t('基础固件', "Base firmware"), value: '2.1.2'},
           {label: 'MultiACE', value: '1.94'},
-          {label: '在线 ACE', value: '4 / 4'},
+          {label: t('在线 ACE', "ACE units online"), value: '4 / 4'},
         ],
       },
     },

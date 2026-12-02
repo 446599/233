@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 const point = value => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite);
 
 function outlineOf(raw) {
@@ -60,7 +61,7 @@ function position(node, box) {
 }
 
 export function createPlatePreview(el, rows, select) {
-  const plot = el('div', {class:'print-plate', role:'group', 'aria-label':'模型俯视预览'});
+  const plot = el('div', {class:'print-plate', role:'group', 'aria-label':t('模型俯视预览', "Top view of models")});
   const visible = rows.filter(row => row.center);
   const all = visible.flatMap(row => row.outline || [row.center]);
   const {left, right, top, bottom} = bounds(all);
@@ -73,10 +74,10 @@ export function createPlatePreview(el, rows, select) {
   for (const [index,row] of views.entries()) {
     const [x,y] = row.location;
     const {shape} = row;
-    const state = row.skipped ? '已跳过' : row.pending ? '等待设备确认' : row.selected ? '已勾选'
-      : row.current ? '正在打印' : row.allowed ? '可选择' : '不可选择';
+    const state = row.skipped ? t('已跳过', "Skipped") : row.pending ? t('等待设备确认', "Awaiting printer confirmation") : row.selected ? t('已勾选', "Selected")
+      : row.current ? t('正在打印', "Printing") : row.allowed ? t('可选择', "Selectable") : t('不可选择', "Unavailable");
     const target = el('button', {type:'button', class:'print-plate-target',
-      disabled:!row.allowed, 'aria-label':'模型 ' + (index+1) + ' · ' + state,
+      disabled:!row.allowed, 'aria-label':t('模型 ', "Model ") + (index+1) + ' · ' + state,
       'aria-pressed':String(row.selected), 'data-object':row.name,
       onclick:() => select(row.name)});
     target.dataset.state = row.skipped ? 'skipped' : row.pending ? 'pending'

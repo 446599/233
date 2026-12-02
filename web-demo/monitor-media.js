@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 const webcamApi = '/multiace/api/webcam/';
 const screenUrl = '/screen/snapshot';
 
@@ -27,18 +28,18 @@ function makeMedia(ctx, title, initiallyOpen, connect, link) {
   }
 
   function sync() {
-    toggle.textContent = wanted ? '关闭画面' : '显示画面';
+    toggle.textContent = wanted ? t('关闭画面', "Hide view") : t('显示画面', "Show view");
     if (!wanted || document.hidden || ctx.signal.aborted) {
       stop();
-      report(wanted ? '后台已暂停' : '画面已关闭', 'idle');
+      report(wanted ? t('后台已暂停', "Paused in background") : t('画面已关闭', "View hidden"), 'idle');
       return;
     }
     if (session) return;
     session = new AbortController();
     const signal = session.signal;
-    report('正在连接…', 'loading');
+    report(t('正在连接…', "Connecting…"), 'loading');
     connect(view, report, signal).catch(error => {
-      if (!signal.aborted) report(error.message || '画面暂不可用', 'error');
+      if (!signal.aborted) report(error.message || t('画面暂不可用', "View unavailable"), 'error');
     });
   }
 
@@ -71,7 +72,7 @@ async function pollFrames(ctx, view, report, signal, path, alt, label, interval)
       });
       if (response.status !== 304 || !lastUrl) {
         const blob = await response.blob();
-        if (!blob.type.startsWith('image/') || !blob.size) throw new Error('未收到画面');
+        if (!blob.type.startsWith('image/') || !blob.size) throw new Error(t('未收到画面', "No frame received"));
         nextUrl = URL.createObjectURL(blob);
         const image = ctx.el('img', {alt, src:nextUrl});
         await image.decode();
@@ -84,7 +85,7 @@ async function pollFrames(ctx, view, report, signal, path, alt, label, interval)
       }
       if (!signal.aborted) report(label, 'ready');
     } catch {
-      if (!signal.aborted) report(lastUrl ? '更新中断，保留最后画面' : '画面暂不可用', 'error');
+      if (!signal.aborted) report(lastUrl ? t('更新中断，保留最后画面', "Updates paused. Showing the last frame.") : t('画面暂不可用', "View unavailable"), 'error');
       delay = 5000;
     } finally {
       clearTimeout(timeout);
@@ -113,15 +114,15 @@ function iceReady(pc, signal) {
 async function connectCamera(ctx, view, report, signal) {
   const info = await ctx.api(webcamApi + 'info', {signal});
   if (signal.aborted) return;
-  if (!info?.available) throw new Error('未发现可用的摄像头');
+  if (!info?.available) throw new Error(t('未发现可用的摄像头', "No camera available"));
   const query = '?' + new URLSearchParams({cam:info.name || ''});
-  const alt = info.name || '打印机摄像头';
+  const alt = info.name || t('打印机摄像头', "Printer camera");
   const snapshots = () => pollFrames(ctx, view, report, signal,
-    webcamApi + 'snapshot' + query, alt, '定时快照', 2000);
+    webcamApi + 'snapshot' + query, alt, t('定时快照', "Periodic snapshots"), 2000);
   const fallback = () => {
     if (signal.aborted) return;
     if (info.snapshot_path) void snapshots();
-    else report('摄像头画面暂不可用', 'error');
+    else report(t('摄像头画面暂不可用', "Camera view unavailable"), 'error');
   };
 
   if (info.signal_path && typeof RTCPeerConnection === 'function') {
@@ -148,7 +149,7 @@ async function connectCamera(ctx, view, report, signal) {
     video.addEventListener('loadeddata', () => {
       if (stop.signal.aborted || !video.videoWidth) return;
       clearTimeout(timeout);
-      report('WebRTC 实时画面', 'ready');
+      report(t('WebRTC 实时画面', "Live WebRTC view"), 'ready');
     });
     pc.addEventListener('track', event => {
       if (!stop.signal.aborted && event.track.kind === 'video') {
@@ -190,7 +191,7 @@ async function connectCamera(ctx, view, report, signal) {
     signal.addEventListener('abort', stop, {once:true});
     image.onload = () => {
       clearTimeout(timeout);
-      if (!signal.aborted) report('MJPEG 实时画面', 'ready');
+      if (!signal.aborted) report(t('MJPEG 实时画面', "Live MJPEG view"), 'ready');
     };
     image.onerror = failed;
     view.replaceChildren(image);
@@ -203,21 +204,21 @@ async function connectCamera(ctx, view, report, signal) {
     }
     const player = ctx.el('iframe', {title:alt, src:url.href, allow:'autoplay; fullscreen'});
     view.replaceChildren(player);
-    report('摄像头播放器', 'ready');
+    report(t('摄像头播放器', "Camera player"), 'ready');
   } else {
     fallback();
   }
 }
 
 export function createCameraCard(ctx, initiallyOpen) {
-  return makeMedia(ctx, '摄像头', initiallyOpen, (view, report, signal) =>
+  return makeMedia(ctx, t('摄像头', "Camera"), initiallyOpen, (view, report, signal) =>
     connectCamera(ctx, view, report, signal));
 }
 
 export function createMonitorMedia(ctx) {
-  const openScreen = ctx.el('a', {href:'#screen'}, '打开屏幕控制');
+  const openScreen = ctx.el('a', {href:'#screen'}, t('打开屏幕控制', "Open screen controls"));
   return ctx.el('div', {class:'monitor-media'},
     createCameraCard(ctx, true),
-    makeMedia(ctx, '实体屏幕', true, (view, report, signal) =>
-      pollFrames(ctx, view, report, signal, screenUrl, 'U1 实体触摸屏', '屏幕镜像', 1000), openScreen));
+    makeMedia(ctx, t('实体屏幕', "Printer screen"), true, (view, report, signal) =>
+      pollFrames(ctx, view, report, signal, screenUrl, t('U1 实体触摸屏', "U1 touchscreen"), t('屏幕镜像', "Screen mirror"), 1000), openScreen));
 }
