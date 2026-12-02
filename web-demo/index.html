@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f8f7f2">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>233 · U1 网页控制台演示</title>
+  <link rel="stylesheet" href="./console.css">
+</head>
+<body>
+  <header class="top"><a href="#overview" class="brand"><b>U1</b><span>打印机控制台</span></a><a id="project-link" href="../#web-dashboard">返回项目</a></header>
+  <p class="demo-notice">演示模式 · 使用示例数据，操作不会发送到打印机。</p>
+  <div class="layout">
+    <nav id="nav" aria-label="主导航">
+      <a href="#overview">总览</a><a href="#control">控制</a><a href="#material">耗材</a><a href="#jobs">打印任务</a><a href="#settings">设置</a>
+    </nav>
+    <main>
+      <header class="page-heading"><div><a id="parent" hidden></a><h1 id="title">总览</h1></div><a id="screen-link" href="#screen">机身屏幕</a></header>
+      <div id="page" aria-labelledby="title"><p>正在加载演示…</p></div>
+      <footer class="demo-credits">
+        <a href="https://github.com/446599/snapfxxker-os/tree/v2.1.2-233-1902.38/bundles/unified-web">233 网页端源码</a>
+        <a href="LICENSE">GPL-3.0</a>
+        <a href="https://www.3dbenchy.com/license/">示例模型 3DBenchy</a>
+      </footer>
+      <noscript>请开启 JavaScript 以浏览演示。</noscript>
+    </main>
+  </div>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <dialog id="confirm"><h2>确认操作</h2><p></p><form method="dialog" class="row"><button value="cancel" autofocus>取消</button><button value="ok" class="primary">确认</button></form></dialog>
+  <script type="module" src="./console.js"></script>
+</body>
+</html>
