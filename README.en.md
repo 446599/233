@@ -30,6 +30,21 @@ Download the [full U1 firmware](https://github.com/446599/snapfxxker-os/releases
 - **In the filament controls**, send filament to a toolhead, pull it back into the ACE for reuse, or eject it completely. On supported ACE2K setups, the printer can learn where to park the filament during a normal load. Enter the material and color yourself or read a supported RFID tag.
 - **With ACE Pro or ACE 2 Pro**, use the driver that matches the firmware on each unit, whether it runs stock firmware, OpenACE, or ACE2K. Check each unit separately in a mixed setup. Complete ejection and spool rotation are available on compatible hardware and firmware.
 
+## 233 Screen gallery
+
+These 480 × 320 screenshots come from the 233 Screen simulator, built from the `1902.37` screen source used in `1902.38`. Filament and print data are simulated. Click an image to see it at full size.
+
+| 简体中文 | English |
+| --- | --- |
+| <a href="docs/233/screen-gallery/zh-home.png"><img src="docs/233/screen-gallery/zh-home.png" width="320" alt="首页与喷头状态"></a><br>首页与喷头状态 | <a href="docs/233/screen-gallery/en-home.png"><img src="docs/233/screen-gallery/en-home.png" width="320" alt="Home and toolhead status"></a><br>Home and toolhead status |
+| <a href="docs/233/screen-gallery/zh-materials.png"><img src="docs/233/screen-gallery/zh-materials.png" width="320" alt="按 ACE 浏览耗材"></a><br>按 ACE 浏览耗材 | <a href="docs/233/screen-gallery/en-materials.png"><img src="docs/233/screen-gallery/en-materials.png" width="320" alt="Browse filament by ACE"></a><br>Browse filament by ACE |
+| <a href="docs/233/screen-gallery/zh-swap.png"><img src="docs/233/screen-gallery/zh-swap.png" width="320" alt="换料确认"></a><br>换料确认 | <a href="docs/233/screen-gallery/en-swap.png"><img src="docs/233/screen-gallery/en-swap.png" width="320" alt="Filament swap confirmation"></a><br>Filament swap confirmation |
+| <a href="docs/233/screen-gallery/zh-dryer.png"><img src="docs/233/screen-gallery/zh-dryer.png" width="320" alt="烘干预设与空槽旋转"></a><br>烘干预设与空槽旋转 | <a href="docs/233/screen-gallery/en-dryer.png"><img src="docs/233/screen-gallery/en-dryer.png" width="320" alt="Drying presets and empty-slot rotation"></a><br>Drying presets and empty-slot rotation |
+| <a href="docs/233/screen-gallery/zh-print.png"><img src="docs/233/screen-gallery/zh-print.png" width="320" alt="打印进度与模型预览"></a><br>打印进度与模型预览 | <a href="docs/233/screen-gallery/en-print.png"><img src="docs/233/screen-gallery/en-print.png" width="320" alt="Print progress and model preview"></a><br>Print progress and model preview |
+| <a href="docs/233/screen-gallery/zh-controls.png"><img src="docs/233/screen-gallery/zh-controls.png" width="320" alt="风扇和顶盖空气模式"></a><br>风扇和顶盖空气模式 | <a href="docs/233/screen-gallery/en-controls.png"><img src="docs/233/screen-gallery/en-controls.png" width="320" alt="Fans and chamber air controls"></a><br>Fans and chamber air controls |
+| <a href="docs/233/screen-gallery/zh-settings.png"><img src="docs/233/screen-gallery/zh-settings.png" width="320" alt="设置主页"></a><br>设置主页 | <a href="docs/233/screen-gallery/en-settings.png"><img src="docs/233/screen-gallery/en-settings.png" width="320" alt="Settings overview"></a><br>Settings overview |
+| <a href="docs/233/screen-gallery/zh-language.png"><img src="docs/233/screen-gallery/zh-language.png" width="320" alt="语言与时间"></a><br>语言与时间 | <a href="docs/233/screen-gallery/en-language.png"><img src="docs/233/screen-gallery/en-language.png" width="320" alt="Language and time"></a><br>Language and time |
+
 ## Install and set up
 
 1. **Prepare your U1.** Finish any print, loading or unloading operation, and drying cycle. Wait for the printer to finish moving. Back up `/home/lava/printer_data/config`, including `extended/multiace/ace_vars.cfg`, `extended/multiace/slot_overrides.json`, and `extended/helixscreen/settings.json` if they exist. Keep a U1 firmware file you know works.

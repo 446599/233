@@ -30,6 +30,21 @@
 - **按需要退料。**可以把料从喷头退回 ACE 留着下次用，也可以彻底退出 ACE 来取下料盘。兼容的 ACE2K 料路可以在进料时记录回退位置。设备支持相应标签时，也可以读 RFID。
 - **接入不同的 ACE。**项目提供 ACE Pro 和 ACE 2 Pro 的驱动，覆盖相应的原厂、OpenACE 和 ACE2K 固件。混用时请逐台确认型号、驱动和固件版本。能否完整退出或旋转烘干，取决于该台料盒和固件。
 
+## 233 Screen 双语截图
+
+以下截图来自 480 × 320 的 233 Screen 模拟器，使用 `1902.38` 沿用的 `1902.37` 屏幕源码。画面中的耗材和打印任务是模拟数据。点击可查看原图。
+
+| 简体中文 | English |
+| --- | --- |
+| <a href="docs/233/screen-gallery/zh-home.png"><img src="docs/233/screen-gallery/zh-home.png" width="320" alt="首页与喷头状态"></a><br>首页与喷头状态 | <a href="docs/233/screen-gallery/en-home.png"><img src="docs/233/screen-gallery/en-home.png" width="320" alt="Home and toolhead status"></a><br>Home and toolhead status |
+| <a href="docs/233/screen-gallery/zh-materials.png"><img src="docs/233/screen-gallery/zh-materials.png" width="320" alt="按 ACE 浏览耗材"></a><br>按 ACE 浏览耗材 | <a href="docs/233/screen-gallery/en-materials.png"><img src="docs/233/screen-gallery/en-materials.png" width="320" alt="Browse filament by ACE"></a><br>Browse filament by ACE |
+| <a href="docs/233/screen-gallery/zh-swap.png"><img src="docs/233/screen-gallery/zh-swap.png" width="320" alt="换料确认"></a><br>换料确认 | <a href="docs/233/screen-gallery/en-swap.png"><img src="docs/233/screen-gallery/en-swap.png" width="320" alt="Filament swap confirmation"></a><br>Filament swap confirmation |
+| <a href="docs/233/screen-gallery/zh-dryer.png"><img src="docs/233/screen-gallery/zh-dryer.png" width="320" alt="烘干预设与空槽旋转"></a><br>烘干预设与空槽旋转 | <a href="docs/233/screen-gallery/en-dryer.png"><img src="docs/233/screen-gallery/en-dryer.png" width="320" alt="Drying presets and empty-slot rotation"></a><br>Drying presets and empty-slot rotation |
+| <a href="docs/233/screen-gallery/zh-print.png"><img src="docs/233/screen-gallery/zh-print.png" width="320" alt="打印进度与模型预览"></a><br>打印进度与模型预览 | <a href="docs/233/screen-gallery/en-print.png"><img src="docs/233/screen-gallery/en-print.png" width="320" alt="Print progress and model preview"></a><br>Print progress and model preview |
+| <a href="docs/233/screen-gallery/zh-controls.png"><img src="docs/233/screen-gallery/zh-controls.png" width="320" alt="风扇和顶盖空气模式"></a><br>风扇和顶盖空气模式 | <a href="docs/233/screen-gallery/en-controls.png"><img src="docs/233/screen-gallery/en-controls.png" width="320" alt="Fans and chamber air controls"></a><br>Fans and chamber air controls |
+| <a href="docs/233/screen-gallery/zh-settings.png"><img src="docs/233/screen-gallery/zh-settings.png" width="320" alt="设置主页"></a><br>设置主页 | <a href="docs/233/screen-gallery/en-settings.png"><img src="docs/233/screen-gallery/en-settings.png" width="320" alt="Settings overview"></a><br>Settings overview |
+| <a href="docs/233/screen-gallery/zh-language.png"><img src="docs/233/screen-gallery/zh-language.png" width="320" alt="语言与时间"></a><br>语言与时间 | <a href="docs/233/screen-gallery/en-language.png"><img src="docs/233/screen-gallery/en-language.png" width="320" alt="Language and time"></a><br>Language and time |
+
 ## 安装与首次配置
 
 1. **先备份。**确认机器是 Snapmaker U1。等打印、进退料和烘干结束后，备份 `/home/lava/printer_data/config`。这里包括已有的 MultiACE 配置、耗材记录和屏幕设置，例如 `extended/multiace/ace_vars.cfg`、`extended/multiace/slot_overrides.json` 和 `extended/helixscreen/settings.json`。也留一份当前可用的整机固件，方便回退。
