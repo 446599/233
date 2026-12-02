@@ -112,6 +112,7 @@ jobs:
           date +%s > "$RUNNER_TEMP/screen-start"
           docker run --rm -v "$SCREEN_TREE:/src" -w /src u1-1908-arm64 make PLATFORM_TARGET=snapmaker-u1 SKIP_OPTIONAL_DEPS=1 DBGLEVEL=0 FAST_LINK=0 ENABLE_REMOTE_CONTROL=yes ENABLE_DIAGNOSTIC_UPLOADS=no ENABLE_MOCKS=yes -j2
           sudo chown -R "$(id -u):$(id -g)" "$SCREEN_TREE"
+          python3 bundles/full-system-1902/patch_screen_rotation_locale.py "$SCREEN_TREE"
           file "$SCREEN_TREE/build/snapmaker-u1/bin/helix-screen"
           python3 bundles/full-system-1902/package_screen_1913.py "$SCREEN_TREE" "$SCREEN_TREE/build/snapmaker-u1/bin" "$RUNNER_TEMP/screen-output/screen.tar.gz" "$GITHUB_SHA" "$(cat "$RUNNER_TEMP/screen-start")" --version "$SCREEN_VERSION"
       - uses: actions/upload-artifact@v4
