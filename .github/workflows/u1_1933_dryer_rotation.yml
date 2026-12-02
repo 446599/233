@@ -4,8 +4,8 @@ on:
     branches: [experiment/ace2k-empty-spool-rotation]
   workflow_dispatch:
 env:
-  U1_PROFILE: '1933'
-  SCREEN_VERSION: '1.2.0-233.20261202.1933'
+  U1_PROFILE: '1934'
+  SCREEN_VERSION: '1.2.0-233.20261202.1934'
 permissions:
   contents: read
   actions: read
@@ -128,7 +128,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install the ACE2K toolchain
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
+        run: |
+          set -euo pipefail
+          archive=arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi.tar.xz
+          curl -fL --retry 3 --connect-timeout 15 --max-time 480 \
+            "https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel/$archive" \
+            -o "$RUNNER_TEMP/$archive"
+          printf '%s  %s\n' 62a63b981fe391a9cbad7ef51b17e49aeaa3e7b0d029b36ca1e9c3b2a9b78823 "$RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi/bin" >> "$GITHUB_PATH"
       - name: Check out pinned ACE2K and Klipper
         run: |
           git clone --filter=blob:none https://github.com/tobecwb/ace2k.git "$RUNNER_TEMP/ace2k"
@@ -165,7 +173,7 @@ jobs:
           (cd "$RUNNER_TEMP/mcu-output" && sha256sum *.bin > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: U1-1933-ace2k-rotation-candidates
+          name: U1-1934-ace2k-rotation-candidates
           path: ${{ runner.temp }}/mcu-output/
           if-no-files-found: error
           retention-days: 14
@@ -177,11 +185,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: U1-1933-screen-build
+          name: U1-1934-screen-build
           path: screen-input/
       - uses: actions/download-artifact@v4
         with:
-          name: U1-1933-ace2k-rotation-candidates
+          name: U1-1934-ace2k-rotation-candidates
           path: mcu-input/
       - name: Include verified ACE2K candidates
         run: |
@@ -196,12 +204,12 @@ jobs:
         run: gh api /repos/446599/snapfxxker-os/actions/artifacts/15254096265/zip > "$RUNNER_TEMP/base-1916.zip"
       - name: Compose and verify complete candidate image
         run: |
-          sudo bash bundles/full-system-1902/build_1916.sh "$RUNNER_TEMP/base-1916.zip" output 1933 screen-input/screen.tar.gz screen-input/screen.tar.json
+          sudo bash bundles/full-system-1902/build_1916.sh "$RUNNER_TEMP/base-1916.zip" output 1934 screen-input/screen.tar.gz screen-input/screen.tar.json
           (cd output && sha256sum -c SHA256SUMS.txt)
           cat output/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: U1-233-1933-dryer-rotation-candidate
+          name: U1-233-1934-dryer-rotation-candidate
           path: output/
           if-no-files-found: error
           compression-level: 0
