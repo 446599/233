@@ -12,15 +12,16 @@ As of **December 2, 2026**:
 
 | What | Version and testing | Download or details |
 | --- | --- | --- |
-| Public prerelease | `2.1.2-233-1902.28` | [Download and release notes](https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.28) |
-| Latest test build | `2.1.2-233-1902.37` from commit `9c4800ae`. The ARM touchscreen, ACE2K, and full U1 image built successfully. The system checks and full-image readback passed. | [Source](https://github.com/446599/snapfxxker-os/tree/9c4800ae4351dc1e70450bbdba182f3ce85a44b2) · [Build results](https://github.com/446599/snapfxxker-os/actions/runs/46846781384) · [Download the full image](https://github.com/446599/snapfxxker-os/actions/runs/46846781384/artifacts/15590383469) |
+| Latest release | `2.1.2-233-1902.38`. System tests and full-image readback passed | [Release notes and downloads](https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.38) · [Build results](https://github.com/446599/snapfxxker-os/actions/runs/46882229029) |
+| Previous public prerelease | `2.1.2-233-1902.28` | [Release notes and downloads](https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.28) |
 | Running on a printer | One test U1 is running `1902.37` with Klipper ready and all four ACE units online. Its installation started with the earlier build from commit `77ffd8b7`. | [Earlier .37 build](https://github.com/446599/snapfxxker-os/actions/runs/46833116430) |
 
-The public prerelease has direct downloads for the [U1 firmware file](https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.28/U1_233_2.1.2-233-1902.28_upgrade.bin) and its [checksum list](https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.28/SHA256SUMS.txt). Test builds are GitHub Actions downloads. They expire after a set period and require a GitHub sign-in. Several test builds can have the same `1902.37` version, so use `SOURCE_COMMIT.txt` and `SHA256SUMS.txt` to check exactly which build you downloaded.
+Download the [full U1 firmware](https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.38/U1_233_2.1.2-233-1902.38_upgrade.bin) and its [checksum list](https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.38/SHA256SUMS.txt). The included `SOURCE_COMMIT.txt` identifies the source commit, and `SHA256SUMS.txt` lists the expected hash for each file.
 
 - **1902.35** fixed the drying status and countdown on the touchscreen. Compatible ACE2K firmware can also turn a spool slowly and continuously while its slot inlet is empty. On a test printer, ACE 2 slot 1 dried at 45°C and the spool stopped and restarted as expected.
 - **1902.36** shows **Cooling** (**正在冷却** in Chinese) when the ACE reports that it is cooling, then returns to standby.
 - **1902.37** groups settings in one place, fixes progress reporting and batch material operations, and improves the display of the active boot slot and long filenames on phones. It can also restore the loaded indicator when an ACE reports its status late after startup. All nine software tests for that fix passed. A full printer restart with filament still loaded and a hands-on check of all 16 slots are still pending.
+- **1902.38** brings these changes together in a public release with the standard ACE2K image. The release package passed software checks. Printer boot and single-slot spool rotation were checked on earlier builds.
 
 ## What you can do
 
@@ -50,7 +51,7 @@ To switch languages on the touchscreen, go to **Settings → System → Language
 
 ## How to use it
 
-The steps below use `1902.37`. Older builds may have different menus.
+The steps below use `1902.38`. Older builds may have different menus.
 
 ### Save, load, and change filament
 
@@ -99,14 +100,14 @@ To roll back your U1, use local update to install a U1 image you have verified o
 
 ## Source, builds, and credits
 
-| Component | What `1902.37` uses |
+| Component | What `1902.38` uses |
 | --- | --- |
 | U1 system | Snapmaker U1 stock firmware and [PAXX Extended Firmware](https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware) |
-| MultiACE | [decay71/multiACE 1.94](https://github.com/decay71/multiACE/commit/a23fa7d8ce1277b9d69ebb572dcb8061f692c8f2) with 233 changes, package `1.94-233.20261202-paxx.37` |
+| MultiACE | [decay71/multiACE 1.94](https://github.com/decay71/multiACE/commit/a23fa7d8ce1277b9d69ebb572dcb8061f692c8f2) with 233 changes, package `1.94-233.20261202-paxx.38` |
 | 233 Screen | [HelixScreen](https://github.com/prestonbrown/helixscreen) adapted for the U1 touchscreen, package `1.2.0-233.20261202.1937` |
 | ACE2K | [tobecwb/ace2k](https://github.com/tobecwb/ace2k) with 233 spool rotation support in `0.17.0-r2` |
 | Other references | [ACE2-Open research](https://github.com/Simon-CR/ace2-pro-firmware-research) · [Filament-approximation license](bundles/233-dev.2/licenses/Filament-approximation.txt) |
 
-The [test branch](https://github.com/446599/snapfxxker-os/tree/experiment/ace2k-empty-spool-rotation) contains the `1902.37` source. The [build workflow](https://github.com/446599/snapfxxker-os/blob/9c4800ae4351dc1e70450bbdba182f3ce85a44b2/.github/workflows/u1_1933_dryer_rotation.yml) assembles the system from `bundles/full-system-1902/`, `providers/multiACE-1.94/`, `bundles/unified-web/`, and the touchscreen patches. To check exactly what went into a build, open `composition.json`, `screen-provenance.json`, and `rootfs-capacity.json` in the download. For earlier work, see the [native UI guide](docs/233/native-ui.md) and [upstream README](README.upstream.md).
+The `1902.38` release reuses the `1902.37` touchscreen build. [Release source](https://github.com/446599/snapfxxker-os/tree/v2.1.2-233-1902.38) The [build workflow](https://github.com/446599/snapfxxker-os/blob/v2.1.2-233-1902.38/.github/workflows/u1_1938_public_release.yml) assembles the system from `bundles/full-system-1902/`, `providers/multiACE-1.94/`, `bundles/unified-web/`, and the touchscreen patches. To check exactly what went into a build, open `composition.json`, `screen-provenance.json`, and `rootfs-capacity.json` in the download. For earlier work, see the [native UI guide](docs/233/native-ui.md) and [upstream README](README.upstream.md).
 
 Upstream copyright and licenses are preserved. [Repository license](LICENSE) · [MultiACE license](providers/multiACE/LICENSE) · [Screen and dependency licenses](bundles/native-ui/licenses/README.md)

@@ -12,15 +12,16 @@
 
 | 版本 | 目前进度 | 下载与记录 |
 | --- | --- | --- |
-| `2.1.2-233-1902.28` | 最新公开预发布，可在 Releases 页面下载 | [发布说明](https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.28) · [整机固件](https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.28/U1_233_2.1.2-233-1902.28_upgrade.bin) · [校验清单](https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.28/SHA256SUMS.txt) |
-| `2.1.2-233-1902.37` 测试包 | 最新构建来自 `9c4800ae`，系统测试、屏幕和 ACE2K 编译、整包回读均通过 | [源码](https://github.com/446599/snapfxxker-os/tree/9c4800ae4351dc1e70450bbdba182f3ce85a44b2) · [构建记录](https://github.com/446599/snapfxxker-os/actions/runs/46846781384) · [下载整包](https://github.com/446599/snapfxxker-os/actions/runs/46846781384/artifacts/15590383469) |
+| `2.1.2-233-1902.38` | 最新正式发布，系统测试和整包回读已通过 | [发布说明与下载](https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.38) · [构建记录](https://github.com/446599/snapfxxker-os/actions/runs/46882229029) |
+| `2.1.2-233-1902.28` | 先前的公开预发布 | [发布说明与下载](https://github.com/446599/snapfxxker-os/releases/tag/v2.1.2-233-1902.28) |
 | `1902.37` 实机 | 一台 U1 已启动，Klipper 就绪，四台 ACE 在线。安装记录从较早的 `77ffd8b7` 整包开始 | [最初的 .37 构建](https://github.com/446599/snapfxxker-os/actions/runs/46833116430) |
 
-同一个版本号可能有多次构建。要确认手里是哪一包，打开包里的 `SOURCE_COMMIT.txt` 查看提交号，再用 `SHA256SUMS.txt` 核对文件。下载 Actions 测试包需要登录 GitHub，下载链接有保留期限。
+先下载[整机固件](https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.38/U1_233_2.1.2-233-1902.38_upgrade.bin)和[校验清单](https://github.com/446599/snapfxxker-os/releases/download/v2.1.2-233-1902.38/SHA256SUMS.txt)。包里的 `SOURCE_COMMIT.txt` 记录源码提交，`SHA256SUMS.txt` 用于核对每个文件。
 
 - **1902.35** 修正手动烘干时的状态和剩余时间。在一台 U1 上实测了 ACE 2 槽 1 的 45°C 烘干和料盘持续慢转，也确认了旋转开关能让料盘停下再转。
 - **1902.36** 停止烘干后，屏幕会跟随 ACE 的状态显示“正在冷却”（英文为 “Cooling”）。散热结束后回到待机。
 - **1902.37** 把常用设置集中到统一网页，修复进退料进度和批量操作，同时修正网页里的系统启动槽显示，并让手机屏幕上的长文件名能换行。开机时如果 ACE 较晚才上线，系统会在状态到达后重新核对已装料信息。这项修复通过了 9 个软件测试，带料重启和全部 16 槽的完整实机测试仍待验证。
+- **1902.38** 将上述功能整合为正式发布，随包提供标准 ACE2K 固件。正式包已通过软件检查，实机启动与单槽旋转验证来自前面的版本。
 
 ## 能做什么
 
@@ -50,7 +51,7 @@
 
 ## 使用教学
 
-下面用 `1902.37` 举例。较早的版本可能没有其中一些入口。
+下面用 `1902.38` 举例。较早的版本可能没有其中一些入口。
 
 ### 改颜色、装料和换料
 
@@ -70,7 +71,7 @@
 
 ### 烘干和空槽旋转
 
-1. 打开 **耗材 → 按 ACE → 选择料盒 → 烘干**。按耗材推荐的温度和时间设置，再启动。`1902.37` 的界面上限是 **65°C**，料盒有更低上限时以料盒为准。
+1. 打开 **耗材 → 按 ACE → 选择料盒 → 烘干**。按耗材推荐的温度和时间设置，再启动。`1902.38` 的界面上限是 **65°C**，料盒有更低上限时以料盒为准。
 2. 想按湿度自动烘干，可在 **自动烘干** 里设置。要确认哪台还在烘干，选中对应 ACE 查看状态和剩余时间。点停止后会先关加热，风扇继续散热。屏幕显示“正在冷却”时，等它回到待机即可。
 3. 如果料盒支持 **空槽旋转**，把料盘放到滚轮上，把料尖固定在入口外，确认料盘能自由转动。打开旋转开关，再开始烘干。支持持续旋转的固件会让料盘慢慢转。插料或停止烘干后，该槽会停转。网页里的 **烘干与 ACE 硬件** 也可以调整相关设置。
 
@@ -101,16 +102,16 @@
 
 ## 源码、构建与致谢
 
-下面是 `1902.37` 使用的组件。233 把这些组件适配到 U1 的机身屏幕、网页和多料盒工作流程中。
+下面是 `1902.38` 使用的组件。233 把这些组件适配到 U1 的机身屏幕、网页和多料盒工作流程中。
 
 | 组件 | 来源与版本 |
 | --- | --- |
 | U1 系统 | Snapmaker U1 原厂系统与 [PAXX Extended Firmware](https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware) |
-| MultiACE | [decay71/multiACE 1.94](https://github.com/decay71/multiACE/commit/a23fa7d8ce1277b9d69ebb572dcb8061f692c8f2)，233 运行包为 `1.94-233.20261202-paxx.37` |
+| MultiACE | [decay71/multiACE 1.94](https://github.com/decay71/multiACE/commit/a23fa7d8ce1277b9d69ebb572dcb8061f692c8f2)，233 运行包为 `1.94-233.20261202-paxx.38` |
 | 233 Screen | 基于 [HelixScreen](https://github.com/prestonbrown/helixscreen) 为 U1 定制，屏幕包为 `1.2.0-233.20261202.1937` |
 | ACE2K | [tobecwb/ace2k](https://github.com/tobecwb/ace2k)，持续旋转测试版 `0.17.0-r2` 基于上游 `0.17.0` |
 | 其他参考 | [ACE2-Open 研究](https://github.com/Simon-CR/ace2-pro-firmware-research) · [Filament-approximation 许可](bundles/233-dev.2/licenses/Filament-approximation.txt) |
 
-`1902.37` 在 `experiment/ace2k-empty-spool-rotation` 分支构建。想了解固件是怎么打包的，可以从 Actions 工作流看起。整包里的 `composition.json` 记了组件版本，`screen-provenance.json` 记了屏幕来源，`rootfs-capacity.json` 记了镜像回读结果。[构建分支](https://github.com/446599/snapfxxker-os/tree/experiment/ace2k-empty-spool-rotation) · [构建流程](https://github.com/446599/snapfxxker-os/blob/9c4800ae4351dc1e70450bbdba182f3ce85a44b2/.github/workflows/u1_1933_dryer_rotation.yml)
+`1902.38` 在 `build/u1-1938-public-release` 分支构建，沿用已构建的 `1902.37` 屏幕程序。想了解固件是怎么打包的，可以从 Actions 工作流看起。整包里的 `composition.json` 记了组件版本，`screen-provenance.json` 记了屏幕来源，`rootfs-capacity.json` 记了镜像回读结果。[构建分支](https://github.com/446599/snapfxxker-os/tree/v2.1.2-233-1902.38) · [构建流程](https://github.com/446599/snapfxxker-os/blob/v2.1.2-233-1902.38/.github/workflows/u1_1938_public_release.yml)
 
 谢谢各上游项目和测试用户的贡献。各组件保留原有版权和许可。[仓库许可证](LICENSE) · [MultiACE 许可](providers/multiACE/LICENSE) · [屏幕及依赖许可](bundles/native-ui/licenses/README.md) · [原生界面构建说明](docs/233/native-ui.md) · [上游 README](README.upstream.md)
