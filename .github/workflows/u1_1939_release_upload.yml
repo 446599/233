@@ -1,0 +1,63 @@
+name: Upload verified U1 1902.39 release assets
+on:
+  push:
+    branches: [automation/u1-1939-release-upload]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  prepare-draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: v2.1.2-233-1902.39
+      SOURCE_COMMIT: 68dee3d70c6992efdd7ed8c17707901c8d29f285
+    steps:
+      - name: Verify the finished build and release draft
+        run: |
+          set -euo pipefail
+          gh run view 47046973937 --json conclusion,headSha | jq -e --arg sha "$SOURCE_COMMIT" '.conclusion == "success" and .headSha == $sha'
+          gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,targetCommitish,assets | jq -e --arg sha "$SOURCE_COMMIT" '.isDraft and .isPrerelease and .targetCommitish == $sha and (.assets | length == 0)'
+      - name: Verify the exact release files
+        run: |
+          set -euo pipefail
+          gh api repos/$GH_REPO/actions/artifacts/15690079432/zip > "$RUNNER_TEMP/artifact.zip"
+          printf '%s  %s\n' 0d2cb57c9d103c583e16540f53212198f5e89018a3bace69fd3097043712616d "$RUNNER_TEMP/artifact.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/artifact.zip" -d assets
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          import os
+          p = Path('assets')
+          expected = {'U1_233_2.1.2-233-1902.39_upgrade.bin', 'ace2k-0.17.0-r2.bin', 'SHA256SUMS.txt',
+                      'SOURCE_COMMIT.txt', 'rootfs-capacity.json', 'composition.json', 'screen-provenance.json'}
+          assert {f.name for f in p.iterdir()} == expected and all(f.is_file() for f in p.iterdir())
+          lines = [ln.split() for ln in (p/'SHA256SUMS.txt').read_text().splitlines()]
+          assert len(lines) == len(expected)-1 and {name for digest, name in lines} == expected - {'SHA256SUMS.txt'}
+          assert (p/'SOURCE_COMMIT.txt').read_text().strip() == os.environ['SOURCE_COMMIT']
+          c = json.loads((p/'composition.json').read_text())
+          assert c['integration_commit'] == os.environ['SOURCE_COMMIT']
+          assert c['provider'] == '1.94-233.20261203-paxx.39' and c['firmware_version'] == '2.1.2-233-1902.39'
+          assert c['screen_integration_commit'] == '9c4800ae4351dc1e70450bbdba182f3ce85a44b2'
+          assert json.loads((p/'rootfs-capacity.json').read_text())['readback_checked'] is True
+          assert dict((name, digest) for digest, name in lines)['ace2k-0.17.0-r2.bin'] == 'f1dcb846639a6fb6352ee9ee99760757fea4bf189b144bbaa21c2ca95796f230'
+          PY
+          (cd assets && sha256sum -c SHA256SUMS.txt && sha256sum * > "$RUNNER_TEMP/release-assets.sha256")
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/release-assets.sha256"
+      - name: Upload and verify draft assets
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" assets/*
+          id=$(gh api --paginate "repos/$GH_REPO/releases" | jq -s -er '[.[][] | select(.tag_name == env.RELEASE_TAG and .draft and .prerelease)] | if length == 1 then .[0].id else error("expected one prerelease draft") end')
+          gh api "repos/$GH_REPO/releases/$id/assets" > "$RUNNER_TEMP/uploaded.json"
+          python3 - "$RUNNER_TEMP/release-assets.sha256" "$RUNNER_TEMP/uploaded.json" <<'PY'
+          from pathlib import Path
+          import json
+          import sys
+          expected = {name: 'sha256:'+digest for digest, name in map(str.split, Path(sys.argv[1]).read_text().splitlines())}
+          uploaded = {a['name']: a['digest'] for a in json.loads(Path(sys.argv[2]).read_text()) if a['state'] == 'uploaded'}
+          assert uploaded == expected, (set(uploaded), set(expected))
+          print('All seven uploaded assets match their verified SHA-256.')
+          PY
