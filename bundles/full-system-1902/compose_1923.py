@@ -53,6 +53,8 @@ PROFILES = {
              'Public release of the 1902.37 features with the standard ACE2K rotation image.'),
     '1939': ('2.1.2-233-1902.39', '1.94-233.20261203-paxx.39',
              'Clear recoverable MultiACE holds and discard old task errors at restart.'),
+    '1940': ('2.1.2-233-1902.40', '1.94-233.20261203-paxx.40',
+             'Keep interrupted filament routes, recover stopped exits and shorten background changes.'),
 }
 
 REPO = Path(__file__).resolve().parents[2]
@@ -112,6 +114,10 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
         screen_commit = RELEASE_SCREEN_COMMIT
         screen_version = RELEASE_SCREEN_VERSION
         provider_stager = stage_public_provider
+    elif profile == '1940':
+        screen_commit = '9dedf1b01a9d6fcc434b753b4c89b0d7e8e42ade'
+        screen_version = '1.2.0-233.20261203.1940'
+        provider_stager = stage_public_provider
     elif not rebuild_screen:
         require(sha(screen_archive) == SCREEN_SHA256, 'expected the deployed 1902.22 screen archive')
     compose_system(root, previous, output, commit, screen_archive, screen_provenance,
@@ -121,7 +127,7 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
     hook = root / ACTIVATION_HOOK
     hook.write_text(support_provider_194(hook.read_text()))
     report['runtime_file_sha256'][ACTIVATION_HOOK] = sha(hook)
-    if profile in ('1937', '1938', '1939'):
+    if profile in ('1937', '1938', '1939', '1940'):
         extra_runtime = []
         ds_src = REPO / 'overlays/233-native-ui/root' / DEVICE_SERVICE_REL
         ds_dst = root / DEVICE_SERVICE_REL
@@ -154,6 +160,10 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
                  'web/backend/ace2k_flasher.py', 'web/backend/settings_catalog.py',
                  'web/backend/preflight_core.py', 'web/backend/orca_plugin/multiace_orca.py'):
         report['route_file_sha256'][path] = sha(SOURCE / path)
+    if profile == '1940':
+        for path in ('klipper/extras/ace_bg_swap.py', 'klipper/extras/ace_swap.py',
+                     'tools/post_process_virtual_toolheads.py'):
+            report['route_file_sha256'][path] = sha(SOURCE / path)
     report.update(upstream_commit=UPSTREAM_COMMIT,
                   web_sha256=report['route_file_sha256']['web/backend/main.py'],
                   scope=scope)

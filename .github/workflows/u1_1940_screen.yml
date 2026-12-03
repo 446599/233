@@ -3,6 +3,11 @@ on:
   push:
     branches: [build/u1-1940-screen]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_commit:
+        required: true
+        type: string
 env:
   U1_PROFILE: '1940'
   SCREEN_VERSION: '1.2.0-233.20261203.1940'
@@ -14,6 +19,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_commit || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -95,7 +102,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" "$SCREEN_TREE"
           python3 bundles/full-system-1902/patch_screen_rotation_locale.py "$SCREEN_TREE"
           file "$SCREEN_TREE/build/snapmaker-u1/bin/helix-screen"
-          python3 bundles/full-system-1902/package_screen_1913.py "$SCREEN_TREE" "$SCREEN_TREE/build/snapmaker-u1/bin" "$RUNNER_TEMP/screen-output/screen.tar.gz" "$GITHUB_SHA" "$(cat "$RUNNER_TEMP/screen-start")" --version "$SCREEN_VERSION"
+          python3 bundles/full-system-1902/package_screen_1913.py "$SCREEN_TREE" "$SCREEN_TREE/build/snapmaker-u1/bin" "$RUNNER_TEMP/screen-output/screen.tar.gz" "$(git rev-parse HEAD)" "$(cat "$RUNNER_TEMP/screen-start")" --version "$SCREEN_VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: U1-${{ env.U1_PROFILE }}-screen-build

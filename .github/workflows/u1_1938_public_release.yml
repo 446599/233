@@ -2,10 +2,14 @@ name: Build U1 release firmware
 run-name: Build U1 firmware from ${{ github.ref_name }}
 on:
   push:
-    branches: [build/u1-1938-public-release, build/u1-1939-prerelease]
+    branches: [build/u1-1938-public-release, build/u1-1939-prerelease, build/u1-1940-recovery-swap]
+    tags: ['v2.1.2-233-1902.40']
   workflow_dispatch:
-env:
-  U1_PROFILE: ${{ github.ref_name == 'build/u1-1939-prerelease' && '1939' || '1938' }}
+    inputs:
+      source_ref:
+        description: 'Release tag or build branch (defaults to the selected ref)'
+        required: false
+        type: string
 permissions:
   contents: read
   actions: read
@@ -13,13 +17,62 @@ concurrency:
   group: u1-dryer-rotation-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  select:
+    runs-on: ubuntu-24.04
+    outputs:
+      profile: ${{ steps.source.outputs.profile }}
+      ref: ${{ steps.source.outputs.ref }}
+      screen_id: ${{ steps.screen.outputs.id }}
+      screen_commit: ${{ steps.source.outputs.screen_commit }}
+    steps:
+      - id: source
+        env:
+          REQUESTED: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          ref=${REQUESTED:-$GITHUB_REF_NAME}
+          case "$ref" in
+            build/u1-1938-public-release|v2.1.2-233-1902.38) profile=1938 ;;
+            build/u1-1939-prerelease|v2.1.2-233-1902.39) profile=1939 ;;
+            build/u1-1940-recovery-swap|v2.1.2-233-1902.40) profile=1940 ;;
+            *) echo "Unsupported U1 ref: $ref" >&2; exit 1 ;;
+          esac
+          echo "profile=$profile" >> "$GITHUB_OUTPUT"
+          # Preserve the event's exact source even if its branch advances.
+          if [[ -z "$REQUESTED" || "$ref" == "$GITHUB_REF_NAME" ]]; then ref="$GITHUB_SHA"; fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo 'screen_commit=9dedf1b01a9d6fcc434b753b4c89b0d7e8e42ade' >> "$GITHUB_OUTPUT"
+      - id: screen
+        if: steps.source.outputs.profile == '1940'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIN: ${{ steps.source.outputs.screen_commit }}
+        run: |
+          set -euo pipefail
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=U1-1940-screen-build" |
+            jq -r --arg pin "$PIN" '[.artifacts[] | select(.expired == false and .workflow_run.head_sha == $pin)] | first.id // empty')
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+  rebuild-screen:
+    needs: select
+    if: needs.select.outputs.profile == '1940' && needs.select.outputs.screen_id == ''
+    uses: ./.github/workflows/u1_1940_screen.yml
+    with:
+      source_commit: ${{ needs.select.outputs.screen_commit }}
   contracts:
+    needs: select
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.select.outputs.ref }}
       - name: Install nginx for web route regression
         run: sudo apt-get update -qq && sudo apt-get install -y nginx
+      - name: Install the MultiACE web test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/web-test"
+          "$RUNNER_TEMP/web-test/bin/pip" install -q -r providers/multiACE-1.94/web/backend/requirements.txt
+          echo "$RUNNER_TEMP/web-test/bin" >> "$GITHUB_PATH"
       - name: Run full-system contracts
         env:
           PYTHONPATH: bundles/multiace-190:bundles/full-system-1902
@@ -34,10 +87,16 @@ jobs:
           sh bundles/multiace-190/test_paxx_1902_mounts.sh
           bash -n bundles/full-system-1902/build_1916.sh
   full:
+    needs: [select, contracts, rebuild-screen]
+    if: ${{ !cancelled() && needs.contracts.result == 'success' && (needs.rebuild-screen.result == 'success' || needs.rebuild-screen.result == 'skipped') }}
+    env:
+      U1_PROFILE: ${{ needs.select.outputs.profile }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.select.outputs.ref }}
       - name: Install image assembly tools
         run: sudo apt-get update -qq && sudo apt-get install -y build-essential libssl-dev squashfs-tools
       - name: Fetch and verify pinned inputs
@@ -45,20 +104,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/446599/233/actions/artifacts/15254096265/zip > "$RUNNER_TEMP/base-1916.zip"
-          gh api repos/446599/233/actions/artifacts/15589992750/zip > "$RUNNER_TEMP/screen-1937.zip"
-          printf '%s  %s\n' 3b4f2ca357e7737a105e133bc120262bdce0445125650302a6ee67ba769344f5 "$RUNNER_TEMP/screen-1937.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/screen-1937.zip" -d screen-input
+          gh release download v2.1.2-233-1902.39 --repo "$GITHUB_REPOSITORY" --pattern build-input-base-1916.zip --output "$RUNNER_TEMP/base-1916.zip"
+          if [[ "$U1_PROFILE" != 1940 ]]; then
+            gh release download v2.1.2-233-1902.39 --repo "$GITHUB_REPOSITORY" --pattern build-input-screen-1937.zip --output "$RUNNER_TEMP/screen.zip"
+            echo "3b4f2ca357e7737a105e133bc120262bdce0445125650302a6ee67ba769344f5  $RUNNER_TEMP/screen.zip" | sha256sum -c -
+            unzip -q "$RUNNER_TEMP/screen.zip" -d screen-input
+          fi
+      - name: Retrieve verified screen build
+        if: needs.select.outputs.screen_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ needs.select.outputs.screen_id }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > "$RUNNER_TEMP/screen.zip"
+          unzip -q "$RUNNER_TEMP/screen.zip" -d screen-input
+      - uses: actions/download-artifact@v4
+        if: needs.rebuild-screen.result == 'success'
+        with:
+          name: U1-1940-screen-build
+          path: screen-input
       - name: Compose and read back the public firmware
         run: |
           set -euo pipefail
           sudo bash bundles/full-system-1902/build_1916.sh "$RUNNER_TEMP/base-1916.zip" output "$U1_PROFILE" screen-input/screen.tar.gz screen-input/screen.tar.json
           sudo cp providers/multiACE-1.94/web/backend/custom_fw/ace2k-0.17.0-r2.bin output/
           (cd output && sudo sh -c 'sha256sum ace2k-0.17.0-r2.bin >> SHA256SUMS.txt' && sha256sum -c SHA256SUMS.txt)
-          cat output/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+          tee -a "$GITHUB_STEP_SUMMARY" < output/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.U1_PROFILE == '1939' && 'U1-233-1939-prerelease' || 'U1-233-1938-public-release' }}
+          name: U1-233-${{ env.U1_PROFILE }}-${{ env.U1_PROFILE == '1938' && 'public-release' || 'prerelease' }}
           path: output/
           if-no-files-found: error
           compression-level: 0
