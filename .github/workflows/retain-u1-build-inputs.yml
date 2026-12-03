@@ -1,0 +1,32 @@
+name: Retain verified U1 build inputs
+on:
+  push:
+    branches: [automation/retain-u1-build-inputs]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v2.1.2-233-1902.39
+    steps:
+      - name: Preserve the exact public inputs used by this prerelease
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --json isPrerelease,targetCommitish | jq -e '.isPrerelease and .targetCommitish=="68dee3d70c6992efdd7ed8c17707901c8d29f285"'
+          archive() {
+            local artifact=$1 filename=$2 digest=$3 label=$4
+            gh api "repos/$GH_REPO/actions/artifacts/$artifact/zip" > "$filename"
+            printf '%s  %s\n' "$digest" "$filename" | sha256sum -c -
+            unzip -Z1 "$filename"
+            if gh release view "$TAG" --json assets | jq -e --arg name "$filename" '.assets[] | select(.name==$name)' >/dev/null; then
+              gh release view "$TAG" --json assets | jq -e --arg n "$filename" --arg d "sha256:$digest" '.assets[] | select(.name==$n and .digest==$d)'
+            else
+              gh release upload "$TAG" "$filename#$label"
+            fi
+          }
+          archive 15254096265 build-input-base-1916.zip f01eb5d4a088bcda7f368ffe4ede1edd1b04c49afc6d7d2b68535b6c06b674e0 'Build input only — base 1902.16'
+          archive 15589992750 build-input-screen-1937.zip 3b4f2ca357e7737a105e133bc120262bdce0445125650302a6ee67ba769344f5 'Build input only — screen 1902.37'
