@@ -53,8 +53,8 @@ class HostJob:
     reason: str = ''
     terminal_state: str = 'complete'
     check_when_empty: bool = False
-    release_proof: str = ''
-    release_retried: bool = False
+    receipt_request: tuple = None
+    receipt_retried: bool = False
 
 
 class HostNativeExit:
@@ -144,7 +144,7 @@ class HostNativeExit:
                 and isinstance(data.get('epoch'),str) and bool(data['epoch'])
                 and (j.identity is None or all(data.get(k)==v for k,v in j.identity.items())))
 
-    def _send(self,j,verb,params=None):
+    def _send(self,j,verb,params=None,*,receipt_retry=False):
         if not self._same(j.proof):
             self._recover(j,'connection changed',stop=False)
             return
@@ -153,6 +153,8 @@ class HostNativeExit:
         j.pending=number
         j.deadline=self.now()+5
         request={'method':'native_exit_'+verb,'params':dict(params if params is not None else j.identity)}
+        j.receipt_request = (verb, request['params']) if verb in ('release', 'abort') else None
+        j.receipt_retried = receipt_retry
         controller=self
         def reply(self,response):
             if j.pending!=number:
@@ -177,8 +179,8 @@ class HostNativeExit:
             sent = getattr(self.ace, '_lane_report_sent', None)
             if sent is not None:
                 sent.pop(j.proof.ace, None)
-        if stop and j.identity and self._same(j.proof):
-            # Exact task STOP only. No automatic retries of START or release.
+        if stop and not j.receipt_request and j.identity and self._same(j.proof):
+            # A close request only follows a refusal before motion or verified standstill.
             self.ace.send_request_to(j.proof.ace,{'method':'native_exit_stop',
                                     'params':dict(j.identity)},None)
 
@@ -261,7 +263,7 @@ class HostNativeExit:
             evidence = d['evidence']
             if verdict == 'cleared':
                 if not self._exit_route(j.proof):
-                    self._recover(j, 'Eject route changed before clearance', stop=False)
+                    self._recover(j, 'Eject route changed before clearance', stop=False, check_when_empty=True)
                     return
                 j.terminal_state = 'failed'
             elif verdict == 'cancelled':
@@ -271,8 +273,7 @@ class HostNativeExit:
                          evidence['first'], evidence['second'])
             j.claim=self.owner.mark_verified(j.claim)
             j.state='releasing'
-            j.release_proof = d['proof']
-            self._send(j,'release',dict(j.identity,proof=j.release_proof)); return
+            self._send(j,'release',dict(j.identity,proof=d['proof'])); return
         if state in ('preparing','running','stopping','verifying') and not (
                 state=='preparing' and j.claim.state!='reserved'):
             if j.claim.state != 'recovery':
@@ -296,15 +297,15 @@ class HostNativeExit:
                     slots = self.ace._info_per_ace.get(j.proof.ace, {}).get('slots') or ()
                     if (j.proof.slot >= len(slots)
                             or slots[j.proof.slot].get('status') != 'empty'
-                            or slots[j.proof.slot].get('lane_mode') != 'idle'):
+                            or slots[j.proof.slot].get('lane_mode') != 'idle'
+                            or not self._exit_route(j.proof)):
                         continue
             if not self._same(j.proof):
                 self._recover(j,'connection changed',stop=False)
             elif j.pending and eventtime>=j.deadline:
-                if j.state == 'releasing' and not j.release_retried:
-                    # Query the same release receipt. This cannot replay START.
-                    j.release_retried = True
-                    self._send(j, 'release', dict(j.identity, proof=j.release_proof))
+                if j.receipt_request and not j.receipt_retried:
+                    # Only ABORT and RELEASE can be replayed for their exact receipt.
+                    self._send(j, *j.receipt_request, receipt_retry=True)
                 else:
                     self._recover(j,'native response timeout')
             elif not j.pending:
@@ -318,6 +319,8 @@ class HostNativeExit:
     def cancel(self,token):
         j=self.jobs.get(token)
         if j is None or j.state in ('complete','failed','cancelled','releasing','recovery'):
+            return False
+        if j.pending and j.receipt_request:
             return False
         if j.identity is None:
             self._recover(j,'prepare cancelled')

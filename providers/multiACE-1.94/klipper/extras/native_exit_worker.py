@@ -36,7 +36,7 @@ class NativeExitWorker:
         self.pack = pack_block
         self.jobs = {}
         self.retired = set()  # no replay within this connection
-        self.released = {}  # last exact release receipt per lane, in this connection
+        self.receipts = {}  # last abort or release per lane on this connection
 
     def _identity(self, job):
         op = job.wire.op
@@ -157,9 +157,11 @@ class NativeExitWorker:
             return self._result(job, 'recovery', event=dict(w.event))
         proof = self._postproof(job)
         if proof is None:
-            if w.event['kind'] == UNLOAD_INCOMPLETE:
-                return self._result(job, 'recovery', event=dict(w.event))
-            return self._result(job, 'verifying', event=dict(w.fault_event or w.event))
+            fault = w.fault_event or w.event
+            if (fault['kind'] == UNLOAD_INCOMPLETE or
+                    (w.fault_event is not None and self.link._now() - w.event_at >= STUCK_SETTLE_SECONDS)):
+                return self._result(job, 'recovery', event=dict(fault))
+            return self._result(job, 'verifying', event=dict(fault))
         if not job.proof:
             job.proof=uuid.uuid4().hex
         return self._result(job,'verified',proof=job.proof,evidence=proof)
@@ -190,12 +192,9 @@ class NativeExitWorker:
             return self._result(job,'running')
         return self._result(job,'not_started' if result=='refused' else 'recovery')
 
-    def _abort(self,job):
-        # No native frame was sent, or the MCU explicitly refused it.
-        if job.wire.state not in ('new', 'refused'):
-            return self._result(job,'recovery',reason='native motion may have started')
-        self.guard.release_before_start(job.hold)
-        result=self._result(job,'aborted')
+    def _retire(self, job, method, params, state):
+        result = self._result(job, state)
+        self.receipts[job.wire.op.lane] = (method, dict(params), result, job.hold.uid)
         self.retired.add(job.token)
         del self.jobs[job.wire.op.lane]
         return result
@@ -207,10 +206,12 @@ class NativeExitWorker:
                 raise ValueError('bad native exit request')
             if method == 'native_exit_prepare':
                 return self._prepare(p)
-            if method == 'native_exit_release' and type(p.get('index')) is int:
-                receipt = self.released.get(p['index'])
-                if receipt is not None and p == receipt[0]:
-                    return dict(receipt[1])
+            if (method in ('native_exit_abort', 'native_exit_release')
+                    and type(p.get('index')) is int and type(p.get('seq')) is int):
+                receipt = self.receipts.get(p['index'])
+                if (receipt is not None and (method, p) == receipt[:2]
+                        and self.guard.live() and self.link.uid == receipt[3]):
+                    return dict(receipt[2])
             job=self._job(p)
             if method == 'native_exit_status':
                 return self._status(job)
@@ -218,10 +219,18 @@ class NativeExitWorker:
                 return self._start(job,p)
             if method == 'native_exit_stop':
                 w=job.wire
+                if w.event is not None:
+                    lane = self.guard._read_lane(job.hold)
+                    if (lane and lane[0].state == 'ready'
+                            and fresh_sample(lane[0], after=w.event_at, now=self.link._now())):
+                        return self._status(job)
                 ack=self.guard.cancel(job.hold,lane=w.op.lane,seq=w.op.seq,epoch=w.op.connection_epoch)
                 return self._result(job,'stopping' if ack else 'recovery',stop_ack=ack)
             if method == 'native_exit_abort':
-                return self._abort(job)
+                if job.wire.state not in ('new', 'refused'):
+                    return self._result(job, 'recovery', reason='native motion may have started')
+                self.guard.release_before_start(job.hold)
+                return self._retire(job, method, p, 'aborted')
             if method == 'native_exit_release':
                 # Private coordinator acknowledgement of a verified outcome,
                 # NOT a public proof supplied by the screen. Recheck native
@@ -230,9 +239,5 @@ class NativeExitWorker:
                     raise ValueError('invalid completion proof')
                 if not self.guard.finish(job.hold,lambda *e: True):
                     return self._result(job,'recovery',reason='completion no longer confirmed')
-                result=self._result(job,'released')
-                self.released[job.wire.op.lane] = (dict(p), result)
-                self.retired.add(job.token)
-                del self.jobs[job.wire.op.lane]
-                return result
+                return self._retire(job, method, p, 'released')
             raise ValueError('unknown native exit method')

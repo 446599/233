@@ -44,7 +44,7 @@ class NativeStuckClearanceTests(unittest.TestCase):
         device._clear_staged_checked = Mock(
             side_effect=lambda head, ace, slot, uid: device._bg_staged.pop(head))
         self.writes = []
-        self.drop_release_reply = False
+        self.drop_reply_once = None
         self.before_start = None
         self.before_release = None
         self.lane_seq = 16
@@ -57,8 +57,8 @@ class NativeStuckClearanceTests(unittest.TestCase):
             if payload['method'] == 'native_exit_release' and self.before_release:
                 self.before_release()
             reply = self.link._execute(payload)
-            if payload['method'] == 'native_exit_release' and self.drop_release_reply:
-                self.drop_release_reply = False
+            if payload['method'] == self.drop_reply_once:
+                self.drop_reply_once = None
                 return
             if callback is not None:
                 callback(self=device, response=reply)
@@ -149,6 +149,82 @@ class NativeStuckClearanceTests(unittest.TestCase):
         self.assert_held()
         self.assertEqual(self.task.state, 'recovery')
 
+    def test_late_stop_preserves_stuck_runout_and_reports_failed_instead_of_cancelled(self):
+        self.event(12.2, 7)
+        self.event(12.3, 4)
+        self.report(13, present=False)
+        self.poll()
+        self.assert_held()
+        self.link._send = Mock(wraps=self.link._send)
+        self.assertTrue(self.runtime.stop(self.task.id)['accepted'])
+        self.assertFalse(any(c.args[0] == 'ace2k_feed_stop' for c in self.link._send.call_args_list))
+        self.assert_held()
+        self.report(14, present=False)
+        self.poll()
+        self.assertEqual(self.task.state, 'failed')
+        self.assertEqual(self.host.mask(ACE), 0)
+        self.assertEqual(self.writes.count('native_exit_start'), 1)
+
+    def test_stuck_runout_with_filament_returns_recovery_and_clears_after_removal(self):
+        self.event(12.2, 7)
+        self.event(12.3, 4)
+        self.report(13, present=True)
+        self.poll()
+        self.report(18, present=True)
+        self.poll()
+        self.assertEqual(self.task.state, 'recovery')
+        self.assert_held()
+        status_count = self.writes.count('native_exit_status')
+        self.report(20, present=True)
+        self.poll()
+        self.assertEqual(self.writes.count('native_exit_status'), status_count)
+        self.report(21, present=False)
+        self.poll()
+        self.assert_held()
+        self.report(22, present=False)
+        self.poll()
+        self.assertEqual(self.task.state, 'failed')
+        self.assertEqual(self.host.mask(ACE), 0)
+        self.assertNotIn('native_exit_stop', self.writes)
+
+    def test_stop_without_idle_evidence_reaches_motor_and_keeps_the_first_terminal(self):
+        self.event(12.2, 7)
+        self.link._send = Mock(wraps=self.link._send)
+        self.assertTrue(self.runtime.stop(self.task.id)['accepted'])
+        self.link._send.assert_any_call('ace2k_feed_stop', lane=SLOT)
+        self.event(12.3, 4)
+        self.event(12.4, 1)
+        self.report(13, present=False)
+        self.poll()
+        self.assert_held()
+        self.report(14, present=False)
+        self.poll()
+        self.assertEqual(self.task.state, 'failed')
+        self.assertEqual(self.host.mask(ACE), 0)
+
+    def test_verified_empty_lane_waits_for_current_route_to_be_available_again(self):
+        stats = self.a.printer.lookup_object('print_stats')
+        self.a.printer.lookup_object = lambda *args: stats
+        self.event(12.2, 13)
+        self.report(13, present=False)
+        self.poll()
+        stats.state = 'printing'
+        self.report(14, present=False)
+        self.poll()
+        self.assert_held()
+        status_count = self.writes.count('native_exit_status')
+        self.report(15, present=False)
+        self.poll()
+        self.assertEqual(self.writes.count('native_exit_status'), status_count)
+        stats.state = 'standby'
+        for now in (20, 21):
+            self.report(now, present=False)
+            self.poll()
+        self.assertEqual(self.task.state, 'failed')
+        self.assertEqual(self.host.mask(ACE), 0)
+        self.assertEqual(self.a._bg_staged, {2: (ACE, 2)})
+        self.assertEqual(self.writes.count('native_exit_start'), 1)
+
     def test_runout_alone_cannot_clear(self):
         self.event(12.2, 4)
         self.report(13, present=False)
@@ -191,7 +267,7 @@ class NativeStuckClearanceTests(unittest.TestCase):
         self.report(13, present=False)
         self.poll()
         self.report(14, present=False)
-        self.drop_release_reply = True
+        self.drop_reply_once = 'native_exit_release'
         self.poll()
         self.assertEqual(self.host.jobs[self.token].state, 'releasing')
         self.assertFalse(self.link._native_exit.blocked(SLOT))
@@ -233,6 +309,35 @@ class NativeStuckClearanceTests(unittest.TestCase):
         self.assertEqual(self.host.mask(ACE), 0)
         self.assertFalse(self.link._native_exit.blocked(SLOT))
         self.assertEqual(self.a._bg_staged[SLOT], (ACE, SLOT))
+
+    def test_lost_abort_receipt_is_read_back_only_for_the_refused_task(self):
+        token = self.retry_after_stop()
+        self.link._wait.return_value = ({'lane': SLOT, 'accepted': 0}, None)
+        self.drop_reply_once = 'native_exit_abort'
+        for now in (15, 16):
+            self.report(now, present=True)
+            self.poll()
+        self.assertFalse(self.link._native_exit.blocked(SLOT))
+        self.assertEqual(self.host.mask(ACE), 1 << SLOT)
+        identity = self.host.jobs[token].identity
+        for key, value in (('token', 'unknown'), ('uid', 'another'), ('epoch', 'new'),
+                           ('index', 2), ('seq', identity['seq'] + 1)):
+            response = self.link._execute(dict(method='native_exit_abort', params=dict(identity, **{key: value})))
+            self.assertNotEqual(response['code'], 0)
+        self.assertNotEqual(self.link._execute(dict(method='native_exit_release', params=identity))['code'], 0)
+        self.report(22, present=True)
+        self.poll()
+        self.assertEqual(self.host.jobs[token].state, 'failed')
+        self.assertEqual(self.host.mask(ACE), 0)
+        self.assertEqual(self.a._bg_staged[SLOT], (ACE, SLOT))
+        self.assertEqual(self.writes.count('native_exit_abort'), 2)
+        self.assertEqual(self.writes.count('native_exit_start'), 2)  # setup job + refused job
+        self.link.uid = struct.pack('<3I', 4, 5, 6)
+        request = dict(method='native_exit_abort', params=identity)
+        self.assertNotEqual(self.link._execute(request)['code'], 0)
+        self.link.uid = struct.pack('<3I', 1, 2, 3)
+        self.link._native_exit.invalidate()
+        self.assertNotEqual(self.link._execute(request)['code'], 0)
 
     def test_verified_stop_releases_motion_but_keeps_staged_filament(self):
         self.assertTrue(self.host.cancel(self.token))

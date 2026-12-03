@@ -217,7 +217,10 @@ class NativeUnloadWire:
                     (self.op.lane, self.op.seq, self.op.connection_epoch)
                     or self.state not in ('starting', 'running', 'uncertain', 'stopping')):
                 return False
-            self.state = 'stopping'
+            # A late stop can still reach a moving lane. Keep an already
+            # received terminal event eligible for its normal verification.
+            if self.event is None:
+                self.state = 'stopping'
             return self._stop()
 
     def verdict(self, a, b, *, now, device_uid, connection_epoch):
