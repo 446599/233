@@ -26,7 +26,7 @@ class Request:
     def get_int(self, key, default=None):
         return int(self.params[key]) if key in self.params else default
 
-    def get_float(self, key, default=None):
+    def get_float(self, key, default=None, **limits):
         return float(self.params[key]) if key in self.params else default
 
     def get_command_parameters(self):
@@ -41,7 +41,7 @@ class FirstUseTests(unittest.TestCase):
         self.m.reactor = SimpleNamespace(monotonic=lambda: self.now)
         self.heater = SimpleNamespace(get_temp=lambda now: (self.actual, self.target),
                                       can_extrude=True, min_extrude_temp=170)
-        self.ext = SimpleNamespace(extruder_index=1, get_heater=lambda: self.heater)
+        self.ext = SimpleNamespace(extruder_index=1, last_position=12., get_heater=lambda: self.heater)
         self.m.toolhead = SimpleNamespace(get_extruder=lambda: self.ext)
         self.vsd = SimpleNamespace(current_file=object(), file_position=30,
                                    is_cmd_from_sd=lambda: True, get_file_position=lambda: 98)
@@ -188,6 +188,87 @@ class FirstUseTests(unittest.TestCase):
                                      1, 2, 3, length, 40, 8, cut)
                 self.m._arrival_check_skipped(1)
                 self.assertEqual(self.m._clean_swap_purge is not None, valid)
+
+    def test_pickup_cleaning_and_resume_share_one_chute_visit(self):
+        m = self.m
+        m._refuse_during_manual_load = m._wait_bg_op = Mock()
+        m.swap_anti_ooze_retract = 0.5
+        m.head_uses_ace = m._ensure_ace_available = lambda _: True
+        m._ghost_heads = set()
+        m._get_swap_temp = lambda _: 215
+        self.ext.get_name = lambda: 'extruder1'
+        m.gcode = SimpleNamespace(run_script_from_command=Mock())
+        lookup = m.printer.lookup_object
+        m.printer.lookup_object = lambda name, default=None: (
+            SimpleNamespace(arrival_check=False) if name == 'ace_bg_swap' else lookup(name, default))
+        m._dock_resistance = lambda *_: False
+        for dock, cleaning, resume, expected in [
+                (True, True, True, 'bg-arrival'), (True, True, False, 'bg-arrival'),
+                (True, False, True, 'resume-wipe'), (True, False, False, None),
+                (None, True, True, 'resume-wipe'), (False, True, True, None)]:
+            with self.subTest(dock=dock, cleaning=cleaning, resume=resume):
+                m._bg_load_unverified = {1} if dock is not None else set()
+                m._bg_dock_coil = {1: dict(verdict='FLOW', primed=40., target=40.)} if dock else {}
+                m._bg_pick_flow_check = Mock(return_value=None)
+                m._discard_wipe = Mock()
+                m._pickup_cleaning = cleaning
+                m._resume_wipe_deadline = self.now + 5. if resume else 0.
+                m._cmd_ACE_SWAP_HEAD_body(Request(HEAD=1, ACE=2, SLOT=3))
+                if expected:
+                    m._discard_wipe.assert_called_once_with(1, expected)
+                else:
+                    m._discard_wipe.assert_not_called()
+                self.assertEqual(m._bg_pick_flow_check.call_count, int(dock is False))
+                self.assertEqual(m._resume_wipe_deadline, 0.)
+
+    def test_dock_proof_is_bound_to_its_observed_extruder_position(self):
+        engine = object.__new__(bg.AceBgSwap)
+        self.m._bg_dock_coil = {}
+        self.m._bg_load_unverified = {1}
+        self.m._dock_resistance = lambda *_: False
+        lookup = self.m.printer.lookup_object
+        self.m.printer.lookup_object = lambda name, default=None: (
+            SimpleNamespace(arrival_check=False) if name == 'ace_bg_swap' else lookup(name, default))
+        engine._dock_coil_report(self.m, dict(start=4000, min=2000, max=4010, n=3),
+                                 1, 2, 3, 40, 40, 4, False, retract=0.5)
+        self.m._cmd_ACE_SWAP_HEAD_body = lambda cmd: self.m._arrival_check_skipped(1)
+        self.m.cmd_ACE_SWAP_HEAD(Request(HEAD=1, ACE=2, SLOT=3, ACE_FIRST_USE_NET=0))
+        self.vsd.file_position = self.vsd.get_file_position()
+        self.assertEqual(self.m._first_use_receipt[-1].end_e, self.ext.last_position)
+        self.ext.last_position -= 2.
+        self.m._wrap_preextrude(self.marked)
+        self.stock_extrude.assert_called_once()
+
+    def test_single_authored_prime_replaces_only_its_own_default(self):
+        layout = {0: {'kind': 'pin', 'head': 0},
+                  5: {'kind': 'ace', 'head': 1, 'ace': 1, 'slot': 1}}
+        with tempfile.TemporaryDirectory() as directory:
+            src, dst = (Path(directory) / f for f in ('in', 'out'))
+            for target, force, intervening, expected in (
+                    (5, 1, '; comment', 1), (0, 1, '', 2), (5, 0, '', 2),
+                    (5, 1, 'G1 X2 E.2', 2)):
+                with self.subTest(target=target, force=force, intervening=intervening):
+                    src.write_text(f'M83\nT0\n; Change Tool 0 -> Tool 5\nT5\n{intervening}\n'
+                                   f'SM_PRINT_PREEXTRUDE_FILAMENT INDEX={target} FORCE={force} '
+                                   'TEMP=231 LENGTH=37\nG1 X5 E.125\n')
+                    post.rewrite_head_mode_to_file(src, dst, layout)
+                    cmds = [s for s in dst.read_text().splitlines()
+                            if s.startswith('SM_PRINT_PREEXTRUDE')]
+                    self.assertEqual(len(cmds), expected)
+                    self.assertEqual(cmds[-1], 'SM_PRINT_PREEXTRUDE_FILAMENT INDEX=%d FORCE=%d '
+                                     'TEMP=231 LENGTH=37' % (layout[target]['head'], force))
+
+    def test_authored_prime_retains_format_and_its_selected_index(self):
+        layout = {0: {'kind': 'pin', 'head': 0},
+                  5: {'kind': 'ace', 'head': 1, 'ace': 1, 'slot': 1}}
+        with tempfile.TemporaryDirectory() as directory:
+            src, dst = (Path(directory) / f for f in ('in', 'out'))
+            src.write_text('M83\nT0\n; Change Tool 0 -> Tool 5\nT5\n; custom purge\n'
+                           '  sm_print_preextrude_filament FORCE=1 Length=37 index=5 ; INDEX=5\n')
+            post.rewrite_head_mode_to_file(src, dst, layout)
+            primes = [s for s in dst.read_text().splitlines()
+                      if s.lstrip().upper().startswith('SM_PRINT_PREEXTRUDE')]
+            self.assertEqual(primes, ['  sm_print_preextrude_filament FORCE=1 Length=37 INDEX=1 ; INDEX=5'])
 
     def test_stock_wait_after_dispatch_and_older_purge(self):
         for tail, wait, idle, skipped in [(24.4, 2.4, 0., True), (24.4, 5., 0., True),

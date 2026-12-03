@@ -53,6 +53,7 @@ Subject = methods(
         '_restore_bg_staged',
         '_clear_confirmed_bg_staged',
         '_clear_staged_checked',
+        '_forget_cleared_stage',
         'cmd_ACE_CLEAR_HEADS',
     },
 )
@@ -86,6 +87,8 @@ class StagedTests(unittest.TestCase):
         o._bg_staged_stop_deadline = 10
         o._bg_staged_stop_timer = 1
         o._head_source = {0: None, 1: None, 2: None, 3: None}
+        o._feed_op_running = lambda head: False
+        o.VARS_ACE_HEAD_SOURCE = "source"
         o._loading_heads = set()
         o._connected_per_ace = {0: True, 1: True}
         o._swap_in_progress = False
@@ -94,7 +97,7 @@ class StagedTests(unittest.TestCase):
         o.save_variables = types.SimpleNamespace(allVariables={})
         o.save_variable = lambda key, value, write: o.save_variables.allVariables.update({key: value})
         o._save_bg_staged = lambda: None
-        o._save_head_source = lambda: None
+        o._save_head_source = lambda: o.save_variable(o.VARS_ACE_HEAD_SOURCE, dict(o._head_source), write=True)
         o._clear_filament_display = lambda h: None
         o._audit_state = lambda *a: None
         o._sync_ptc_to_active_ace = lambda: None
@@ -115,9 +118,9 @@ class StagedTests(unittest.TestCase):
         self.attempted = {}
         self.clear_calls = []
         self.r = o._material_batch = types.SimpleNamespace(
-            _idle=lambda: True,
+            _idle=lambda **kwargs: True,
             native=types.SimpleNamespace(mask=lambda ace: 0),
-            _identity=lambda ace, slot, uid: (
+            _identity=lambda ace, slot, uid, **kwargs: (
                 ('port', self.link)
                 if uid == 'uid:correct'
                 else (_ for _ in ()).throw(ValueError('identity changed'))
@@ -288,7 +291,12 @@ class StagedTests(unittest.TestCase):
     def test_clear_write_failure_preserves_route_and_can_retry(self):
         writer = self.o.save_variable
 
+        source = dict(ace_index=0, slot=0, route_uid='uid:correct', load_pending=True)
+        self.o._head_source[0] = source
+        original = self.o._bg_staged_serialized()
+        self.o.save_variables.allVariables[self.o.VARS_ACE_BG_STAGED] = original
         def fail_write(key, value, write):
+            writer(key, value, write)
             raise OSError('disk full')
 
         self.o.save_variable = fail_write
@@ -296,6 +304,9 @@ class StagedTests(unittest.TestCase):
             self.o.cmd_ACE_CLEAR_HEADS(Cmd(**self.confirm))
         self.assertEqual(self.o._bg_staged[0], (0, 0))
         self.assertFalse(self.clear_calls)
+        self.assertEqual(self.o._head_source[0], source)
+        self.assertEqual(self.o.save_variables.allVariables[self.o.VARS_ACE_BG_STAGED], original)
+        self.assertNotIn(self.o.VARS_ACE_HEAD_SOURCE, self.o.save_variables.allVariables)
         self.o.save_variable = writer
         self.o.cmd_ACE_CLEAR_HEADS(Cmd(**self.confirm))
         self.assertNotIn(0, self.o._bg_staged)
@@ -336,6 +347,50 @@ class StagedTests(unittest.TestCase):
             self.o.cmd_ACE_CLEAR_HEADS(Cmd(**self.confirm))
         self.assertEqual(self.o._bg_staged[0], (0, 0))
 
+    def test_pending_route_clear_requires_same_idle_lane_and_confirmation(self):
+        o = self.o
+        del o._bg_staged[0]
+        src = dict(ace_index=0, slot=0, route_uid='uid:correct', load_pending=True)
+        o._head_source[0] = src
+        o._head_source[2] = dict(ace_index=1, slot=2)
+        with self.assertRaisesRegex(ValueError, 'CONFIRM_PAST_Y'):
+            o.cmd_ACE_CLEAR_HEADS(Cmd(HEAD=0))
+        o.cmd_ACE_CLEAR_HEADS(Cmd())
+        self.assertEqual(o._head_source[0], src)
+        self.assertIsNone(o._head_source[2])
+        o._loading_heads.add(0)
+        with self.assertRaisesRegex(ValueError, 'idle'):
+            o.cmd_ACE_CLEAR_HEADS(Cmd(**self.confirm))
+        o._loading_heads.clear()
+        with self.assertRaises(ValueError):
+            o.cmd_ACE_CLEAR_HEADS(Cmd(**(self.confirm | dict(SERIAL='uid:wrong'))))
+        o.cmd_ACE_CLEAR_HEADS(Cmd(**self.confirm))
+        self.assertIsNone(o._head_source[0])
+        self.assertEqual(self.clear_calls, [(0, 0, 0, 'uid:correct')])
+
+    def test_clear_does_not_consume_changed_source_or_failed_write(self):
+        o = self.o
+        del o._bg_staged[0]
+        base = dict(ace_index=0, slot=0, route_uid='uid:correct', load_pending=True)
+        o._head_source[0] = dict(base)
+        o._material_batch._fresh_park_sample = lambda *a, **kw: o._head_source[0].update(slot=1)
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            o.cmd_ACE_CLEAR_HEADS(Cmd(**self.confirm))
+        self.assertEqual(o._head_source[0]['slot'], 1)
+        o._material_batch._fresh_park_sample = lambda *a, **kw: None
+        o._head_source[0] = dict(base)
+        saved = {'0': dict(base)}
+        o.save_variables.allVariables[o.VARS_ACE_HEAD_SOURCE] = saved
+        def disk_full():
+            o.save_variables.allVariables[o.VARS_ACE_HEAD_SOURCE] = {'0': None}
+            raise OSError('disk full')
+        o._save_head_source = disk_full
+        with self.assertRaisesRegex(OSError, 'disk full'):
+            o.cmd_ACE_CLEAR_HEADS(Cmd(**self.confirm))
+        self.assertEqual(o._head_source[0], base)
+        self.assertEqual(o.save_variables.allVariables[o.VARS_ACE_HEAD_SOURCE], saved)
+        self.assertFalse(self.clear_calls)
+
     def test_unqualified_clear_keeps_staged_source(self):
         src = {'ace_index': 0, 'slot': 0, 'load_failed': True}
         self.o._head_source[0] = src
@@ -348,7 +403,7 @@ class StagedTests(unittest.TestCase):
 
 class LoadResumeTests(unittest.TestCase):
     def make(self, result):
-        T = methods(EXTRAS / 'ace.py', 'MultiAce', {'_cmd_ACE_LOAD_HEAD_body', '_stamp_pending_load'})
+        T = methods(EXTRAS / 'ace.py', 'MultiAce', {'_cmd_ACE_LOAD_HEAD_body', '_stamp_pending_load', '_pending_load_problem'})
         o = T()
         self.o = o
         o._last_load_ok = True

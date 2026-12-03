@@ -344,6 +344,20 @@ class BgPrimeScheduleTests(unittest.TestCase):
                         self.assertEqual(run.clock.now, 0.)
                 ctl._orig_native_t[3].assert_called_once_with(req)
 
+    def test_pick_during_stock_cold_pull_drains_only_the_picked_head(self):
+        run = PrimeRun(lambda t: 2.1)
+        run.engine.state[3] = 'PULL'
+        distance, feedrate = bg.COLD_PULL_NORMAL[0]
+        _, end, _ = run.queue(run.ext, distance, feedrate / 60., bg.CHOREO_ACCEL)
+        ctl = object.__new__(provider.MultiAce)
+        ctl.printer = types.SimpleNamespace(lookup_object=lambda *args: run.engine)
+        ctl.reactor, ctl._disp = run.clock, lambda h: h + 1
+        ctl._notify_bg_pick(1)
+        self.assertEqual(run.clock.now, 0.)
+        self.assertTrue(ctl._notify_bg_pick(3))
+        self.assertGreaterEqual(run.clock.now, end + bg.MOVE_SETTLE)
+        self.assertLess(run.clock.now, end + bg.MOVE_SETTLE + 0.06)
+
     def test_announced_pick_allows_final_cushion_until_actual_abort_or_pick(self):
         run = PrimeRun(lambda t: 2.)
         run.engine._pick_pending.add(3)

@@ -620,11 +620,13 @@ class AceBgSwap:
 
     def finish_pick_abort(self, head, timeout):
         """Drain irreversible steps after a late or failed parked-head handoff."""
-        if head in self._busy:
-            if self.phase(head) not in ('LD_GRIP', 'LD_PRIME'):
-                return True
-            # No later grip or anti-ooze move may follow this last timestamp.
+        if head in self._busy and self.phase(head) in PICK_NOTICE_PHASES:
+            # Close admission before checking the MCU end, including a cold pull.
+            # Non-abortable ACE transport keeps its own completion handling.
             self._abort_requested.add(head)
+            if self.phase(head) == 'PULL':
+                # A slow tip-form stroke can legitimately exceed the notice window.
+                timeout = None
         end = self._last_end.get(self._ext_name(head))
         if end is not None:
             self._wait_step_time(self.printer.lookup_object('toolhead'),

@@ -809,8 +809,6 @@ class SwapMixin:
                      'dock=FLOW dock_dip=%.0f dock_primed=%.0f/%.0f'
                      % (head, dock.get('dip', 0.), dock.get('primed', 0.),
                         dock.get('target', 0.)))
-        if getattr(self, '_pickup_cleaning', False):
-            self._discard_wipe(head, 'bg-arrival')
         return True
 
     def _dock_resistance(self, head, dock):
@@ -1137,6 +1135,7 @@ class SwapMixin:
                     self.gcode.run_script_from_command(
                         'G1 E-%.2f F1500' % float(anti_ooze))
                     self.toolhead.wait_moves()
+                pick_end_e = getattr(ext, 'last_position', None)
                 # Nozzle wipe (BG_PICK_WIPE): the bg load could not wipe while
                 # docked, so scrape the strings off here - the head is at the
                 # discard position and hot, the stock clean does the wipe
@@ -1273,12 +1272,14 @@ class SwapMixin:
                     and not _dk.get('judged_suspect')
                     and coil_verdict == 'FLOW' and sensor_after is True
                     and res_verdict == 'ok' and not regripped
+                    and pick_end_e is not None
+                    and abs(getattr(ext, 'printing_e_pos', float('inf')) + round(anti_ooze, 2)) < 0.006
                     and _dk.get('ace') == src.get('ace_index')
                     and _dk.get('slot') == src.get('slot')):
                 # Keep the original sample time; a long-parked head still
                 # receives its first-use prime even after a short pickup check.
                 self._clean_swap_purge = _dk['first_use_proof']._replace(
-                    retract=round(anti_ooze, 2))
+                    retract=round(anti_ooze, 2), end_e=pick_end_e)
             self.log_always('[multiACE] [pick-check] head %d: coil %s '
                             '(delta=%s) / sensor %s%s'
                             % (self._disp(head), coil_verdict, coil_delta,
@@ -1448,9 +1449,10 @@ class SwapMixin:
                 # recorded, it would pull the inline median down.
                 return None
             if source:
+                if source.get('load_pending') or source.get('load_failed'):
+                    return None  # interrupted attempts do not calibrate normal swap timing
                 if (source['ace_index'] == ace_index
-                        and source['slot'] == slot
-                        and not source.get('load_failed')):
+                        and source['slot'] == slot):
                     # Already there: a head the background engine loaded is
                     # the handover (cross_ace_bg), anything else a plain
                     # pick that needs no filament change.
@@ -1490,7 +1492,8 @@ class SwapMixin:
                     and heater.can_extrude
                     and target >= heater.min_extrude_temp
                     and abs(actual - target) <= 5.):
-                return MeasuredPurge((head, ace, slot), uid, serial, target, now, retract)
+                return MeasuredPurge((head, ace, slot), uid, serial, target, now, retract,
+                                     end_e=ext.last_position)
         except Exception:
             # The optional proof may be unavailable on older providers or sensors.
             pass
@@ -1519,7 +1522,7 @@ class SwapMixin:
                         and fresh and fresh.uid == proof.uid and fresh.serial is proof.serial
                         and fresh.target == proof.target
                         and active.extruder_index == head
-                        and (proof.end_e is None or abs(active.last_position - proof.end_e) < 0.006)
+                        and proof.end_e is not None and abs(active.last_position - proof.end_e) < 0.006
                         and self._head_sensor_present(head) is True
                         and (src.get('ace_index'), src.get('slot')) == (ace, slot)
                         and not (src.get('load_failed') or src.get('load_pending'))
@@ -1670,8 +1673,21 @@ class SwapMixin:
                 code=202, head=head)
 
         source = self._head_source.get(head)
-        if (source and source['ace_index'] == ace_index and source['slot'] == slot
-                and not source.get('load_failed')):
+        retry_load = source and (source.get('load_pending') or source.get('load_failed'))
+        if retry_load:
+            problem = self._pending_load_problem(head, ace_index, slot, source)
+            if head in self._loading_heads:
+                problem = '[multiACE] This head is still loading. Wait for it to finish.'
+            if problem:
+                if self._is_actively_printing():
+                    self._pause_for_recovery(gcmd, detail_msg=problem, recovery_steps=[
+                        'Inspect head %d and its filament path.' % self._disp(head),
+                        'RESUME after the original load is ready to retry.',
+                    ])
+                    return
+                raise gcmd.error(problem)
+        if (source and not retry_load and source['ace_index'] == ace_index
+                and source['slot'] == slot):
             logging.info('[multiACE] Swap: HEAD %d already on MMU %d / Slot %d - skipping' % (
                 head, ace_index, slot))
 
@@ -1707,9 +1723,8 @@ class SwapMixin:
                 # check restored pos/E, so RESUME continues cleanly.
                 # Gate off / no coil -> verdict None, log-only.
                 _had_pickcheck = head in getattr(self, '_bg_load_unverified', ())
-                if _had_pickcheck and self._arrival_check_skipped(head):
-                    _had_pickcheck = False
-                if _had_pickcheck:
+                dock_verified = _had_pickcheck and self._arrival_check_skipped(head)
+                if _had_pickcheck and not dock_verified:
                     _pick = self._bg_pick_flow_check(head, anti_ooze)
                     if _pick == 'no_flow':
                         self._pause_for_recovery(
@@ -1757,16 +1772,13 @@ class SwapMixin:
                 # no-op runs no flush - wipe the accumulated drool at the
                 # discard edge before the first print move. The bg
                 # pick-check path above already wiped (BG_PICK_WIPE).
-                if (self.reactor.monotonic()
-                        < getattr(self, '_resume_wipe_deadline', 0.)):
+                resume_wipe = self.reactor.monotonic() < getattr(self, '_resume_wipe_deadline', 0.)
+                if resume_wipe:
                     self._resume_wipe_deadline = 0.
-                    if not _had_pickcheck:
-                        self.log_always(
-                            '[multiACE] Post-resume ooze wipe: head %d sat '
-                            'hot through the pause, no-op swap runs no '
-                            'flush - wiping at the discard edge'
-                            % self._disp(head))
-                        self._discard_wipe(head, 'resume-wipe')
+                if dock_verified and self._pickup_cleaning:
+                    self._discard_wipe(head, 'bg-arrival')
+                elif resume_wipe and (dock_verified or not _had_pickcheck):
+                    self._discard_wipe(head, 'resume-wipe')
             elif head != active_head:
                 logging.info('[multiACE] Swap: HEAD %d not active toolhead '
                              '(active=%s) - skip pre-heat to avoid holding '
@@ -1959,7 +1971,9 @@ class SwapMixin:
             # Consumed ONE-SHOT here (a staged head has no
             # insert edge to clear it via note_filament_present).
             bg_empty = head in getattr(self, '_bg_left_empty', ())
-            empty_head = ((not sensor_present) and (prev_source is None)) or bg_empty
+            # A retry of this same unfinished strand resumes via ACE_LOAD_HEAD,
+            # which checks its source and sensor again immediately before loading.
+            empty_head = ((not sensor_present) and (prev_source is None)) or bg_empty or retry_load
 
             if empty_head:
                 if bg_empty:
@@ -2444,12 +2458,12 @@ class SwapMixin:
                     active_head = (0 if active_ext == 'extruder'
                                    else int(active_ext.replace('extruder', '')))
                     active_source = self._head_source.get(active_head)
-                    if active_source is not None:
+                    if active_source and not (active_source.get('load_pending') or active_source.get('load_failed')):
                         self._arm_fa_for(
                             active_source['ace_index'], active_source['slot'])
                     else:
                         logging.info(
-                            '[multiACE] post-swap FA: active head %d has no head_source, skipping start' % active_head)
+                            '[multiACE] post-swap FA: active head %d has no confirmed source, skipping start' % active_head)
                 except Exception as e:
                     logging.info('[multiACE] post-swap FA start failed: %s' % e)
             self._fa_trace('gate restored (context=%s auto=%s) after ACE_SWAP_HEAD'

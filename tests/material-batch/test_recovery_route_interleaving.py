@@ -228,7 +228,17 @@ class RouteInterleavingTests(TestCase):
             with self.assertRaisesRegex(ValueError, 'Check the tip'):
                 ace.MultiAce.cmd_ACE_CLEAR_HEADS(m, staged.Cmd(HEAD=0, SLOT=0, SERIAL=uid, CONFIRM_PAST_Y=confirmed))
         self.assertEqual(m._offline_head_route(0), ('uid:unit1', 0))
-        ace.MultiAce.cmd_ACE_CLEAR_HEADS(m, staged.Cmd(HEAD=0, SLOT=0, SERIAL='uid:unit1', CONFIRM_PAST_Y=1))
+        confirm = staged.Cmd(HEAD=0, SLOT=0, SERIAL='uid:unit1', CONFIRM_PAST_Y=1)
+        writer = m.save_variable
+        def disk_full(key, value, write):
+            writer(key, value, write)
+            raise OSError('disk full')
+        m.save_variable = disk_full
+        with self.assertRaisesRegex(OSError, 'disk full'):
+            ace.MultiAce.cmd_ACE_CLEAR_HEADS(m, confirm)
+        self.assertEqual(m._offline_head_route(0), ('uid:unit1', 0))
+        m.save_variable = writer
+        ace.MultiAce.cmd_ACE_CLEAR_HEADS(m, confirm)
         self.assertIsNone(m._offline_head_route(0))
         self.assertEqual(m.save_variables.allVariables['parked']['uid:unit1']['overrides'], {'0':{'material':'PLA'}})
 

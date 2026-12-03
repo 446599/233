@@ -3980,8 +3980,12 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 return slot
         return free[0] if free else None
 
-    def _locate_unit_idle(self, idx):
+    def _locate_unit_idle(self, idx, slot=None):
         slots = (self._info_per_ace.get(idx) or {}).get('slots') or []
+        if slot is not None:
+            if not 0 <= slot < len(slots) or not slots[slot]:
+                return False
+            slots = [slots[slot]]
         for sl in slots:
             sl = sl or {}
             if self._cap(idx, 'has_slot_status_truth'):
@@ -20928,6 +20932,18 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         finally:
             self._loading_heads.discard(head)
 
+    def _pending_load_problem(self, head, ace_index, slot, source):
+        if ((source.get('ace_index'), source.get('slot')) != (ace_index, slot)
+                or (source.get('route_uid') and source['route_uid'] != self._unit_key(ace_index))):
+            return ('[multiACE] Another filament may occupy the shared tube. '
+                    'Retry the original ACE/slot or confirm its tip is past the Y.')
+        staged = self._bg_staged.get(head)
+        if staged is not None and staged != (ace_index, slot):
+            return '[multiACE] Another slot is staged at this toolhead. Check its tip before retrying.'
+        if staged is None and self._head_sensor_present(head) is not False:
+            return '[multiACE] Check filament at the toolhead before retrying this load.'
+        return None
+
     def _cmd_ACE_LOAD_HEAD_body(self, gcmd):
 
         head = gcmd.get_int('HEAD')
@@ -21019,16 +21035,11 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                              'confirm the tip is past the Y before clearing this head.')
         if (current and self.head_uses_ace(head)
                 and (current.get('load_failed') or current.get('load_pending'))):
-            if ((current.get('ace_index'), current.get('slot')) != (ace_index, slot)
-                    or (current.get('route_uid') and current['route_uid'] != self._unit_key(ace_index))):
+            problem = self._pending_load_problem(head, ace_index, slot, current)
+            if problem:
                 self._last_load_ok = False
                 self._material_batch._head_refused_before_motion = True
-                raise gcmd.error('[multiACE] Another filament may occupy the shared tube. '
-                                 'Retry the original ACE/slot or confirm its tip is past the Y.')
-            if head not in self._bg_staged and self._head_sensor_present(head) is not False:
-                self._last_load_ok = False
-                self._material_batch._head_refused_before_motion = True
-                raise gcmd.error('[multiACE] Check filament at the toolhead before retrying this load.')
+                raise gcmd.error(problem)
         if (current and self.head_uses_ace(head)
                 and (current.get('ace_index'), current.get('slot')) != (ace_index, slot)
                 and self._head_is_loaded(head)):
@@ -23517,54 +23528,64 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         from .material_batch_runtime import Selection
         runtime = self._material_batch
         uid = gcmd.get('SERIAL', None)
-        if (gcmd.get_int('CONFIRM_PAST_Y', 0) != 1
-                or not uid or self._bg_staged.get(head) != (ace, slot)):
-            raise gcmd.error('[multiACE] Confirm exact staged route, UID and tip past Y')
-        staged_uid = self._bg_staged_uid.get(head)
-        identity = self._bg_staged_identity.get(head)
+        route = (ace, slot)
+        staged = self._bg_staged.get(head)
+        def matching_source():
+            src = self._head_source.get(head)
+            if not src:
+                return staged == route
+            return ((src.get('ace_index'), src.get('slot')) == route
+                    and (src.get('load_failed') or src.get('load_pending'))
+                    and (not src.get('route_uid') or src['route_uid'] == uid))
+
+        if (gcmd.get_int('CONFIRM_PAST_Y', 0) != 1 or not uid
+                or (staged is not None and staged != route) or not matching_source()):
+            raise gcmd.error('[multiACE] Confirm exact pending route, UID and tip past Y')
+        staged_uid = self._bg_staged_uid.get(head) if staged is not None else None
+        identity = self._bg_staged_identity.get(head) if staged is not None else None
         if staged_uid is None and identity and identity[0].startswith('uid:'):
             staged_uid = identity[0]
         if staged_uid is not None and staged_uid != uid:
             raise gcmd.error('[multiACE] Staged route belongs to a different unit UID')
         bg = self.printer.lookup_object('ace_bg_swap', None)
-        if (not runtime._idle() or getattr(self, '_swap_in_progress', False)
-                or head in self._loading_heads or (bg is not None and bg.is_busy(head))
-                or runtime.native.mask(ace) & (1 << slot)
-                or (ace, slot) in self._bg_staged_stop_inflight
-                or self._head_sensor_present(head) is not False):
+        def clearable():
+            return (self._bg_staged.get(head) == staged and matching_source()
+                    and runtime._idle(any_mode=True) and not self._swap_in_progress
+                    and head not in self._loading_heads and not self._feed_op_running(head)
+                    and not (bg is not None and bg.is_busy(head))
+                    and not (runtime.native.mask(ace) & (1 << slot))
+                    and route not in self._bg_staged_stop_inflight
+                    and self._head_sensor_present(head) is False)
+
+        if not clearable():
             raise gcmd.error('[multiACE] Route must be idle, stopped and head sensor empty')
-        source = self._head_source.get(head)
-        if source and ((source.get('ace_index'), source.get('slot')) != (ace, slot)
-                       or not source.get('load_failed')):
-            raise gcmd.error('[multiACE] Head source conflicts with staged recovery')
         try:
-            port, link = runtime._identity(ace, slot, uid)
-            selection = Selection(ace, slot, uid, port, link, 'park_reference')
-            runtime._fresh_park_sample(selection, runtime.now(), present=None)
-            if (not runtime._same(selection) or not runtime._idle()
-                    or self._bg_staged.get(head) != (ace, slot)
-                    or self._head_sensor_present(head) is not False
-                    or (ace, slot) in self._bg_staged_stop_inflight
-                    or runtime.native.mask(ace) & (1 << slot)
-                    or head in self._loading_heads
-                    or (bg is not None and bg.is_busy(head))):
+            if self._strict_staged_route(ace):
+                port, link = runtime._identity(ace, slot, uid, physical_only=True)
+                selection = Selection(ace, slot, uid, port, link, 'confirm_clear')
+                runtime._fresh_park_sample(selection, runtime.now(), present=None)
+                same_unit = runtime._same(selection)
+            else:
+                # Legacy units do not implement native lane reports. Keep their
+                # manual confirmation tied to the live unit and the exact source.
+                same_unit = (self._connected_per_ace.get(ace) and self._unit_key(ace) == uid
+                             and self._serials.get(ace) is not None and self._locate_unit_idle(ace, slot))
+            if not same_unit or not clearable():
                 raise RuntimeError('Route changed during confirmation')
         except (ValueError, RuntimeError, OSError) as exc:
             raise gcmd.error(str(exc)) from exc
-        try:
-            self._clear_staged_checked(head, ace, slot, uid)
-        except Exception as exc:
-            raise gcmd.error('[multiACE] Could not save route clearance: %s' % exc) from exc
 
     def _clear_staged_checked(self, head, ace, slot, uid):
-        runtime = self._material_batch
         route = self._bg_staged.pop(head)
         try:
             self._save_bg_staged_checked()
         except Exception:
             self._bg_staged[head] = route
             raise
-        runtime.clear_head_recovery(head, ace, slot, uid)
+        self._forget_cleared_stage(head, ace, slot)
+
+    def _forget_cleared_stage(self, head, ace, slot):
+        runtime = self._material_batch
         self._bg_staged_stop_pending.discard((ace, slot))
         self._bg_left_empty.discard(head)
         runtime._staged_park.pop(head, None)
@@ -23585,7 +23606,8 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                     raise gcmd.error('[multiACE] Check the tip is past the Y and the head is empty, '
                                      'then use ACE_CLEAR_HEADS HEAD=%d SLOT=%d SERIAL=%s CONFIRM_PAST_Y=1'
                                      % (head, saved_slot, uid))
-                parked = dict(self.save_variables.allVariables[self.VARS_UNIT_PARKED])
+                original = self.save_variables.allVariables[self.VARS_UNIT_PARKED]
+                parked = dict(original)
                 unit = dict(parked[uid])
                 for name in ('head_source', 'bg_staged'):
                     entries = dict(unit.get(name) or {})
@@ -23595,33 +23617,70 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                         entries.pop(str(head))
                         unit[name] = entries
                 parked[uid] = unit
-                self.save_variable(self.VARS_UNIT_PARKED, parked, write=True)
+                try:
+                    self.save_variable(self.VARS_UNIT_PARKED, parked, write=True)
+                except Exception:
+                    self.save_variables.allVariables[self.VARS_UNIT_PARKED] = original
+                    raise
                 return
-        if ace is not None or slot is not None or gcmd.get_int('CONFIRM_PAST_Y', 0):
+        confirmed = ace is not None or slot is not None or gcmd.get_int('CONFIRM_PAST_Y', 0)
+        if confirmed:
             if not (0 <= head <= 3 and ace is not None and 0 <= ace <= 3
                     and slot is not None and 0 <= slot <= 3):
                 raise gcmd.error('[multiACE] Specify HEAD, ACE and SLOT')
             self._clear_confirmed_bg_staged(gcmd, head, ace, slot)
-        if head >= 0:
-            if head > 3:
-                raise self._ace_error(gcmd, 'HEAD must be 0-3', code=200)
-            if (head in self._bg_staged
-                    and self._strict_staged_route(self._bg_staged[head][0])):
-                raise gcmd.error('[multiACE] Staged route requires explicit physical confirmation')
-            self._head_source[head] = None
-            self._clear_filament_display(head)
-            self.log_always(self._t('msg.cleared_head_mapping', head=self._disp(head)))
-        else:
-            old_sources = self._head_source
-            self._head_source = self._new_head_source()
-            for h in range(4):
-                if (h in self._bg_staged
-                        and self._strict_staged_route(self._bg_staged[h][0])):
-                    self._head_source[h] = old_sources.get(h)
-                    continue
-                self._clear_filament_display(h)
-            self.log_always(self._t('msg.cleared_all_head_mappings'))
-        self._save_head_source()
+        if head > 3 or head < -1:
+            raise self._ace_error(gcmd, 'HEAD must be 0-3', code=200)
+        previous = {}
+        for h in (range(4) if head == -1 else (head,)):
+            src = self._head_source.get(h)
+            staged = self._bg_staged.get(h)
+            if not confirmed and (
+                    (staged is not None and self._strict_staged_route(staged[0]))
+                    or (src and (src.get('load_pending') or src.get('load_failed')))):
+                if head >= 0:
+                    a, sl = staged if staged is not None else (src['ace_index'], src['slot'])
+                    uid = ((self._bg_staged_uid.get(h) if staged is not None else None)
+                           or (src or {}).get('route_uid') or self._unit_key(a))
+                    raise gcmd.error('[multiACE] Check the tip is past the Y, then use '
+                                     'ACE_CLEAR_HEADS HEAD=%d ACE=%d SLOT=%d SERIAL=%s CONFIRM_PAST_Y=1'
+                                     % (h, a, sl, uid))
+                continue
+            previous[h] = src
+        if not previous:
+            return
+        variables = self.save_variables.allVariables
+        key = self.VARS_ACE_HEAD_SOURCE
+        missing = object()
+        original = {key: variables.get(key, missing)}
+        stage = self._bg_staged.pop(head, None) if confirmed else None
+        self._head_source.update(dict.fromkeys(previous))
+        try:
+            if stage is not None:
+                # SAVE_VARIABLE persists the entire table. Commit both route
+                # records together, then release the in-memory motion anchors.
+                stage_key = self.VARS_ACE_BG_STAGED
+                original[stage_key] = variables.get(stage_key, missing)
+                variables[stage_key] = self._bg_staged_serialized()
+            self._save_head_source()
+        except Exception as exc:
+            self._head_source.update(previous)
+            for name, value in original.items():
+                if value is missing:
+                    variables.pop(name, None)
+                else:
+                    variables[name] = value
+            if stage is not None:
+                self._bg_staged[head] = stage
+                raise gcmd.error('[multiACE] Could not save route clearance: %s' % exc) from exc
+            raise
+        if stage is not None:
+            self._forget_cleared_stage(head, ace, slot)
+        if confirmed:
+            self._material_batch.clear_head_recovery(head, ace, slot, gcmd.get('SERIAL'))
+        for h in previous:
+            self._clear_filament_display(h)
+            self.log_always(self._t('msg.cleared_head_mapping', head=self._disp(h)))
         self._audit_state('CLEAR_HEADS', {'head': head})
         self._sync_ptc_to_active_ace()
 

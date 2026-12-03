@@ -1717,7 +1717,8 @@ BG_INITIAL_LOAD = True
 # 13: multi: a start G-code pre-extrude ahead of the auto-load block moves
 # behind the loads (it primed a head the block had not loaded yet).
 # 14: generated first-use primes may reuse the preceding verified swap purge.
-PP_FORMAT_VERSION = 14
+# 15: retain an explicit first-use prime without adding a default one in head mode.
+PP_FORMAT_VERSION = 15
 
 # Written by both rewrites right after the pre-body tool select. A one-colour
 # export has no tool change in the body (Orca writes no change_filament_gcode
@@ -2052,7 +2053,7 @@ def _matrix_purge_mm(matrix, t_from, t_to):
 _UNRETRACT_RE = re.compile(
     r'^G[01]\s+(?:F[0-9.]+\s+)?E([0-9.]+)(?:\s+F[0-9.]+)?\s*$')
 
-def _scan_post_t_unretracts(in_path, net_refills=None):
+def _scan_post_t_unretracts(in_path, net_refills=None, forced_at=None):
     """Map line_no of each bare T<n> line in the ORIGINAL file -> the explicit
     toolchange un-retract value that follows it (float), or None when none
     appears before the first extruding move (= the profile refills distributed
@@ -2064,11 +2065,22 @@ def _scan_post_t_unretracts(in_path, net_refills=None):
     result = {}
     open_t = None
     dist = 0
+    last_select = None
     with open(in_path, 'r', encoding='utf-8', errors='replace') as fin:
         lines = fin if net_refills is None else _collect_net_refills(fin, net_refills)
         for line_no, line in enumerate(lines):
             stripped = line.strip()
-            if bare_t.match(stripped):
+            if last_select is not None and stripped and not stripped.startswith(';'):
+                fields = stripped.split(';', 1)[0].upper().split()
+                select_line, tool = last_select
+                if (fields[0] == 'SM_PRINT_PREEXTRUDE_FILAMENT'
+                        and 'INDEX=' + tool in fields[1:] and 'FORCE=1' in fields[1:]):
+                    forced_at[select_line] = line_no
+                last_select = None
+            selected = bare_t.match(stripped)
+            if selected:
+                if forced_at is not None:
+                    last_select = (line_no, selected.group(1))
                 open_t = line_no
                 dist = 0
                 continue
@@ -2283,7 +2295,9 @@ def rewrite_head_mode_to_file(in_path, out_path, assignment, ace_head=None,
     # (distributed wipe refill, SnOrca layer 0 - a big cushion there left the
     # colour's FIRST tower block ~10mm lean; stock arrives freshly primed).
     net_refills = {}
-    post_t_unret = _scan_post_t_unretracts(in_path, net_refills)
+    forced_at = {}
+    forced_command_line, forced_head = None, None
+    post_t_unret = _scan_post_t_unretracts(in_path, net_refills, forced_at)
     # Per-pair purge sizing (PURGE_MATRIX_* const note). None = no matrix in
     # the file -> no stamps, engine default (old behaviour).
     flush_matrix = (parse_flush_matrix_raw_from_file(in_path)
@@ -2360,6 +2374,13 @@ def rewrite_head_mode_to_file(in_path, out_path, assignment, ace_head=None,
                 last_pr = _emit_progress(progress, seen, total, last_pr)
                 continue
 
+            if line_no == forced_command_line and forced_head is not None:
+                # Keep the user's purge on the head just selected, even when
+                # the next occurrence of this colour uses a different copy.
+                fout.write(re.sub(r'(?i)(?<!\S)INDEX=\d+(?=[\s;]|$)',
+                                  'INDEX=%d' % forced_head, line, count=1))
+                last_pr = _emit_progress(progress, seen, total, last_pr)
+                continue
             mp = preextr_re.match(stripped)
             if mp:
                 n = int(mp.group(1))
@@ -2409,6 +2430,7 @@ def rewrite_head_mode_to_file(in_path, out_path, assignment, ace_head=None,
                 _is_body_ev = (in_body and bt_idx < len(body_tools)
                                and body_tools[bt_idx] == n)
                 h = head_at(bt_idx) if _is_body_ev else head_of(n)
+                forced_command_line, forced_head = forced_at.get(line_no), h
                 if h is None:
                     fout.write(line)             # infeasible/unknown: leave as-is
                     # keep the bg-unload look-ahead pointer in sync (this
@@ -2576,7 +2598,8 @@ def rewrite_head_mode_to_file(in_path, out_path, assignment, ace_head=None,
                         # (already loaded, no flush) - the nozzle has drooled
                         # empty in the dock. One forced prime, once per head.
                         primed_ace.add(head)
-                        fout.first_use(head)
+                        if line_no not in forced_at:
+                            fout.first_use(head)
                 elif pickup_cleaning:
                     # in_body pinned/feeder head (ae is None): a plain T with no
                     # swap -> a bare-T pick with no cleaning move.

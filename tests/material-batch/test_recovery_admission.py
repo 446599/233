@@ -37,6 +37,9 @@ class GcodeRequest:
             else None
         )
 
+    def get_float(self, key, default=None, **limits):
+        return default
+
     def error(self, message):
         return RuntimeError(message)
 
@@ -58,6 +61,73 @@ class RecoveryAdmissionTests(unittest.TestCase):
                 self.device, head, unit, slot
             )
         )
+
+    def test_head_mode_confirm_checks_the_lane_without_treating_slot_as_head(self):
+        self.device._ace_mode = 'head'
+        self.device.head_uses_ace = lambda head: head == 0
+        self.assertFalse(self.runtime._idle())
+        self.assertTrue(self.runtime._idle(any_mode=True))
+        uid = self.device._unit_key(1)
+        with self.assertRaises(ValueError):
+            self.runtime._identity(1, 3, uid)
+        port, link = self.runtime._identity(1, 3, uid, physical_only=True)
+        route = batch_runtime.Selection(1, 3, uid, port, link, 'confirm_clear')
+        self.assertTrue(self.runtime._same(route))
+        self.device._serials[1] = object()
+        self.assertFalse(self.runtime._same(route))
+
+    def test_swap_retries_only_the_original_unfinished_strand_without_unloading(self):
+        class ReachedLoad(BaseException):
+            pass
+
+        gcmd = GcodeRequest()
+        route = dict(ace_index=0, slot=0, route_uid='uid:test', load_pending=True)
+        m = Mock()
+        m._pending_load_problem = lambda *args: ace.MultiAce._pending_load_problem(m, *args)
+        m._head_source, m._loading_heads, m._bg_staged = {0: route}, set(), {}
+        m._ghost_heads, m._bg_left_empty, m._fa_load_disable = set(), set(), set()
+        m.swap_anti_ooze_retract = .5
+        m._head_sensor_present.return_value = False
+        m._unit_key.return_value = 'uid:test'
+        m._is_actively_printing.return_value = True
+        m._disp = lambda head: head + 1
+        m.toolhead.get_extruder.return_value.get_name.return_value = 'extruder'
+        m.toolhead.get_extruder.return_value.get_heater.return_value.target_temp = 215
+        m._gate_status_per_ace, m._feed_assist_per_ace, m._swap_print_temp = {}, {}, {}
+        m.gate_status = [ace.GATE_AVAILABLE] * 4
+        m._await_known_gate.return_value = ace.GATE_AVAILABLE
+        m._get_swap_temp.return_value = 215
+        m._active_device_index, m._auto_feed_enabled = 0, True
+        m._pos_snapshot.return_value = ([0.] * 4, 1., True, 0., 0.)
+        m._head_filament_present.return_value = False
+        m.purge_desc.return_value = (0, 'stock')
+        sensor = Mock()
+        m.printer.lookup_object.side_effect = lambda name, *args: (
+            sensor if name.startswith('filament_motion_sensor') else Mock())
+        moves = []
+        def dispatch(line):
+            moves.append(line)
+            if line.startswith('ACE_LOAD_HEAD'):
+                raise ReachedLoad()
+        m.gcode.run_script_from_command.side_effect = dispatch
+        for reason in ('different source', 'different slot staged', 'sensor occupied',
+                       'sensor unreadable', 'same head busy'):
+            with self.subTest(reason=reason):
+                m._unit_key.return_value = 'uid:replacement' if reason == 'different source' else 'uid:test'
+                m._head_sensor_present.return_value = {
+                    'sensor occupied': True, 'sensor unreadable': None}.get(reason, False)
+                m._loading_heads = {0} if reason == 'same head busy' else set()
+                m._bg_staged = {0: (0, 1)} if reason == 'different slot staged' else {}
+                ace.MultiAce._cmd_ACE_SWAP_HEAD_body(m, gcmd)
+                m._pause_for_recovery.assert_called_once()
+                m._pause_for_recovery.reset_mock()
+                self.assertEqual(moves, [])
+        m._loading_heads.clear()
+        with self.assertRaises(ReachedLoad):
+            ace.MultiAce._cmd_ACE_SWAP_HEAD_body(m, gcmd)
+        self.assertEqual([x for x in moves if x.startswith(('ACE_LOAD_HEAD','ACE_UNLOAD_HEAD'))],
+                         ['ACE_LOAD_HEAD HEAD=0 ACE=0 SLOT=0'])
+        m._arm_fa_for.assert_not_called()
 
     def row(self, unit, slot):
         return fixture.MaterialRuntimeTests.row(self, unit, slot)

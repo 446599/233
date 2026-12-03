@@ -121,15 +121,15 @@ class MaterialBatchRuntime:
         self.thermal_return=None
         self.pending_load_park=None
 
-    def _print_idle(self):
+    def _print_idle(self, *, any_mode=False):
         a=self.ace
         ps=a.printer.lookup_object('print_stats',None)
         return (ps is not None and ps.get_status(self.now()).get('state') in
                 ('standby','complete','cancelled','error')
-                and a._ace_mode=='multi')
+                and (any_mode or a._ace_mode=='multi'))
 
-    def _idle(self):
-        return self._print_idle() and not getattr(self.ace,'_homing_active',False)
+    def _idle(self, *, any_mode=False):
+        return self._print_idle(any_mode=any_mode) and not getattr(self.ace,'_homing_active',False)
 
     def _own_homing(self):
         # The batch's own blocking G-code yields to reactor timers during
@@ -137,12 +137,12 @@ class MaterialBatchRuntime:
         return (self._owns_head_motion and self._print_idle()
                 and getattr(self.ace,'_homing_active',False))
 
-    def _identity(self,ace,slot,uid):
+    def _identity(self,ace,slot,uid,*,physical_only=False):
         a=self.ace
         if (not index(ace) or not index(slot) or not isinstance(uid,str)
                 or not uid.startswith('uid:') or len(uid)>128
                 or ace>=len(a._ace_devices)
-                or not a._connected_per_ace.get(ace) or not a.head_uses_ace(slot)
+                or not a._connected_per_ace.get(ace) or (not physical_only and not a.head_uses_ace(slot))
                 or a._unit_key(ace)!=uid or getattr(a._protocols.get(ace),'NAME','')!='ace2k'
                 or a._serials.get(ace) is None):
             raise ValueError('Selected ACE/slot is unavailable or identity changed')
@@ -150,7 +150,7 @@ class MaterialBatchRuntime:
 
     def _same(self,s):
         try:
-            port,link=self._identity(s.ace,s.slot,s.uid)
+            port,link=self._identity(s.ace,s.slot,s.uid,physical_only=s.route == 'confirm_clear')
             return port==s.port and link is s.link
         except ValueError:
             return False
