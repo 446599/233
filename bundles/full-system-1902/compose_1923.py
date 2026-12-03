@@ -51,6 +51,8 @@ PROFILES = {
              'Fix reboot loaded filament state, /material/progress companion routes, dryer 65 C UI, and unified full web settings with ACE2K -r2 catalog.'),
     '1938': ('2.1.2-233-1902.38', '1.94-233.20261202-paxx.38',
              'Public release of the 1902.37 features with the standard ACE2K rotation image.'),
+    '1939': ('2.1.2-233-1902.39', '1.94-233.20261203-paxx.39',
+             'Clear recoverable MultiACE holds and discard old task errors at restart.'),
 }
 
 REPO = Path(__file__).resolve().parents[2]
@@ -106,7 +108,7 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
                       '1.2.0-233.20261201.1929' if profile == '1929' else
                       f'1.2.0-233.20261130.{profile}' if rebuild_screen else SCREEN_VERSION)
     provider_stager = stage_provider
-    if profile == '1938':
+    if profile in ('1938', '1939'):
         screen_commit = RELEASE_SCREEN_COMMIT
         screen_version = RELEASE_SCREEN_VERSION
         provider_stager = stage_public_provider
@@ -119,7 +121,7 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
     hook = root / ACTIVATION_HOOK
     hook.write_text(support_provider_194(hook.read_text()))
     report['runtime_file_sha256'][ACTIVATION_HOOK] = sha(hook)
-    if profile in ('1937', '1938'):
+    if profile in ('1937', '1938', '1939'):
         extra_runtime = []
         ds_src = REPO / 'overlays/233-native-ui/root' / DEVICE_SERVICE_REL
         ds_dst = root / DEVICE_SERVICE_REL

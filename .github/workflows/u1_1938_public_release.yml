@@ -1,10 +1,11 @@
-name: Build U1 1902.38 public release
+name: Build U1 release firmware
+run-name: Build U1 firmware from ${{ github.ref_name }}
 on:
   push:
-    branches: [build/u1-1938-public-release]
+    branches: [build/u1-1938-public-release, build/u1-1939-prerelease]
   workflow_dispatch:
 env:
-  U1_PROFILE: '1938'
+  U1_PROFILE: ${{ github.ref_name == 'build/u1-1939-prerelease' && '1939' || '1938' }}
 permissions:
   contents: read
   actions: read
@@ -57,7 +58,7 @@ jobs:
           cat output/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: U1-233-1938-public-release
+          name: ${{ env.U1_PROFILE == '1939' && 'U1-233-1939-prerelease' || 'U1-233-1938-public-release' }}
           path: output/
           if-no-files-found: error
           compression-level: 0
