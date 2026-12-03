@@ -838,6 +838,7 @@ def _parse_state(status: dict) -> dict:
             "sku":                sku,
             "brand":              brand,
             "head_source_known":  (d_explicit is not None) and not load_pending and not is_manual and not is_feeder,
+            "load_pending":       load_pending and not is_manual and not is_feeder,
             "load_failed":        load_failed and not is_manual and not is_feeder,
             "manual":             is_manual,
             "feeder":             is_feeder,
@@ -848,7 +849,7 @@ def _parse_state(status: dict) -> dict:
             "source":             source,
         })
 
-        if d_explicit is not None and sl_explicit is not None:
+        if d_explicit is not None and sl_explicit is not None and not load_pending:
             wiring.append({
                 "ace": d_explicit, "slot": sl_explicit, "toolhead": t,
                 "color": color, "material": material,
@@ -1253,18 +1254,19 @@ def post_process_script_path() -> Optional[Path]:
 
     Precedence:
       1. MULTIACE_POST_PROCESS_SCRIPT environment variable (if file exists)
-      2. next to this file (the installer and the bake copy it there)
-      3. _CFG_DIR / tools / post_process_virtual_toolheads.py (older
-         installs; a leftover there must not beat the installed copy)
-      4. Package tools/ directory relative to this file
+      2. tools/ in this managed provider (also used by the Orca plugin)
+      3. next to this file on standalone web installs
+      4. the config tools/ copy on older standalone installs
     """
     override = os.environ.get("MULTIACE_POST_PROCESS_SCRIPT", "").strip()
     if override and os.path.isfile(override):
         return Path(override)
+    backend_dir = Path(__file__).resolve().parent
+    name = "post_process_virtual_toolheads.py"
     candidates = [
-        Path(__file__).resolve().parent / "post_process_virtual_toolheads.py",
-        Path(_CFG_DIR) / "tools" / "post_process_virtual_toolheads.py",
-        Path(__file__).resolve().parent.parent.parent / "tools" / "post_process_virtual_toolheads.py",
+        backend_dir.parent.parent / "tools" / name,
+        backend_dir / name,
+        Path(_CFG_DIR) / "tools" / name,
     ]
     return next((p for p in candidates if p.is_file()), None)
 

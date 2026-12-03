@@ -105,6 +105,7 @@
       "source_derived": "任务"
     },
     "dashboard": {
+      "route_unconfirmed": "料尖位置待确认",
       "dry_rotate_empty": "烘干时旋转空槽",
       "normal_mode_title": "普通模式",
       "normal_mode_msg": "multiACE 处于普通模式：不使用任何 MMU，MMU 检测已关闭。切换到 multi 或 head 模式即可使用 MMU；切换后打印机会重启。",

@@ -682,6 +682,10 @@
             <p class="meta" v-if="toolheadOps[t_.idx]">
               <span class="muted">{{ toolheadOps[t_.idx] === 'loading' ? t('ui.dashboard.load') : t('ui.dashboard.unload') }}…</span>
             </p>
+            <p class="meta" v-else-if="t_.load_pending">
+              <span class="muted">{{ t('ui.dashboard.route_unconfirmed') }}</span>
+              <span v-if="t_.ace != null && t_.slot != null"> · MMU {{ dispIdx(t_.ace) }} / {{ t('ui.gpreview.slot') }} {{ dispIdx(t_.slot) }}</span>
+            </p>
             <p class="meta" v-else-if="t_.head_source_known">
               <span v-if="t_.ace != null && t_.slot != null">MMU {{ dispIdx(t_.ace) }} / Slot {{ dispIdx(t_.slot) }}</span>
               <span v-if="t_.material && !t_.load_failed" class="th-meta-mat"> · {{ t_.material }}</span>

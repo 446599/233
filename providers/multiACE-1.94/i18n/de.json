@@ -124,6 +124,7 @@
       "unknown_source": "Unbekannte Quelle"
     },
     "dashboard": {
+      "route_unconfirmed": "Filamentposition unbestätigt",
       "dry_rotate_empty": "Leere Schächte beim Trocknen drehen",
       "normal_mode_title": "Normal-Modus",
       "normal_mode_msg": "multiACE steht im Normal-Modus: keine MMU wird benutzt, die MMU-Erkennung ist aus. Für deine MMUs auf multi oder head umschalten; danach startet der Drucker neu.",

@@ -353,6 +353,29 @@ class SettingsAndFirmwareHttpTests(unittest.TestCase):
             self.addCleanup(p.stop)
         self.client = TestClient(web_main.app)
 
+    def test_unconfirmed_source_is_not_shown_as_a_loaded_route(self):
+        source = self.raw_status["ace"]["head_source"]["0"]
+        for pending in (True, False):
+            source["load_pending"] = pending
+            state = self.client.get("/api/state").json()
+            head = state["toolheads"][0]
+            self.assertEqual((head["ace"], head["slot"]), (0, 2))
+            self.assertEqual(head["load_pending"], pending)
+            self.assertEqual(head["head_source_known"], not pending)
+            self.assertEqual(any(w["toolhead"] == 0 for w in state["wiring"]), not pending)
+
+    def test_slicer_receives_packaged_postprocessor_after_upgrade(self):
+        tools = self.root / "config" / "tools"
+        tools.mkdir(parents=True)
+        name = "post_process_virtual_toolheads.py"
+        (tools / name).write_text("# leftover copy from an older install")
+        expected = (BACKEND_DIR.parents[1] / "tools" / name).read_text()
+        with patch.object(web_main, "_CFG_DIR", str(tools.parent)), patch.dict(
+                os.environ, {"MULTIACE_POST_PROCESS_SCRIPT": ""}):
+            response = self.client.get("/api/preflight/pysrc")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["postprocess"], expected)
+
     def test_acefw_catalog_download_and_stage_custom(self):
         r = self.client.get("/api/acefw/catalog")
         self.assertEqual(r.status_code, 200)
