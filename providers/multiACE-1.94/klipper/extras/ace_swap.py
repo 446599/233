@@ -6,6 +6,7 @@ of a background swap (wait, park, FA re-arm, pick-time flow check).
 Mixin of MultiAce, imported by ace.py. ``self`` is the MultiAce instance;
 state is created in ace.py.__init__.
 """
+from collections import namedtuple
 import logging
 import re
 import time
@@ -90,6 +91,17 @@ BG_PICK_WIPE = True
 
 # min_extrude_temp of the U1; a swap-head target below it is no print temp.
 SWAP_MIN_EXTRUDE_TEMP = 170
+
+
+# A successful flush can cover only a just-generated first-use prime. The SD
+# byte offset binds it to the very next line, the clock also excludes paused
+# prints and heads that have been sitting hot in the dock.
+FIRST_USE_DISPATCH_WINDOW = 2.
+# Captured inline swaps spent 24.1–24.4 s finishing the load, wiping and
+# restoring XYZ after the physical flush. Allow that tail and a queued M400.
+FIRST_USE_FRESH_PURGE = 35.
+MeasuredPurge = namedtuple('MeasuredPurge', 'route uid serial target when retract chute_xy end_e',
+                           defaults=(None, None))
 
 
 class SwapMixin:
@@ -791,6 +803,7 @@ class SwapMixin:
             logging.exception('[multiACE] [pick-check] skip decision failed')
             return False
         self._bg_dock_coil.pop(head, None)
+        self._clean_swap_purge = dock.get('first_use_proof')
         self._bg_load_unverified.discard(head)
         logging.info('[multiACE] [pick-check] pickcheck head=%d skipped: '
                      'dock=FLOW dock_dip=%.0f dock_primed=%.0f/%.0f'
@@ -1256,6 +1269,16 @@ class SwapMixin:
                     '(%.2fx of baseline) verified by re-grip '
                     '(re-measure delta=%s) - passing'
                     % (self._disp(head), _lp_ratio, coil_delta))
+            if (_dk and _dk.get('first_use_proof') and _deficit is None
+                    and not _dk.get('judged_suspect')
+                    and coil_verdict == 'FLOW' and sensor_after is True
+                    and res_verdict == 'ok' and not regripped
+                    and _dk.get('ace') == src.get('ace_index')
+                    and _dk.get('slot') == src.get('slot')):
+                # Keep the original sample time; a long-parked head still
+                # receives its first-use prime even after a short pickup check.
+                self._clean_swap_purge = _dk['first_use_proof']._replace(
+                    retract=round(anti_ooze, 2))
             self.log_always('[multiACE] [pick-check] head %d: coil %s '
                             '(delta=%s) / sensor %s%s'
                             % (self._disp(head), coil_verdict, coil_delta,
@@ -1452,11 +1475,73 @@ class SwapMixin:
             pass
         return 0.0
 
+    def _measured_purge(self, head, ace, slot, upswing=0., retract=None):
+        """Short-lived evidence from a completed flush with measured flow."""
+        try:
+            now = self.reactor.monotonic()
+            ext = self.printer.lookup_object(
+                'extruder' if head == 0 else 'extruder%d' % head, None)
+            heater = ext.get_heater()
+            actual, target = heater.get_temp(now)
+            uid = self._unit_key(ace)
+            serial = self._serials.get(ace)
+            if (upswing < PICK_TURBULENCE_UPSWING and uid.startswith('uid:')
+                    and self._connected_per_ace.get(ace) and serial is not None
+                    and heater.can_extrude
+                    and target >= heater.min_extrude_temp
+                    and abs(actual - target) <= 5.):
+                return MeasuredPurge((head, ace, slot), uid, serial, target, now, retract)
+        except Exception:
+            # The optional proof may be unavailable on older providers or sensors.
+            pass
+        return None
+
+    def _wrap_inner_preextrude(self, gcmd):
+        # Stock's outer SM command still selects the tool, waits for moves,
+        # marks this index primed and persists its own print-job state.
+        receipt = getattr(self, '_stock_prime_in_flight', None)
+        self._stock_prime_in_flight = None
+        if receipt and gcmd.get('ACE_FIRST_USE', None) == '1':
+            try:
+                file_obj, offset, _, proof = receipt
+                head, ace, slot = proof.route
+                vsd = self.printer.lookup_object('virtual_sdcard', None)
+                now = self.reactor.monotonic()
+                src = self._head_source.get(head) or {}
+                fresh = self._measured_purge(head, ace, slot)
+                excluded = self.printer.lookup_object('exclude_object', None)
+                paused = self.printer.lookup_object('pause_resume', None)
+                active = self.toolhead.get_extruder()
+                if (not getattr(paused, 'is_paused', False)
+                        and not getattr(vsd, 'must_pause_work', False)
+                        and not getattr(excluded, 'excluded_objects', None)
+                        and gcmd.get_int('SOFT', 1) == 0
+                        and fresh and fresh.uid == proof.uid and fresh.serial is proof.serial
+                        and fresh.target == proof.target
+                        and active.extruder_index == head
+                        and (proof.end_e is None or abs(active.last_position - proof.end_e) < 0.006)
+                        and self._head_sensor_present(head) is True
+                        and (src.get('ace_index'), src.get('slot')) == (ace, slot)
+                        and not (src.get('load_failed') or src.get('load_pending'))
+                        and src.get('route_uid', proof.uid) == proof.uid
+                        and vsd is not None and vsd.is_cmd_from_sd()
+                        and vsd.current_file is file_obj and vsd.file_position == offset
+                        and 0. <= now - proof.when <= FIRST_USE_FRESH_PURGE
+                        and gcmd.get_int('INDEX') == head
+                        and abs(gcmd.get_float('TEMP') - proof.target) < 0.5):
+                    logging.info('[multiACE] first-use prime satisfied by full '
+                                 'measured purge: head=%d ace=%d slot=%d', head, ace, slot)
+                    return
+            except (AttributeError, KeyError, TypeError, ValueError):
+                pass
+        return self._orig_inner_preextrude(gcmd)
+
     def cmd_ACE_SWAP_HEAD(self, gcmd):
         # Wrapper: a bg-wait park (see _wait_bg_op park=True) must never
         # outlive the command - whatever exit the body takes, the head
         # returns to the print position unless a capture consumed it.
         self._bg_wait_parked = None
+        self._first_use_receipt = self._clean_swap_purge = None
         # What this swap is, read BEFORE the body consumes it: the head's
         # current source and whether a finished background load is waiting
         # on it. Recorded in the job history once the swap succeeded.
@@ -1480,8 +1565,25 @@ class SwapMixin:
         # empty when the start gcode asked) runs now that it is loaded.
         if gcmd.get_int('INITIAL', 0):
             replay = getattr(self, '_flow_calibrate_replay', None)
+            head = gcmd.get_int('HEAD')
+            deferred = head in getattr(self, '_flow_calib_deferred', {})
             if replay is not None:
-                replay(gcmd.get_int('HEAD'))
+                replay(head)
+            if deferred:
+                self._clean_swap_purge = None
+        if self._clean_swap_purge is not None:
+            vsd = self.printer.lookup_object('virtual_sdcard', None)
+            proof = self._clean_swap_purge
+            # The slicer's first travel retract and its subsequent repayment
+            # cancel. Only proven *net* refill pays back a swap retract.
+            net = gcmd.get_float('ACE_FIRST_USE_NET', None)
+            pressure_ready = (net is not None and proof.retract is not None
+                              and -0.001 <= proof.retract - net <= 0.501)
+            if (pressure_ready and vsd is not None and vsd.is_cmd_from_sd() and vsd.current_file is not None
+                    and proof.route == (gcmd.get_int('HEAD'), gcmd.get_int('ACE'),
+                                      gcmd.get_int('SLOT', gcmd.get_int('HEAD')))):
+                self._first_use_receipt = (vsd.current_file, vsd.get_file_position(),
+                                           self.reactor.monotonic(), proof)
         return result
 
     def _cmd_ACE_SWAP_HEAD_body(self, gcmd):
@@ -2151,6 +2253,18 @@ class SwapMixin:
                          if saved_heater_target >= SWAP_MIN_EXTRUDE_TEMP
                          else swap_temp)
             self.gcode.run_script_from_command('M109 S%d' % wipe_temp)
+            proof = self._clean_swap_purge
+            tail_retract = self._first_use_tail_retract(
+                gcmd, head, ace_index, slot, proof, gcode_move)
+            self._clean_swap_purge = None
+            if tail_retract is not None and tail_retract < 0.:
+                # Repay only a measured previous retract, still at the chute
+                # and before the stock wipe. Any motion error reaches the
+                # swap's normal error path.
+                self.gcode.run_script_from_command('G91')
+                self.gcode.run_script_from_command('G1 E%.3f F300' % -tail_retract)
+                self.gcode.run_script_from_command('G90')
+                self.toolhead.wait_moves()
             # ACE_LEAN_FLUSH ends with its own brush pass and cut, the
             # stock rough clean after it would only repeat that.
             if getattr(self, '_lean_flush_ran', False):
@@ -2165,14 +2279,23 @@ class SwapMixin:
                 % (gcode_move.last_position[3],
                    gcode_move.last_position[3] - saved_e_last))
             self.gcode.run_script_from_command('G91')
-            if anti_ooze > 0:
+            retract = anti_ooze if tail_retract is None else max(0., tail_retract)
+            if retract > 0:
                 self.gcode.run_script_from_command(
-                    'G1 E-%.2f F1800' % anti_ooze)
+                    'G1 E-%.2f F1800' % retract)
             self.gcode.run_script_from_command('G90')
             self.toolhead.wait_moves()
+            if tail_retract is not None:
+                try:
+                    ext = self.toolhead.get_extruder()
+                    if (ext.extruder_index == head and abs(ext.printing_e_pos + 0.5) < 0.006
+                            and abs((proof.end_e - ext.last_position) - tail_retract) < 0.006):
+                        self._clean_swap_purge = proof._replace(retract=0.5, end_e=ext.last_position)
+                except Exception:
+                    pass  # An unavailable observation leaves the stock prime enabled.
             self._fa_log.info(
                 '[swap-trace] POST_ANTI_OOZE_RETRACT last_pos=%.3f anti_ooze=%.2f'
-                % (gcode_move.last_position[3], anti_ooze))
+                % (gcode_move.last_position[3], retract))
 
             if wipe_temp != saved_heater_target:
                 self.gcode.run_script_from_command('M104 S%d' % saved_heater_target)
@@ -2350,3 +2473,42 @@ class SwapMixin:
                 'load_ms': _dur_ms(load_start_ts, load_end_ts),
                 'context': fa_prev_context,
             })
+
+    def _first_use_tail_retract(self, gcmd, head, ace, slot, proof, gcode_move):
+        # Match INNER_PREEXTRUDE_FILAMENT's final 0.5 mm retract. Only a
+        # generated SD command carries the known relative-E sum. The normal
+        # anti-ooze retract stays untouched when an observation is missing.
+        if proof is None or proof.chute_xy is None:
+            return None
+        try:
+            net = gcmd.get_float('ACE_FIRST_USE_NET', None)
+            if net is None or not 0. <= net <= 0.5:
+                return None
+            vsd = self.printer.lookup_object('virtual_sdcard', None)
+            exo = self.printer.lookup_object('exclude_object', None)
+            if (vsd is None or not vsd.is_cmd_from_sd() or vsd.current_file is None
+                    or getattr(exo, 'excluded_objects', None)
+                    or (gcmd.get_int('INITIAL', 0) and head in self._flow_calib_deferred)):
+                return None
+            ext = self.toolhead.get_extruder()
+            fresh = self._measured_purge(head, ace, slot)
+            if (fresh is None or proof.route != fresh.route or proof.uid != fresh.uid
+                    or proof.serial is not fresh.serial or proof.target != fresh.target
+                    or not 0. <= fresh.when - proof.when <= FIRST_USE_FRESH_PURGE
+                    or ext.extruder_index != head or gcode_move.extrude_factor != 1.
+                    or self._head_sensor_present(head) is not True
+                    or abs(ext.last_position - proof.end_e) > 0.001
+                    or abs(ext.printing_e_pos + proof.retract) > 0.001):
+                return None
+            delta = 0.5 - proof.retract
+            if delta < 0.:
+                # A lean flush can finish away from the chute. Never advance
+                # filament there or send the head back solely to reclaim a prime.
+                xy = self.toolhead.get_position()[:2]
+                homed = self.toolhead.get_status(fresh.when)['homed_axes']
+                if (delta < -1.5 or not all(axis in homed for axis in 'xyz')
+                        or any(abs(a - b) > 0.05 for a, b in zip(xy, proof.chute_xy))):
+                    return None
+            return delta
+        except Exception:
+            return None

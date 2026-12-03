@@ -282,12 +282,13 @@ class RecoveryAdmissionTests(unittest.TestCase):
         self.assertFalse(self.preview('load', [dict(ace=0, slot=0, serial='uid:replacement')])['ticket'])
 
         device.save_variable = Mock()
-        ace.MultiAce._save_head_source(device, pending_head=1)
+        device._head_source[1]['load_pending'] = True
+        ace.MultiAce._save_head_source(device)
         saved = device.save_variable.call_args.args[1]
         self.assertNotIn('load_failed', saved['0'])
         self.assertTrue(saved['0']['load_pending'])
         self.assertTrue(saved['1']['load_pending'])
-        self.assertNotIn('load_pending', device._head_source[1])
+        self.assertTrue(device._head_source[1]['load_pending'])
 
     def test_first_empty_status_only_clears_a_matching_unverified_source(self):
         device = self.device
@@ -614,6 +615,7 @@ class RecoveryAdmissionTests(unittest.TestCase):
             _ace_devices=["usb0"],
             _swap_in_progress=False,
             head_uses_ace=lambda head: True,
+            _offline_head_route=lambda head: None,
             _calibration_route_occupied=lambda: None,
             _wait_bg_op=lambda *args: None,
             _ensure_ace_available=lambda unit_index: True,
@@ -648,6 +650,7 @@ class RecoveryAdmissionTests(unittest.TestCase):
             _ace_devices=["usb0", "usb1"],
             _swap_in_progress=False,
             head_uses_ace=lambda head: True,
+            _offline_head_route=lambda head: None,
             _calibration_route_occupied=lambda: None,
             _wait_bg_op=lambda *args: None,
             _ensure_ace_available=lambda unit: True,

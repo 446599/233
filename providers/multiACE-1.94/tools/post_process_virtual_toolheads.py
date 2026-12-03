@@ -3,6 +3,7 @@
 import sys, re, os, json
 import urllib.request, urllib.error
 from collections import defaultdict
+from contextlib import contextmanager
 
 def rewrite(gcode):
 
@@ -1715,7 +1716,8 @@ BG_INITIAL_LOAD = True
 # G-code keeps its cooldowns before cleaning, homing and probing.
 # 13: multi: a start G-code pre-extrude ahead of the auto-load block moves
 # behind the loads (it primed a head the block had not loaded yet).
-PP_FORMAT_VERSION = 13
+# 14: generated first-use primes may reuse the preceding verified swap purge.
+PP_FORMAT_VERSION = 14
 
 # Written by both rewrites right after the pre-body tool select. A one-colour
 # export has no tool change in the body (Orca writes no change_filament_gcode
@@ -2050,7 +2052,7 @@ def _matrix_purge_mm(matrix, t_from, t_to):
 _UNRETRACT_RE = re.compile(
     r'^G[01]\s+(?:F[0-9.]+\s+)?E([0-9.]+)(?:\s+F[0-9.]+)?\s*$')
 
-def _scan_post_t_unretracts(in_path):
+def _scan_post_t_unretracts(in_path, net_refills=None):
     """Map line_no of each bare T<n> line in the ORIGINAL file -> the explicit
     toolchange un-retract value that follows it (float), or None when none
     appears before the first extruding move (= the profile refills distributed
@@ -2063,7 +2065,8 @@ def _scan_post_t_unretracts(in_path):
     open_t = None
     dist = 0
     with open(in_path, 'r', encoding='utf-8', errors='replace') as fin:
-        for line_no, line in enumerate(fin):
+        lines = fin if net_refills is None else _collect_net_refills(fin, net_refills)
+        for line_no, line in enumerate(lines):
             stripped = line.strip()
             if bare_t.match(stripped):
                 open_t = line_no
@@ -2082,6 +2085,83 @@ def _scan_post_t_unretracts(in_path):
             elif _is_extruding_move(stripped) or dist > 300:
                 open_t = None   # no explicit un-retract -> distributed refill
     return result
+
+_STANDALONE_E = re.compile(
+    r'^G[01]\s+(?:F[0-9.]+\s+)?E([-+]?[0-9]*\.?[0-9]+)(?:\s+F[0-9.]+)?$')
+_BARE_TOOL = re.compile(r'^T\d{1,2}$')
+
+
+def _collect_net_refills(lines, result):
+    """Net relative-E refill before the first toolpath extrusion. A travel
+    retract and its matching recovery contribute zero. Absolute-E files and
+    untracked retractions use the usual fallback and earn no refill credit."""
+    relative_e = False
+    open_t = None
+    net = 0.
+    safe_commands = {'G0', 'G1', 'G4', 'G90', 'G91', 'M73', 'M83', 'M104', 'M106',
+                     'M107', 'M109', 'M204', 'M400', 'SET_VELOCITY_LIMIT',
+                     'EXCLUDE_OBJECT_START', 'EXCLUDE_OBJECT_END', 'SM_PRINT_PREEXTRUDE_FILAMENT'}
+    for line_no, line in enumerate(lines):
+        yield line
+        cmd = line.split(';', 1)[0].strip().upper()
+        if cmd in ('M82', 'M83'):
+            relative_e = cmd == 'M83'
+            if not relative_e:
+                open_t = None
+        if _BARE_TOOL.fullmatch(cmd):
+            open_t = line_no if relative_e else None
+            net = 0.
+        elif open_t is not None and cmd:
+            if line_no - open_t > 300 or cmd.split()[0] not in safe_commands:
+                open_t = None
+                continue
+            move = _STANDALONE_E.fullmatch(cmd)
+            if move:
+                delta = float(move.group(1))
+                net += delta
+            elif re.match(r'^G[01]\s', cmd) and _E_VAL_RE.search(cmd):
+                # Combined XY/E starts the printed line. An ambiguous
+                # moving retract gets no credit.
+                if -1e-6 <= net <= 50. and _is_extruding_move(cmd):
+                    result[open_t] = max(0., net)
+                open_t = None
+
+
+class _FirstUseWriter:
+    """Only a generated swap immediately followed by a generated first use
+    of that physical head may combine their two purge operations."""
+    def __init__(self, stream):
+        self.stream = stream
+        self.pending = None
+
+    def write(self, line):
+        if self.pending is not None:
+            self.stream.write(self.pending[0])
+            self.pending = None
+        self.stream.write(line)
+
+    def swap(self, line, head, net):
+        self.write('')
+        self.pending = (line, head, net)
+
+    def first_use(self, head):
+        marker = ''
+        if self.pending is not None:
+            swap, physical, net = self.pending
+            if physical == head and net is not None:
+                self.stream.write(swap.rstrip() + ' ACE_FIRST_USE_NET=%s\n' % _fmt_anti_ooze(net))
+                self.pending = None
+                marker = ' ACE_FIRST_USE=1'
+        self.write('SM_PRINT_PREEXTRUDE_FILAMENT INDEX=%d FORCE=1%s\n' % (head, marker))
+
+
+@contextmanager
+def _first_use_output(path):
+    with open(path, 'w', encoding='utf-8') as stream:
+        writer = _FirstUseWriter(stream)
+        yield writer
+        writer.write('')
+
 
 def _fmt_anti_ooze(v):
     s = ('%.2f' % v).rstrip('0').rstrip('.')
@@ -2202,7 +2282,8 @@ def rewrite_head_mode_to_file(in_path, out_path, assignment, ace_head=None,
     # keyed by raw line_no), or ANTI_OOZE_NO_UNRETRACT when none follows
     # (distributed wipe refill, SnOrca layer 0 - a big cushion there left the
     # colour's FIRST tower block ~10mm lean; stock arrives freshly primed).
-    post_t_unret = _scan_post_t_unretracts(in_path)
+    net_refills = {}
+    post_t_unret = _scan_post_t_unretracts(in_path, net_refills)
     # Per-pair purge sizing (PURGE_MATRIX_* const note). None = no matrix in
     # the file -> no stamps, engine default (old behaviour).
     flush_matrix = (parse_flush_matrix_raw_from_file(in_path)
@@ -2265,7 +2346,7 @@ def rewrite_head_mode_to_file(in_path, out_path, assignment, ace_head=None,
     last_pr = 0
 
     with open(in_path, 'r', encoding='utf-8', errors='replace') as fin, \
-         open(out_path, 'w', encoding='utf-8') as fout:
+         _first_use_output(out_path) as fout:
         for line_no, line in enumerate(fin):
             seen += len(line.encode('utf-8', errors='ignore'))
             stripped = line.rstrip('\r\n')
@@ -2283,6 +2364,12 @@ def rewrite_head_mode_to_file(in_path, out_path, assignment, ace_head=None,
             if mp:
                 n = int(mp.group(1))
                 ae = ace_entry_next(n)
+                if stripped[mp.end():].split(';', 1)[0].strip():
+                    physical = ae[0] if ae is not None else head_of_next(n)
+                    fout.write(line if physical is None else preextr_re.sub(
+                        'SM_PRINT_PREEXTRUDE_FILAMENT INDEX=%d' % physical, line, count=1))
+                    last_pr = _emit_progress(progress, seen, total, last_pr)
+                    continue
                 if ae is not None:
                     # ACE colour: DROP the slicer preextrude line entirely. A real
                     # swap already flushes (INNER_FLUSH + wipe) right before
@@ -2477,9 +2564,8 @@ def rewrite_head_mode_to_file(in_path, out_path, assignment, ace_head=None,
                                                cur_tool.get(head), n)
                         if _pp is not None:
                             fout.write('ACE_SET_PURGE LENGTH=%d\n' % _pp)
-                        fout.write('ACE_SWAP_HEAD HEAD=%d ACE=%d SLOT=%d'
-                                   ' ANTI_OOZE=%s\n'
-                                   % (head, a, s, _fmt_anti_ooze(v)))
+                        fout.swap('ACE_SWAP_HEAD HEAD=%d ACE=%d SLOT=%d ANTI_OOZE=%s\n'
+                                  % (head, a, s, _fmt_anti_ooze(v)), head, net_refills.get(line_no))
                         cur[head] = (a, s)
                         cur_tool[head] = n
                         active += 1
@@ -2490,8 +2576,7 @@ def rewrite_head_mode_to_file(in_path, out_path, assignment, ace_head=None,
                         # (already loaded, no flush) - the nozzle has drooled
                         # empty in the dock. One forced prime, once per head.
                         primed_ace.add(head)
-                        fout.write('SM_PRINT_PREEXTRUDE_FILAMENT INDEX=%d '
-                                   'FORCE=1\n' % head)
+                        fout.first_use(head)
                 elif pickup_cleaning:
                     # in_body pinned/feeder head (ae is None): a plain T with no
                     # swap -> a bare-T pick with no cleaning move.
@@ -4046,7 +4131,8 @@ def rewrite_to_file(in_path, out_path, progress=None, pickup_cleaning=False):
     # Stamp each emitted swap with the ACTUAL un-retract
     # that follows its T (or ANTI_OOZE_NO_UNRETRACT when none does);
     # cmd_ACE_SWAP_HEAD reads the value mode-independently.
-    post_t_unret = _scan_post_t_unretracts(in_path)
+    net_refills = {}
+    post_t_unret = _scan_post_t_unretracts(in_path, net_refills)
 
     def _ao_for(t_line_no):
         v = post_t_unret.get(t_line_no)
@@ -4113,8 +4199,8 @@ def rewrite_to_file(in_path, out_path, progress=None, pickup_cleaning=False):
             _pp = _matrix_purge_mm(flush_matrix, _pf, _pt)
             if _pp is not None:
                 fout.write('ACE_SET_PURGE LENGTH=%d\n' % _pp)
-            fout.write('ACE_SWAP_HEAD HEAD=%d ACE=0 SLOT=%d ANTI_OOZE=%s\n'
-                       % (head, head, _ao_for(t_no)))
+            fout.swap('ACE_SWAP_HEAD HEAD=%d ACE=0 SLOT=%d ANTI_OOZE=%s\n'
+                      % (head, head, _ao_for(t_no)), head, net_refills.get(t_no))
             swapbacks += 1
             active += 1
             head_loaded[head] = initial_key
@@ -4141,7 +4227,7 @@ def rewrite_to_file(in_path, out_path, progress=None, pickup_cleaning=False):
         pending_blanks.clear()
 
     with open(in_path, 'r', encoding='utf-8', errors='replace') as fin, \
-         open(out_path, 'w', encoding='utf-8') as fout:
+         _first_use_output(out_path) as fout:
         for _raw_no, line in enumerate(fin):
             seen += len(line.encode('utf-8', errors='ignore'))
             stripped = line.rstrip('\r\n')
@@ -4168,10 +4254,14 @@ def rewrite_to_file(in_path, out_path, progress=None, pickup_cleaning=False):
                 # is covered by the swap's own 80mm flush + wipe. See the
                 # primed_first comment above (head-mode scheme port).
                 hpre = int(mdp.group(1)) % 4
-                if hpre not in primed_first:
+                if stripped[mdp.end():].split(';', 1)[0].strip():
+                    fout.write('SM_PRINT_PREEXTRUDE_FILAMENT INDEX=%d' % hpre + line[mdp.end():])
+                elif hpre not in primed_first:
                     primed_first.add(hpre)
-                    fout.write(
-                        'SM_PRINT_PREEXTRUDE_FILAMENT INDEX=%d FORCE=1\n' % hpre)
+                    if in_body:
+                        fout.first_use(hpre)
+                    else:
+                        fout.write('SM_PRINT_PREEXTRUDE_FILAMENT INDEX=%d FORCE=1 ACE_FIRST_USE=1\n' % hpre)
                 last_pr = _emit_progress(progress, seen, total, last_pr)
                 continue
 
@@ -4227,10 +4317,11 @@ def rewrite_to_file(in_path, out_path, progress=None, pickup_cleaning=False):
             mlp = low_pre.match(stripped)
             if mlp:
                 h = int(mlp.group(1))
-                if h not in primed_first:
+                if stripped[mlp.end():].split(';', 1)[0].strip():
+                    fout.write('SM_PRINT_PREEXTRUDE_FILAMENT INDEX=%d' % h + line[mlp.end():])
+                elif h not in primed_first:
                     primed_first.add(h)
-                    fout.write(
-                        'SM_PRINT_PREEXTRUDE_FILAMENT INDEX=%d FORCE=1\n' % h)
+                    fout.first_use(h)
                 last_pr = _emit_progress(progress, seen, total, last_pr)
                 continue
 
@@ -4267,9 +4358,8 @@ def rewrite_to_file(in_path, out_path, progress=None, pickup_cleaning=False):
                     _pp = _matrix_purge_mm(flush_matrix, _pf, _pt)
                     if _pp is not None:
                         fout.write('ACE_SET_PURGE LENGTH=%d\n' % _pp)
-                    fout.write('ACE_SWAP_HEAD HEAD=%d ACE=%d SLOT=%d '
-                               'ANTI_OOZE=%s\n' % (
-                        head, ace, head, _ao_for(_raw_no)))
+                    fout.swap('ACE_SWAP_HEAD HEAD=%d ACE=%d SLOT=%d ANTI_OOZE=%s\n'
+                              % (head, ace, head, _ao_for(_raw_no)), head, net_refills.get(_raw_no))
                     head_loaded[head] = key
                     active += 1
                 last_pr = _emit_progress(progress, seen, total, last_pr)
@@ -4354,6 +4444,7 @@ def inject_auto_load_to_file(in_path, out_path, progress=None, only_heads=None,
     first_swap    = None
     # structural anchor: nearest section boundary before the first extrusion
     first_ext     = None   # line_no of the first extruding move
+    first_extrusion_relative = False
     ext_boundary  = None   # boundary line_no captured when first_ext was hit
     last_boundary = None   # running nearest blank / ;===== header
 
@@ -4381,6 +4472,9 @@ def inject_auto_load_to_file(in_path, out_path, progress=None, only_heads=None,
                 continue
 
             if first_ext is None:
+                command = ls_strip.split(';', 1)[0].strip().upper()
+                if command in ('M82', 'M83'):
+                    first_extrusion_relative = command == 'M83'
                 if ls_strip == '' or (ls_strip.startswith(';') and '=====' in ls_strip):
                     last_boundary = line_no
                 elif _is_extruding_move(stripped):
@@ -4424,6 +4518,7 @@ def inject_auto_load_to_file(in_path, out_path, progress=None, only_heads=None,
     # Pre-extrude lines ahead of the anchor: {line_no: head}. In multi mode
     # they would prime a head the block below has not loaded yet.
     pre_preextr: dict[int, int] = {}
+    custom_preextr: dict[int, str] = {}
     pre_idx_re = re.compile(r'^SM_PRINT_PREEXTRUDE_FILAMENT\b.*?\bINDEX=(\d+)')
 
     if anchor_line_no is not None:
@@ -4468,6 +4563,10 @@ def inject_auto_load_to_file(in_path, out_path, progress=None, only_heads=None,
                 m_px = pre_idx_re.match(line.strip())
                 if m_px:
                     pre_preextr[line_no] = int(m_px.group(1)) % 4
+                    args = line.strip().split(';', 1)[0].split()[1:]
+                    extra = [arg for arg in args if not arg.startswith('INDEX=')]
+                    if extra and extra != ['FORCE=1', 'ACE_FIRST_USE=1']:
+                        custom_preextr[line_no] = line
         with open(in_path, 'r', encoding='utf-8', errors='replace') as fin:
             for line_no, line in enumerate(fin):
                 if line_no < anchor_line_no:
@@ -4569,10 +4668,10 @@ def inject_auto_load_to_file(in_path, out_path, progress=None, only_heads=None,
     # check stops the print before the block runs. Move it behind the loads,
     # like head mode does with its start-tool prime. Head mode already drops
     # these lines in its rewrite, so only multi is touched.
-    moved_preextr: dict[int, int] = {}
-    if only_heads is None:
-        moved_preextr = {ln: h for ln, h in pre_preextr.items()
-                         if h in initial and ln not in in_block_set}
+    moved_preextr = {ln: h for ln, h in pre_preextr.items()
+                     if h in initial and (only_heads is None or ln in custom_preextr)}
+    forced_heads = {h for ln, h in moved_preextr.items() if ln in custom_preextr
+                    and 'FORCE=1' in custom_preextr[ln].split(';', 1)[0].upper().split()}
 
     inject_block: list[str] = []
     if initial:
@@ -4638,11 +4737,15 @@ def inject_auto_load_to_file(in_path, out_path, progress=None, only_heads=None,
                 t = print_temp.get(h, print_temp.get(None,
                                                      BLOCK_PRIME_DEFAULT_TEMP))
             return int(round(t))
-        for h in sorted(set(moved_preextr.values())):
+        for ln in moved_preextr:
+            if ln in custom_preextr:
+                inject_block.append(custom_preextr[ln].rstrip() + '\n')
+        for h in sorted({h for ln, h in moved_preextr.items() if ln not in custom_preextr}
+                        - forced_heads):
             inject_block.append('SM_PRINT_PREEXTRUDE_FILAMENT INDEX=%d '
-                                'FORCE=1 TEMP=%d\n' % (h, _block_prime_temp(h)))
+                                'FORCE=1 TEMP=%d ACE_FIRST_USE=1\n' % (h, _block_prime_temp(h)))
         if (only_heads is not None and first_seen_head is not None
-                and first_seen_head in initial):
+                and first_seen_head in initial and first_seen_head not in forced_heads):
             # TEMP= makes stock heat before it extrudes. Without it stock
             # primes at the current target, and a start gcode that only
             # preheated the head sits right at min_extrude_temp there.
@@ -4652,8 +4755,18 @@ def inject_auto_load_to_file(in_path, out_path, progress=None, only_heads=None,
                     first_seen_head,
                     print_temp.get(None, BLOCK_PRIME_DEFAULT_TEMP))
             inject_block.append('SM_PRINT_PREEXTRUDE_FILAMENT INDEX=%d '
-                                'FORCE=1 TEMP=%d\n'
+                                'FORCE=1 TEMP=%d ACE_FIRST_USE=1\n'
                                 % (first_seen_head, int(round(prime_temp))))
+        for n, line in enumerate(inject_block):
+            if ' ACE_FIRST_USE=1' not in line:
+                continue
+            before = swap_re.match(inject_block[n - 1].strip())
+            if (first_ext is not None and first_extrusion_relative and before
+                    and line.startswith('SM_PRINT_PREEXTRUDE_FILAMENT INDEX=%s ' % before.group(1))
+                    and 'INITIAL=1' in inject_block[n - 1]):
+                inject_block[n - 1] = inject_block[n - 1].rstrip() + ' ACE_FIRST_USE_NET=0\n'
+            else:
+                inject_block[n] = line.replace(' ACE_FIRST_USE=1', '')
         inject_block.append('; multiACE auto-load: end\n')
 
     seen = 0

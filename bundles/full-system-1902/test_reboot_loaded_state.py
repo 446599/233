@@ -429,6 +429,7 @@ class RebootLoadedStateTest(unittest.TestCase):
         ace = Ace.__new__(Ace)
         ace.EXTRUDER_MAP = {0: ('left', 1), 1: ('left', 0), 2: ('right', 0), 3: ('right', 1)}
         ace.VARS_ACE_HEAD_SOURCE = 'ace__head_source'
+        ace.VARS_UNIT_KEYS = 'ace__unit_keys'
         ace._ace_mode = 'multi'
         ace._active_device_index = 0
         ace._gate_status_per_ace = {1: [1, 1, 1, 1]}

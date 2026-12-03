@@ -1183,6 +1183,48 @@ class FilamentFeed:
         except Exception as e:
             logging.error("[feed] snapshot INNER_RESUME failed: %s", str(e))
 
+    def _begin_flush_measurement(self, head, ace, slot, upswing, chute_xy):
+        # Phase 3 has just demonstrated flow at the discard position. The
+        # stock flush turns the heater OFF before returning, so capture its
+        # hot state here and re-check it only after the swap's existing M109.
+        try:
+            ext = self.toolhead.get_extruder()
+            stats = self.printer.lookup_object('print_stats', None)
+            excluded = self.printer.lookup_object('exclude_object', None)
+            if (chute_xy is not None and ext.extruder_index == head
+                    and stats is not None and stats.state == 'printing'
+                    and excluded is not None and not excluded.get_status()['in_excluded_region']
+                    and self.printer.lookup_object('gcode_move').extrude_factor == 1.):
+                proof = self.ace._measured_purge(head, ace, slot, upswing)
+                if proof is not None:
+                    return proof._replace(chute_xy=chute_xy), ext, ext.last_position, ext.printing_e_pos
+        except Exception:
+            pass
+        return None
+
+    def _finish_flush_measurement(self, measurement, length):
+        if measurement is None:
+            return None
+        try:
+            proof, ext, start, initial_pressure = measurement
+            if (ext is self.toolhead.get_extruder()
+                    and self.printer.lookup_object('gcode_move').extrude_factor == 1.):
+                # Physical E includes the actual _CLIENT_RETRACT (even G10),
+                # irrespective of the slicer's G92 / logical E origin.
+                end = ext.last_position
+                retract = length - (end - start)
+                # The U1 keeps a separate accumulator of print E that clamps
+                # at zero under forward pressure. Reconcile it with the motor
+                # endpoint to distinguish a short flush from a real retract.
+                if (-length < initial_pressure <= 0.001 and -0.001 <= retract <= 5.001
+                        and abs(ext.printing_e_pos + retract) <= 0.001
+                        and ext.get_heater().can_extrude):
+                    return proof._replace(retract=max(0., retract), end_e=end,
+                                          when=self.ace.reactor.monotonic())
+        except Exception:
+            pass
+        return None
+
     def _lean_flush_swap(self):
         """True while [ace] lean_flush is on and a swap runs this load.
         A load from the display or the web keeps the stock routine."""
@@ -1732,12 +1774,13 @@ class FilamentFeed:
                                     if load_attempt > 0:
                                         logging.info("[feed_loading] retry %d/%d: retracting %dmm",
                                                      load_attempt, load_retries, load_retry_retract)
-                                        self.ace._retract(_ace_slot, load_retry_retract, self.ace.retract_speed, head=_head_idx)
+                                        self.ace._retract(_ace_slot, load_retry_retract, self.ace.retract_speed, head=_head_idx, ace=ace_idx)
                                         self.ace.wait_ace_ready()
 
-                                    _ll = self.ace.get_load_length(self.ace._active_device_index, _ace_slot)
+                                    _ll = self.ace.get_load_length(ace_idx, _ace_slot)
                                     _motion_seq0 = self._unit_motion_seq()
-                                    self.ace._feed(_ace_slot, _ll, self.ace.feed_speed, 0)
+                                    self.ace._feed(_ace_slot, _ll, self.ace.feed_speed, 0,
+                                                   ace=ace_idx, head=_head_idx)
                                     # No fixed pause before the poll loop any
                                     # more. The old 4.0 s wait existed for
                                     # ONE reason: send_request_to stamps
@@ -1917,6 +1960,12 @@ class FilamentFeed:
                         self.channel_error[ch] = FEED_ERR_MOVE
                         raise
 
+                    chute_xy = None
+                    if getattr(self.ace, '_swap_in_progress', False):
+                        try:
+                            chute_xy = tuple(self.toolhead.get_position()[:2])
+                        except Exception:
+                            pass
                     self._set_channel_state(ch, FEED_STA_LOAD_HEATING)
                     try:
                         self.gcode.run_script_from_command("M109 S%d\r\n" % (filament_feed_temp))
@@ -2061,6 +2110,7 @@ class FilamentFeed:
 
                     extruded = False
                     phase3_wiggles_used = ''
+                    measured_flow = False
                     try:
                         duty = 0.8
                         period = 0.100
@@ -2414,6 +2464,9 @@ class FilamentFeed:
                                             ace_idx_p3, slot_p3,
                                             coil_freq_end_max - coil_freq_end_min,
                                             noisy=(retry == 0))
+                                        measured_flow = (
+                                            _resv == 'ok' and
+                                            coil_freq_start - coil_freq_end_min >= coil_freq_threshold)
                                         if _resv == 'pause_due':
                                             self.ace._resistance_pause_pending = (
                                                 self.filament_ch[ch],
@@ -2629,8 +2682,18 @@ class FilamentFeed:
                                        _nozzle))
                         if _purge_len and _purge_len > 0:
                             _flush_cmd += " LENGTH=%d" % _purge_len
+                        length = int(_purge_len) if _purge_len and _purge_len > 0 else 80
+                        measurement = None
+                        if (measured_flow and not filament_soft and length >= 20
+                                and getattr(self.ace, '_swap_in_progress', False)):
+                            measurement = self._begin_flush_measurement(
+                                self.filament_ch[ch], ace_idx_p3, slot_p3,
+                                coil_freq_end_max - coil_freq_start, chute_xy)
                         self.gcode.run_script_from_command(_flush_cmd + "\r\n")
                         self.toolhead.wait_moves()
+                        if measurement is not None:
+                            self.ace._clean_swap_purge = self._finish_flush_measurement(
+                                measurement, length)
                     except:
                         self.channel_error[ch] = FEED_ERR_CUSTOM_GCODE
                         raise ValueError('custom gcode error!')
@@ -2672,6 +2735,7 @@ class FilamentFeed:
                         _ident = {
                             'ace_index': ace_idx,
                             'slot': ace_slot,
+                            'route_uid': self.ace._unit_key(ace_idx),
                             'type': si.get('type', 'PLA'),
                             'color': self.ace.rgb2hex(*si.get('color', (0, 0, 0))),
                             'brand': si.get('brand', 'Generic'),
@@ -2687,6 +2751,10 @@ class FilamentFeed:
                         _inh = getattr(self.ace, '_inherit_prev_capture', None)
                         if _inh is not None:
                             _ident = _inh(head_idx, ace_idx, ace_slot, _ident)
+                        if self.ace._in_internal_load_head:
+                            # ACE_LOAD_HEAD still has to verify its channel and
+                            # any staged nozzle arrival before releasing the Y.
+                            _ident['load_pending'] = True
                         self.ace._head_source[head_idx] = _ident
                         self.ace._save_head_source()
                         self.ace._ghost_heads.discard(head_idx)
@@ -4822,6 +4890,21 @@ class FilamentFeed:
                     logging.info("[feed] FEED_AUTO LOAD: MMU bypass runout_sensor gate (channel[%d] sensor None or disabled)", channel)
                 else:
                     logging.info("[feed] FEED_AUTO LOAD skipped: channel[%d] runout_sensor disabled or None", channel)
+                    return
+
+            # Stock display commands can bypass ACE_LOAD_HEAD. An interrupted
+            # route must resume through the same UID, staged checks and final
+            # source confirmation as a load from the MultiACE controls.
+            head = self.filament_ch[channel]
+            if (self.ace is not None and not self.ace._in_internal_load_head
+                    and self.ace.head_uses_ace(head)):
+                source = self.ace._head_source.get(head) or {}
+                if (source.get('load_pending') or source.get('load_failed') or head in self.ace._bg_staged
+                        or (not source and self.ace._offline_head_route(head))):
+                    unit = self.ace._ensure_active_ace_for_head(head)
+                    slot = self.ace._ace_slot_for_head(head)
+                    self.gcode.run_script_from_command(
+                        'ACE_LOAD_HEAD HEAD=%d ACE=%d SLOT=%d' % (head, unit, slot))
                     return
 
             try:

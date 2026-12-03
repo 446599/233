@@ -336,7 +336,7 @@ class MaterialBatchRuntime:
         # A reboot discarded the error and batch task. The original physical
         # route can still be retried once its device identity is verified.
         source = self.ace._head_source.get(slot)
-        return (bool(source) and source.get('load_pending') is True
+        return (bool(source) and (source.get('load_pending') is True or source.get('load_failed') is True)
                 and isinstance(uid, str) and uid.startswith('uid:')
                 and (source.get('ace_index'), source.get('slot'), source.get('route_uid')) ==
                     (ace, slot, uid))
@@ -734,6 +734,8 @@ class MaterialBatchRuntime:
         if cal and (cal.get('ace'),cal.get('slot'))==(ace,slot):
             raise ValueError('Selected lane is in calibration')
         if action=='load':
+            if source is None and self.ace._offline_head_route(slot):
+                raise ValueError('An offline ACE still owns this head path')
             if staged is not None:
                 # A staged route may be partially fed or at the head sensor;
                 # its recorded unit and connection must still be current.

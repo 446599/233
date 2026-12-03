@@ -39,6 +39,7 @@
 # REMOVABLE: delete this file + the [ace_bg_swap] config section; the only
 # ace.py coupling is the optional _wait_bg_op lookup.
 
+from collections import deque
 import logging
 import time
 import chelper
@@ -303,6 +304,10 @@ class _ReplayCmd(object):
 
     def error(self, msg):
         return RuntimeError(msg)
+
+
+class _ParkedMotionError(RuntimeError):
+    """The issued step count or its completion cannot be confirmed."""
 
 
 class AceBgSwap:
@@ -613,6 +618,19 @@ class AceBgSwap:
                           'pick' % (self._dh(head), phase))
         return True
 
+    def finish_pick_abort(self, head, timeout):
+        """Drain irreversible steps after a late or failed parked-head handoff."""
+        if head in self._busy:
+            if self.phase(head) not in ('LD_GRIP', 'LD_PRIME'):
+                return True
+            # No later grip or anti-ooze move may follow this last timestamp.
+            self._abort_requested.add(head)
+        end = self._last_end.get(self._ext_name(head))
+        if end is not None:
+            self._wait_step_time(self.printer.lookup_object('toolhead'),
+                                 end + MOVE_SETTLE, timeout=timeout)
+        return True
+
     def is_busy(self, head):
         # ace.py wait-hook (cmd_ACE_SWAP_HEAD/UNLOAD/LOAD entries): a
         # toolchange targeting this head WAITS for the bg op instead of
@@ -898,18 +916,66 @@ class AceBgSwap:
     def _pause(self, seconds):
         self.reactor.pause(self.reactor.monotonic() + seconds)
 
+    def _wait_step_time(self, toolhead, until, interval=.05, timeout=None, check=None):
+        clock = toolhead.mcu.estimated_print_time
+        now = self.reactor.monotonic()
+        # The end is known. A stopped clock must not hold the operation forever.
+        deadline = now + (max(0., until - clock(now)) + 1.
+                          if timeout is None else timeout)
+        while clock(self.reactor.monotonic()) < until:
+            if self.printer.is_shutdown() or self.reactor.monotonic() >= deadline:
+                raise _ParkedMotionError('parked extruder motion completion unconfirmed')
+            if check is not None and not check():
+                return False
+            self._pause(interval)
+        return True
+
     def _wait_move(self, toolhead, end):
-        while toolhead.mcu.estimated_print_time(
-                self.reactor.monotonic()) < end + MOVE_SETTLE:
-            self._pause(0.10)
+        self._wait_step_time(toolhead, end + MOVE_SETTLE, interval=.10)
 
     def _wait_lead(self, toolhead, end, lead=BG_CHAIN_LEAD):
-        """Wait until `lead` seconds before print_time `end`: the point at
-        which the NEXT stealth move is queued so it chains on this one's
-        end (queue_move starts after _last_end) without the settle gap."""
-        while toolhead.mcu.estimated_print_time(
-                self.reactor.monotonic()) < end - lead:
-            self._pause(0.05)
+        """Chain the next move after its predecessor without a settle gap."""
+        self._wait_step_time(toolhead, end - lead)
+
+    def _prime_moves(self, toolhead, ext, head, target, speed, dock, check_prime):
+        """Queue the requested purge within the existing pick-abort distance."""
+        clock = toolhead.mcu.estimated_print_time
+        now = self.reactor.monotonic
+        buffered = (self._print_active()
+                    and toolhead.print_time - clock(now())
+                    > BG_CHAIN_LEAD + 2 * SCHEDULE_EPS)
+        depth, step, lead = 1, BG_LOAD_PRIME_CHUNK, BG_CHAIN_LEAD
+        if buffered:
+            # A single 5 mm stroke queued near its predecessor's end can
+            # already commit 5 mm plus at most one lead of that predecessor.
+            # Split that same allowance between three shorter strokes. Retire
+            # each at MCU execution time before reusing its place; print_time
+            # advances ahead of physical motion and cannot retire a stroke.
+            depth = 3
+            step = (step + min(step, lead * speed)) / depth
+            lead = 0.
+        def still_docked():
+            if head in self._pick_pending:
+                return False
+            self._check_docked(toolhead, ext, head)
+            return True
+
+        ends = deque()
+        queued = 0.
+        while queued < target - 1e-6:
+            if len(ends) == depth:
+                wait_until = ends.popleft() - lead
+                if not self._wait_step_time(toolhead, wait_until, check=still_docked):
+                    return
+                self._dock_coil_sample(dock, ext)
+            if not still_docked():
+                return
+            check_prime()
+            length = min(step, target - queued)
+            start, end, _ = self.queue_move(ext, length, speed, CHOREO_ACCEL)
+            ends.append(end)
+            queued += length
+            yield length, start, end
 
     def _finish(self, head):
         """An op on `head` is over: release it and start the next deferred
@@ -1260,7 +1326,7 @@ class AceBgSwap:
             logging.exception('[multiACE] [bg-unload] head %d: buffer relax '
                               'failed' % self._dh(head))
 
-    def _check_docked(self, toolhead, ext, head):
+    def _check_docked(self, toolhead, ext, head, allow_announced_pick=False):
         # Toolchange & wait interlock, engine-side: if a T picked this head while
         # the bg op runs, OR if ACE_BG_WAIT requested an active abort, ABORT immediately -
         # the choreography must never purge/pull on a head that is active or aborted.
@@ -1273,7 +1339,7 @@ class AceBgSwap:
         if toolhead.get_extruder() is ext:
             raise RuntimeError('head %d was PICKED mid-sequence - aborted, '
                                'inline paths take over' % self._dh(head))
-        if head in self._pick_pending:
+        if head in self._pick_pending and not allow_announced_pick:
             # During LD_GRIP, allow the grip loop to finish seating the filament into
             # the gears so the head is loaded before stopping at LD_PRIME.
             if str(self.state.get(head, '')) == 'LD_GRIP':
@@ -1756,24 +1822,27 @@ class AceBgSwap:
         prev_pos = stepper.get_commanded_position()
         prev_sk = stepper.set_stepper_kinematics(self.stepper_kinematics)
         prev_trapq = stepper.set_trapq(self.trapq)
-        stepper.set_position((0., 0., 0.))
-        axis_r, accel_t, cruise_t, cruise_v = force_move.calc_move_time(
-            dist, speed, accel)
-        self.trapq_append(self.trapq, start, accel_t, cruise_t, accel_t,
-                          0., 0., 0., axis_r, 0., 0.,
-                          0., cruise_v, accel, 0xFFFFFFFF)
-        end = start + accel_t + cruise_t + accel_t
-        stepper.generate_steps(end)
-        self.trapq_finalize_moves(self.trapq, end + 99999.9, end + 99999.9)
-        stepper.set_trapq(prev_trapq)
-        stepper.set_stepper_kinematics(prev_sk)
-        # Restore the E bookkeeping so the extruder's own trapq/position stay
-        # consistent (activation re-syncs via sync_to_extruder anyway - belt
-        # and braces).
-        stepper.set_position((prev_pos, 0., 0.))
-        # Keep the MCU flush running past our steps even when idle.
-        toolhead.note_mcu_movequeue_activity(end)
-        self._last_end[name] = end
+        try:
+            stepper.set_position((0., 0., 0.))
+            axis_r, accel_t, cruise_t, cruise_v = force_move.calc_move_time(
+                dist, speed, accel)
+            self.trapq_append(self.trapq, start, accel_t, cruise_t, accel_t,
+                              0., 0., 0., axis_r, 0., 0.,
+                              0., cruise_v, accel, 0xFFFFFFFF)
+            end = start + accel_t + cruise_t + accel_t
+            # A partial generation or a later flush error cannot recall steps.
+            self._last_end[name] = end
+            try:
+                stepper.generate_steps(end)
+            finally:
+                self.trapq_finalize_moves(self.trapq, end + 99999.9, end + 99999.9)
+                toolhead.note_mcu_movequeue_activity(end)
+        except Exception as e:
+            raise _ParkedMotionError('parked extruder motion was not confirmed: %s' % e) from e
+        finally:
+            stepper.set_trapq(prev_trapq)
+            stepper.set_stepper_kinematics(prev_sk)
+            stepper.set_position((prev_pos, 0., 0.))
         return start, end, enabled_now
 
     cmd_ACE_BG_MOVE_help = (
@@ -2129,6 +2198,8 @@ class AceBgSwap:
         # Unload half: only when the head is actually loaded.
         un = None
         source = ace._head_source.get(head)
+        if not source and getattr(ace, '_offline_head_route', lambda h: None)(head):
+            return _refuse('an offline unit still owns this head path')
         if source and source.get('ace_index') is not None \
                 and source.get('slot') is not None:
             un = (source['ace_index'], source['slot'])
@@ -2573,7 +2644,7 @@ class AceBgSwap:
         dock['max'] = max(dock['max'], f)
 
     def _dock_coil_report(self, ace, dock, head, ace_idx, slot, primed,
-                          target, speed, cut_short):
+                          target, speed, cut_short, retract=None):
         """One line per background prime, internal indices like the
         pickcheck line it is compared with."""
         try:
@@ -2589,6 +2660,10 @@ class AceBgSwap:
                         'speed': speed, 'ace': ace_idx, 'slot': slot,
                         'verdict': ('FLOW' if dip >= self.DOCK_COIL_FLOW_DIP
                                     else 'NO_FLOW')}
+                    if (not cut_short and target >= 20. and primed >= target - 0.5
+                            and dip >= self.DOCK_COIL_FLOW_DIP):
+                        store[head]['first_use_proof'] = ace._measured_purge(
+                            head, ace_idx, slot, dock['max'] - dock['start'], retract=retract)
         except Exception:
             pass
         if dock is None:
@@ -3323,6 +3398,7 @@ class AceBgSwap:
                          else 'already empty, nothing to do'))
             self._finish(head)
             return
+        load_link = ace._serials.get(ld[0])
         try:
             self._load_core(head, ace, toolhead, ext, heater, pheaters,
                             ld[0], ld[1], temp, anti_ooze, purge=purge,
@@ -3358,7 +3434,9 @@ class AceBgSwap:
         except Exception as e:
             reason = str(e) or e.__class__.__name__
             self._set_state(head, 'FAILED:%s' % reason)
-            self._ace_quiesce(ace, ld[0], ld[1], 'bg load abort')
+            if (load_link is not None and ace._serials.get(ld[0]) is load_link
+                    and ace._connected_per_ace.get(ld[0])):
+                self._ace_quiesce(ace, ld[0], ld[1], 'bg load abort')
             try:
                 self._release_heat(ace, head, heater, pheaters, 'load abort')
             except Exception:
@@ -3446,6 +3524,11 @@ class AceBgSwap:
         different-slot load is refused); grip/prime aborts bookkeep the
         head as loaded and return normally. Only 'none' (nothing moved)
         hands over a genuinely empty head."""
+        load_link = ace._serials.get(ace_idx)
+        def same_link():
+            return (load_link is not None and ace._connected_per_ace.get(ace_idx)
+                    and ace._serials.get(ace_idx) is load_link)
+
         # A reading left from an earlier load of this head is not this one's.
         try:
             getattr(ace, '_bg_dock_coil', {}).pop(head, None)
@@ -3478,6 +3561,7 @@ class AceBgSwap:
         if not transport_only:
             # Transport-only never grips or primes, so it needs no heat;
             # the arrival load heats as part of its own inline sequence.
+            began_in_print = self._print_active()
             # The claim lives only where we actually set the heater: a
             # claim without a set would survive the transport return and
             # be picked up by a later release that has no claim of its own.
@@ -3622,6 +3706,7 @@ class AceBgSwap:
                      'not armed (busy) - grip/pick will re-arm'))
 
         gripped = False
+        prime_end = None
         try:
             # 2. Wait out the heat (usually already there after the feed).
             self._check_docked(toolhead, ext, head)
@@ -3764,24 +3849,28 @@ class AceBgSwap:
                         # aborts within one segment.
                         _e_len = (press / float(BG_LOAD_PRESS_SPEED)
                                   + 1.0) * BG_LOAD_GRIP_SPEED
-                        for _ei in range(2):
-                            self._check_docked(toolhead, ext, head)
-                            _ps, _pend, _pen = self.queue_move(
-                                ext, _e_len / 2., BG_LOAD_GRIP_SPEED,
-                                CHOREO_ACCEL)
-                            self._wait_move(toolhead, _pend)
+                        self._check_docked(toolhead, ext, head)
+                        first_end = self.queue_move(
+                            ext, _e_len / 2., BG_LOAD_GRIP_SPEED, CHOREO_ACCEL)[1]
+                        self._wait_lead(toolhead, first_end)
+                        self._check_docked(toolhead, ext, head)
+                        second_end = self.queue_move(
+                            ext, _e_len / 2., BG_LOAD_GRIP_SPEED, CHOREO_ACCEL)[1]
+                        self._wait_move(toolhead, second_end)
                         while self.reactor.monotonic() < pdeadline:
                             self._check_docked(toolhead, ext, head)
                             self._pause(0.3)
+                    try:
+                        measure_press = getattr(ace, '_retract_with_decoder_span', None)
+                        if measure_press is None:
+                            _do_press()
+                            _psp = (None, 0, None, None)
+                        else:
+                            _psp = measure_press(ace_idx, slot, _do_press)
+                    finally:
                         self._ace_send(ace, ace_idx, {
                             'method': 'stop_feed_filament',
                             'params': {'index': slot}})
-                    _psp = (None, 0, None, None)
-                    try:
-                        _psp = ace._retract_with_decoder_span(
-                            ace_idx, slot, _do_press)
-                    except Exception:
-                        _do_press()
                     self._bg_dec_log(ace, head, slot, 'bg-press', press, _psp)
                     # Zero span with turning gears = slip at the ACE (see
                     # ace.note_seat_press_span); tolerated on an old ace.py.
@@ -3826,17 +3915,8 @@ class AceBgSwap:
             self._set_state(head, 'LD_PRIME')
             # Inline knob + bg bonus (see BG_LOAD_PRIME_EXTRA: the bg prime
             # must also FILL the melt zone and has no cutoff/clean).
-            # FINE-chunked (BG_LOAD_PRIME_CHUNK, was 4x ~30mm): caps the
-            # blind purge a mid-chunk pick keeps extruding while the stock
-            # T carries the head - see the const block.
-            cut_short = False
-            # Chunks are chained (BG_CHAIN_LEAD) at the faster prime speed
-            # ([ace_bg_swap] prime_speed; soft filament keeps the slow one).
-            # `primed` counts what is QUEUED - a queued chunk cannot be
-            # cancelled, so on an abort it is the true extruded length. The
-            # abort check runs once per chunk, one lead before the previous
-            # chunk ends, so a pick costs at most that chunk's remainder
-            # plus the one just queued (~7 mm instead of 5).
+            # Count motion once queued: a picked head only needs the
+            # outstanding part of the requested purge at the discard position.
             _prime_speed = (BG_LOAD_PRIME_SPEED if soft else
                             float(getattr(self, 'prime_speed',
                                           BG_LOAD_PRIME_SPEED_DEFAULT)))
@@ -3850,22 +3930,20 @@ class AceBgSwap:
                         _prime_speed = float(_tps) / 60.
                 except Exception:
                     pass
-            _pend = None
+            def check_prime():
+                # The head steppers run on Klipper independently of the ACE.
+                # A new serial session no longer owns the previous assist.
+                if not same_link():
+                    raise RuntimeError('feeding unit disconnected during dock prime')
+                if self.printer.is_shutdown() or not heater.can_extrude:
+                    raise RuntimeError('parked head is no longer ready to extrude')
+                if began_in_print and not self._print_active():
+                    raise RuntimeError('print ended during dock prime')
+
             _dock = self._dock_coil_start(ace, ext)
-            while primed < prime_target - 1e-6:
-                if _pend is not None:
-                    self._wait_lead(toolhead, _pend)
-                    self._dock_coil_sample(_dock, ext)
-                if head in self._pick_pending:
-                    # Toolchange announced (request_pick_abort): the head
-                    # is still docked, so finish cleanly - cushion now,
-                    # the arrival pick-check tops up the missing purge.
-                    cut_short = True
-                    break
-                self._check_docked(toolhead, ext, head)
-                seg = min(BG_LOAD_PRIME_CHUNK, prime_target - primed)
-                _s, _pend, _en = self.queue_move(ext, seg, _prime_speed,
-                                                 CHOREO_ACCEL)
+            for seg, _s, prime_end in self._prime_moves(
+                    toolhead, ext, head, prime_target, _prime_speed, _dock,
+                    check_prime):
                 primed += seg
                 # Diagnostic (issue #86, slow prime): how far ahead of the
                 # real clock the chunk starts. start_lead = this chunk's
@@ -3882,7 +3960,7 @@ class AceBgSwap:
                         'buf=%.2fs chunk_end_lead=%.2fs'
                         % (self._dh(head), primed, prime_target, seg,
                            _prime_speed, _s - _est,
-                           toolhead.print_time - _est, _pend - _est))
+                           toolhead.print_time - _est, prime_end - _est))
                 except Exception:
                     pass
                 # Spool book-keeping: these are stealth moves on our OWN
@@ -3894,23 +3972,25 @@ class AceBgSwap:
                 except AttributeError:
                     pass
 
+            cut_short = primed < prime_target - 1e-6
+
             # 5. Anti-ooze end retract: mirrors the slicer un-retract the
             # ARRIVAL will push back (the runtime arrival no-ops on the
             # already-loaded head, so OUR end state must match the value
             # the preflight stamped - the ANTI_OOZE contract).
             if anti_ooze > 0.:
-                if not cut_short:
-                    self._check_docked(toolhead, ext, head)
+                self._check_docked(toolhead, ext, head,
+                                   allow_announced_pick=cut_short)
+                check_prime()
                 # Chains on the last prime chunk (queue_move starts after
                 # _last_end), so this one wait covers both.
-                _s, end, _en = self.queue_move(ext, -float(anti_ooze),
-                                               BG_LOAD_RETRACT_SPEED,
-                                               CHOREO_ACCEL)
-                self._wait_move(toolhead, end)
-            elif _pend is not None:
-                self._wait_move(toolhead, _pend)
+                _s, prime_end, _en = self.queue_move(
+                    ext, -float(anti_ooze), BG_LOAD_RETRACT_SPEED, CHOREO_ACCEL)
+            if prime_end is not None:
+                self._wait_move(toolhead, prime_end)
+            check_prime()
             self._dock_coil_report(ace, _dock, head, ace_idx, slot, primed,
-                                   prime_target, _prime_speed, cut_short)
+                                   prime_target, _prime_speed, cut_short, retract=float(anti_ooze))
             ooze_done = True
             if cut_short:
                 deficit = max(0., prime_target - primed)
@@ -3925,9 +4005,21 @@ class AceBgSwap:
                              ', the arrival pick tops up the missing %d mm'
                              % int(deficit) if deficit > 0. else ''))
         except Exception as e:
-            self._ace_send(ace, ace_idx, {
-                'method': 'stop_feed_assist', 'params': {'index': slot}})
-            self._fa_cache_clear(ace, ace_idx, slot)
+            if same_link():
+                self._ace_send(ace, ace_idx, {
+                    'method': 'stop_feed_assist', 'params': {'index': slot}})
+                self._fa_cache_clear(ace, ace_idx, slot)
+            # A press/grip can abort after scheduling the first stroke but
+            # before setting gripped. Drain the last actual stroke in either case.
+            last_end = self._last_end.get(self._ext_name(head))
+            if last_end is not None:
+                self._wait_move(toolhead, last_end)
+            if not same_link():
+                # Keep the original staging record; do not assign a load to a
+                # new serial session or send its unit the old session's STOP.
+                raise RuntimeError('feeding unit disconnected during dock load') from e
+            if isinstance(e, _ParkedMotionError):
+                raise
             if gripped:
                 # The gears hold the filament and the melt zone is (being)
                 # filled - the head IS loaded. Bookkeep and hand over: the
@@ -3948,7 +4040,7 @@ class AceBgSwap:
                         getattr(ace, '_bg_prime_deficit', {})[head] = deficit
                     except Exception:
                         pass
-                self._say('head %d: pick during grip/prime (%s) - head is '
+                self._say('head %d: grip/prime interrupted (%s) - head is '
                           'loaded (prime %d/%d mm), bookkeeping and handing '
                           'over%s'
                           % (self._dh(head),
@@ -3989,6 +4081,8 @@ class AceBgSwap:
             'method': 'stop_feed_assist', 'params': {'index': slot}})
         self._fa_cache_clear(ace, ace_idx, slot)
         self._release_heat(ace, head, heater, pheaters, 'bg load done')
+        if not same_link():
+            raise RuntimeError('feeding unit disconnected before load handoff')
         self._load_bookkeeping(head, ace, ace_idx, slot, park_reference)
 
 

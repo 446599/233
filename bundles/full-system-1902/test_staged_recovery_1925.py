@@ -78,6 +78,7 @@ class StagedTests(unittest.TestCase):
         o._bg_staged = {0: (0, 0), 1: (1, 1)}
         o._bg_staged_identity = {}
         o._bg_staged_uid = {}
+        o._offline_head_route = lambda head: None
         o._protocols = {0: types.SimpleNamespace(NAME='ace2k'), 1: types.SimpleNamespace(NAME='ace2k')}
         o._bg_left_empty = {0, 1}
         o._bg_staged_stop_pending = set()
@@ -347,7 +348,7 @@ class StagedTests(unittest.TestCase):
 
 class LoadResumeTests(unittest.TestCase):
     def make(self, result):
-        T = methods(EXTRAS / 'ace.py', 'MultiAce', {'_cmd_ACE_LOAD_HEAD_body'})
+        T = methods(EXTRAS / 'ace.py', 'MultiAce', {'_cmd_ACE_LOAD_HEAD_body', '_stamp_pending_load'})
         o = T()
         self.o = o
         o._last_load_ok = True
@@ -361,6 +362,7 @@ class LoadResumeTests(unittest.TestCase):
         o._ace_devices = ['usb0', 'usb1']
         o._gate_status_per_ace = {0: [1] * 4}
         o.gate_status = [1] * 4
+        o._offline_head_route = lambda head: None
         o._refuse_during_manual_load = lambda *a: None
         o.head_uses_ace = lambda h: True
         o._calibration_route_occupied = lambda: None
@@ -467,6 +469,7 @@ class BackgroundTests(unittest.TestCase):
         o._slot_status = lambda *a: 'ready'
         ace = types.SimpleNamespace(
             _bg_staged={0: (0, 0)},
+            _serials={1: object()},
             _bg_dock_coil={},
             _head_source={0: {'ace_index': 1, 'slot': 0, 'load_failed': True}},
         )
@@ -544,6 +547,7 @@ class StaleFeedTests(unittest.TestCase):
         )
         ace = types.SimpleNamespace(
             _bg_staged={0: (0, 0)} if prior else {},
+            _serials={0: object()},
             _bg_staged_stop_pending=set(),
             _bg_dock_coil={},
             _strict_staged_route=lambda a: True,

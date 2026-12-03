@@ -28,6 +28,7 @@ class Reactor:
 class MaterialRuntimeTests(unittest.TestCase):
     def setUp(self):
         a=self.a=types.SimpleNamespace()
+        a._offline_head_route=lambda head:None
         self.r=a.reactor=Reactor()
         a._ace_devices=['usb'+str(n) for n in range(4)]
         a._serials={i:object() for i in range(4)}
