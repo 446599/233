@@ -12,6 +12,8 @@ from .ace_protocol import still
 
 RUNOUT = 4
 STUCK = 7
+UNLOAD_INCOMPLETE = 13
+CLEARABLE_EXIT_FAULTS = (STUCK, UNLOAD_INCOMPLETE)
 
 
 @dataclass(frozen=True)
@@ -92,20 +94,20 @@ def terminal_event(op, event, *, device_uid, connection_epoch):
 
 
 def outcome(op, event, a, b, *, event_received_at, now,
-            device_uid, connection_epoch, stuck_event=None):
+            device_uid, connection_epoch, fault_event=None):
     """Completion requires the MCU terminal event AND post-event stillness.
 
     On a missing event, the caller may query ace2k_feed_last_query once using
     the same live connection and expected lane/seq. An empty sensor alone is
-    not completion. A runout following the same UNLOAD's stuck fault can
-    clear ownership once the empty inlet and stop are verified. This returns
-    "cleared" and preserves the fact that the operation hit a fault.
+    not completion. An incomplete UNLOAD or a STUCK followed by its RUNOUT
+    can release ownership once the empty inlet and stop are verified.
     """
     identity = dict(device_uid=device_uid, connection_epoch=connection_epoch)
     verdict = terminal_event(op, event, **identity)
-    cleared = (verdict == "failed" and event["kind"] == RUNOUT
-               and terminal_event(op, stuck_event, **identity) == "failed"
-               and stuck_event["kind"] == STUCK)
+    cleared = (verdict == "failed" and (event["kind"] == UNLOAD_INCOMPLETE
+               or event["kind"] == RUNOUT
+               and terminal_event(op, fault_event, **identity) == "failed"
+               and fault_event["kind"] == STUCK))
     if verdict == "failed" and not cleared:
         return "failed"
     if (verdict == "unconfirmed" or type(event_received_at) not in (int, float)

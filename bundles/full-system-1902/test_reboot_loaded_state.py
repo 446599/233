@@ -400,7 +400,7 @@ class RebootLoadedStateTest(unittest.TestCase):
         ace._gate_flip_ts = {}
         ace._host_tag_contested = set()
         ace._spool_miss_forget = lambda idx, i: None
-        ace._clear_sources_on_slot_empty = lambda idx, i: None
+        ace._clear_sources_on_slot_empty = lambda idx, i, **kwargs: None
         ace._empty_slot_releases_spool = lambda idx, i: False
         ace._note_motion_end = lambda idx, res: None
         ace._note_follow_lost = lambda idx, res: None

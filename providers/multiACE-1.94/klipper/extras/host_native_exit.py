@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from math import isfinite
 import logging
 from .cloud_route_owner import Route, RouteOwner
-from .native_eject_contract import Operation, outcome
+from .native_eject_contract import CLEARABLE_EXIT_FAULTS, Operation, outcome
 from .ace_protocol import LaneSample
 
 MOTION = frozenset(('feed_filament','unwind_filament','start_feed_assist',
@@ -52,6 +52,9 @@ class HostJob:
     issued_at: float = 0.
     reason: str = ''
     terminal_state: str = 'complete'
+    check_when_empty: bool = False
+    release_proof: str = ''
+    release_retried: bool = False
 
 
 class HostNativeExit:
@@ -73,7 +76,7 @@ class HostNativeExit:
         if self.timer is not None:
             self.ace.reactor.unregister_timer(self.timer)
             self.timer=None
-        self.owner.close()  # on restart every retained claim is recovery
+        self.owner.close()
 
     def _same(self,p):
         a=self.ace
@@ -164,14 +167,16 @@ class HostNativeExit:
         except Exception as exc:
             self._recover(j,str(exc))
 
-    def _recover(self,j,reason,stop=True):
+    def _recover(self,j,reason,stop=True,check_when_empty=False):
         j.pending=0
         j.state='recovery'
         j.reason=str(reason)[:200]
+        j.check_when_empty = check_when_empty
         if j.claim.state!='recovery':
             j.claim=self.owner.hold_recovery(j.claim)
-        sent=getattr(self.ace,'_lane_report_sent',None)
-        if sent is not None: sent.pop(j.proof.ace,None)
+            sent = getattr(self.ace, '_lane_report_sent', None)
+            if sent is not None:
+                sent.pop(j.proof.ace, None)
         if stop and j.identity and self._same(j.proof):
             # Exact task STOP only. No automatic retries of START or release.
             self.ace.send_request_to(j.proof.ace,{'method':'native_exit_stop',
@@ -186,7 +191,7 @@ class HostNativeExit:
             op=Operation(j.proof.uid,j.identity['epoch'],j.proof.slot,j.identity['seq'],j.issued_at)
             verdict = outcome(op,e['event'],a,b,event_received_at=e['event_at'],now=self.now(),
                               device_uid=j.proof.uid,connection_epoch=j.identity['epoch'],
-                              stuck_event=e.get('stuck_event'))
+                              fault_event=e.get('fault_event'))
             return verdict if verdict == e.get('verdict') else None
         except (KeyError,TypeError,ValueError):
             return None
@@ -199,7 +204,7 @@ class HostNativeExit:
             detail = str(response.get('msg') or 'request refused')[:150]
             if verb == 'prepare' and j.claim.state == 'reserved':
                 # PREPARE has no wire START. A definite refusal leaves any
-                # released strand under its existing durable staged owner.
+                # released strand under its existing staged owner.
                 self.owner.abandon_before_dispatch(j.claim)
                 j.state, j.reason = 'cancelled', 'Native prepare refused: '+detail
             else:
@@ -215,17 +220,26 @@ class HostNativeExit:
                 self._recover(j,'prepare not confirmed'); return
             j.identity={k:d[k] for k in ('token','uid','epoch','index','seq')}
             return
-        if verb=='abort' and state=='aborted' and j.claim.state=='reserved':
-            self.owner.abandon_before_dispatch(j.claim)
-            j.state='cancelled'; return
+        if verb == 'abort' and state == 'aborted':
+            if j.claim.state == 'reserved':
+                self.owner.abandon_before_dispatch(j.claim)
+                j.state = 'failed' if j.reason else 'cancelled'
+            else:
+                self.owner.abandon_refused_start(j.claim)
+                j.state, j.reason = 'failed', 'ACE 未启动退出，可重新试一次。'
+            return
         if verb=='release' and state=='released' and j.claim.state=='verified':
-            if j.terminal_state == 'failed' and not self._exit_route(j.proof):
-                self._recover(j, 'Eject route changed before clearance', stop=False)
-                return
             self.owner.release_verified(j.claim,lambda c:c.state=='verified')
+            sent = getattr(self.ace, '_lane_report_sent', None)
+            if sent is not None:
+                sent.pop(j.proof.ace, None)
             j.state = j.terminal_state
             if j.state == 'failed':
-                j.reason = '退出时触发卡料保护。入口已确认无料且电机停稳，恢复锁已解除。'
+                j.reason = '退出未完成。入口已确认无料且电机停稳，恢复锁已解除。'
+                logging.warning('[multiACE] Native exit fault cleared, inlet empty and stopped uid=%s slot=%d seq=%d',
+                                j.proof.uid, j.proof.slot, j.identity['seq'])
+            elif j.state == 'cancelled':
+                j.reason = '退出已停止。'
             return
         if state=='ready' and j.claim.state=='reserved':
             if not self._exit_route(j.proof):
@@ -234,40 +248,65 @@ class HostNativeExit:
             j.issued_at=self.now()
             j.state='starting'
             self._send(j,'start',dict(j.identity,speed_um_s=j.speed)); return
-        if state=='verified' and j.claim.state=='dispatched':
+        if state == 'not_started' and j.claim.state in ('reserved', 'dispatched'):
+            j.reason = 'ACE 未启动退出，可重新试一次。'
+            self._send(j, 'abort')
+            return
+        if state == 'verified' and j.claim.state in ('dispatched', 'recovery'):
             verdict = self._terminal_verdict(j,d)
-            if verdict not in ('complete', 'cleared') or not isinstance(d.get('proof'),str) or not d['proof']:
+            if (verdict not in ('complete', 'cleared', 'cancelled')
+                    or (j.claim.state == 'recovery' and verdict != 'cleared')
+                    or not isinstance(d.get('proof'), str) or not d['proof']):
                 self._recover(j,'invalid terminal evidence'); return
             evidence = d['evidence']
             if verdict == 'cleared':
                 if not self._exit_route(j.proof):
                     self._recover(j, 'Eject route changed before clearance', stop=False)
                     return
-                logging.warning('[multiACE] Native exit stuck, inlet empty and stopped uid=%s slot=%d seq=%d fault=%s',
-                                j.proof.uid, j.proof.slot, j.identity['seq'], evidence['stuck_event'])
                 j.terminal_state = 'failed'
+            elif verdict == 'cancelled':
+                j.terminal_state = 'cancelled'
             logging.info('[multiACE] Native exit verified uid=%s slot=%d seq=%d event=%s first=%s second=%s',
                          j.proof.uid, j.proof.slot, j.identity['seq'], evidence['event'],
                          evidence['first'], evidence['second'])
             j.claim=self.owner.mark_verified(j.claim)
             j.state='releasing'
-            self._send(j,'release',dict(j.identity,proof=d['proof'])); return
+            j.release_proof = d['proof']
+            self._send(j,'release',dict(j.identity,proof=j.release_proof)); return
         if state in ('preparing','running','stopping','verifying') and not (
                 state=='preparing' and j.claim.state!='reserved'):
-            j.state=state
+            if j.claim.state != 'recovery':
+                j.state=state
             return
         detail = d.get('reason') or (d.get('event') or {}).get('kind')
         reason = 'native exit '+str(state)
         self._recover(j,reason if detail is None else reason+' ('+str(detail)+')',
-                      stop=state not in ('stopped','recovery'))
+                      stop=state not in ('stopped','recovery'),
+                      check_when_empty=state == 'recovery' and (
+                          detail in CLEARABLE_EXIT_FAULTS
+                          or verb == 'release' and j.terminal_state == 'failed'))
 
     def tick(self,eventtime):
         for j in tuple(self.jobs.values()):
-            if j.state in ('complete','failed','cancelled','recovery'): continue
+            if j.state in ('complete','failed','cancelled'): continue
+            if j.state == 'recovery':
+                if not j.check_when_empty or not self._same(j.proof):
+                    continue
+                if not j.pending:
+                    slots = self.ace._info_per_ace.get(j.proof.ace, {}).get('slots') or ()
+                    if (j.proof.slot >= len(slots)
+                            or slots[j.proof.slot].get('status') != 'empty'
+                            or slots[j.proof.slot].get('lane_mode') != 'idle'):
+                        continue
             if not self._same(j.proof):
                 self._recover(j,'connection changed',stop=False)
             elif j.pending and eventtime>=j.deadline:
-                self._recover(j,'native response timeout')
+                if j.state == 'releasing' and not j.release_retried:
+                    # Query the same release receipt. This cannot replay START.
+                    j.release_retried = True
+                    self._send(j, 'release', dict(j.identity, proof=j.release_proof))
+                else:
+                    self._recover(j,'native response timeout')
             elif not j.pending:
                 if j.claim.state=='reserved' and eventtime>=j.prepare_deadline:
                     if j.identity: self._send(j,'abort')

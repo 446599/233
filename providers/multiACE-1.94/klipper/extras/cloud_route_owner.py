@@ -1,16 +1,13 @@
-"""Development-only persistent route ownership.
+"""Session-scoped ownership of confirmed physical routes.
 
 All motion callers must acquire the SAME owner before sending anything.
 A read/check alone is not a lease. The route must come from verified physical
 topology, never HEAD == SLOT. No device I/O or firmware packaging in this file.
 """
 import fcntl
-import json
-import os
-import tempfile
 import threading
 import uuid
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -54,7 +51,7 @@ class RouteBusy(RuntimeError):
 
 
 class RouteOwner:
-    """One durable journal/owner per provider; no silent recovery or TTL."""
+    """Serialize access between providers without restoring old task errors."""
     def __init__(self, path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -64,21 +61,6 @@ class RouteOwner:
         self._lock = open(str(self.path) + ".lock", "a+b")
         try:
             fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            if self.path.exists():
-                rows = json.loads(self.path.read_text())
-                if not isinstance(rows, dict) or rows.get("schema") != 1 or not isinstance(rows.get("claims"), list):
-                    raise ValueError("bad route journal")
-                for row in rows["claims"]:
-                    fields = dict(row["route"])
-                    fields["heads"] = tuple(fields["heads"])
-                    route = Route(**fields)
-                    token = row["token"]
-                    if (not isinstance(token, str) or not token or token in self._claims
-                            or row["state"] not in ("reserved", "dispatched", "verified", "recovery")
-                            or any(route.conflicts(c.route) for c in self._claims.values())):
-                        raise ValueError("invalid persisted claim")
-                    self._claims[token] = Claim(token, route, "recovery")
-                self._persist(self._claims)
         except BaseException:
             self._lock.close()
             raise
@@ -96,31 +78,10 @@ class RouteOwner:
 
     def _require_usable(self):
         if self._broken:
-            raise RuntimeError("route journal unavailable")
-
-    def _persist(self, claims):
-        fd, name = tempfile.mkstemp(prefix=".route-", dir=self.path.parent)
-        try:
-            with os.fdopen(fd, "w") as f:
-                json.dump({"schema": 1, "claims": [asdict(c) for c in claims.values()]}, f)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(name, self.path)
-            dfd = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(dfd)
-            finally:
-                os.close(dfd)
-        except BaseException:
-            self._broken = True
-            raise
-        finally:
-            if os.path.exists(name):
-                os.unlink(name)
+            raise RuntimeError("route owner unavailable")
 
     def _change(self, claims):
         self._require_usable()
-        self._persist(claims)
         self._claims = claims
 
     def reserve(self, route):
@@ -158,10 +119,10 @@ class RouteOwner:
             return updated
 
     def mark_verified(self, claim):
-        """Persist verified completion while keeping the motion reservation."""
+        """Mark verified completion while keeping the motion reservation."""
         with self._mutex:
             current = self._get(claim)
-            if current.state != "dispatched":
+            if current.state not in ("dispatched", "recovery"):
                 raise RouteBusy("no dispatched operation to complete")
             updated = Claim(current.token, current.route, "verified")
             self._change({**self._claims, updated.token: updated})
@@ -179,6 +140,14 @@ class RouteOwner:
             current = self._get(claim)
             if current.state != "reserved":
                 raise RouteBusy("motion may have started")
+            self._change({k: v for k, v in self._claims.items() if k != current.token})
+
+    def abandon_refused_start(self, claim):
+        """The exact worker task confirmed that its START did not move."""
+        with self._mutex:
+            current = self._get(claim)
+            if current.state != "dispatched":
+                raise RouteBusy("no refused start to settle")
             self._change({k: v for k, v in self._claims.items() if k != current.token})
 
     def release_verified(self, claim, verify):

@@ -1552,6 +1552,8 @@ class FilamentFeed:
                     self._set_channel_state(ch, FEED_STA_LOAD_PREPARE, True)
 
                     if self._port[ch].get_filament_detected() == False:
+                        if getattr(self.ace, '_in_internal_load_head', False):
+                            self.ace._material_batch._head_refused_before_motion = True
                         self.channel_error[ch] = FEED_ERR_NO_FILAMENT
                         self.exception_code[ch] = 33
                         raise ValueError('logic error!')

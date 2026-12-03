@@ -1,13 +1,13 @@
 """Private ACE2K writer-queue interface for native exit.
 
-The HOST is responsible for verified physical parking/route, a durable token
-before prepare and a durable dispatch marker before start. This transport
+The host is responsible for verified physical parking and marking the
+live task as dispatched before start. This transport
 worker neither accepts UI requests nor determines physical tip location.
 """
 from dataclasses import asdict, dataclass
 import uuid
 from .ace_protocol import still
-from .native_eject_contract import STUCK, Operation, fresh_sample
+from .native_eject_contract import STUCK, UNLOAD_INCOMPLETE, Operation, fresh_sample
 from .native_unload_wire import NativeUnloadWire
 
 METHODS = ('native_exit_prepare', 'native_exit_status', 'native_exit_start',
@@ -36,6 +36,7 @@ class NativeExitWorker:
         self.pack = pack_block
         self.jobs = {}
         self.retired = set()  # no replay within this connection
+        self.released = {}  # last exact release receipt per lane, in this connection
 
     def _identity(self, job):
         op = job.wire.op
@@ -93,8 +94,6 @@ class NativeExitWorker:
         pair = self.guard._read_lane(job.hold)
         if pair is None:
             return False
-        if job.anchor is not None and (pair[0].encoder, pair[0].motor) != job.anchor:
-            raise RuntimeError('verified parking counters changed')
         first = self.guard._samples.get(lane)
         now = self.link._now()
         if first is not None and fresh_sample(first[0], after=job.hold.after, now=now):
@@ -121,7 +120,7 @@ class NativeExitWorker:
                 proof = dict(event=dict(w.event), event_at=w.event_at, now=now,
                              first=asdict(a), second=asdict(b), verdict=verdict)
                 if verdict == 'cleared':
-                    proof['stuck_event'] = dict(w.stuck_event)
+                    proof['fault_event'] = dict(w.fault_event or w.event)
                 return proof
             if a.stamp == b.stamp:
                 return None
@@ -133,10 +132,14 @@ class NativeExitWorker:
         if not self.guard._same_hold(job.hold):
             return self._result(job,'recovery',reason='connection changed')
         if not job.attempted:
+            pair = self.guard._read_lane(job.hold)
+            if (pair is not None and job.anchor is not None
+                    and job.anchor != (pair[0].encoder, pair[0].motor)):
+                return self._result(job, 'not_started', reason='verified parking counters changed')
             return self._result(job,'ready' if self._preflight(job) else 'preparing')
         if w.state in ('new','refused'):
             return self._result(job,'not_started')
-        if w.event is None:
+        if w.event is None or w.event['kind'] == STUCK:
             feed = self.link._feed
             seqs = feed[1].get('seq', ()) if self.link._fresh(feed) else ()
             if len(seqs) == 4 and seqs[w.op.lane] == w.op.seq:
@@ -147,16 +150,16 @@ class NativeExitWorker:
                 self.guard.cancel(job.hold,lane=w.op.lane,seq=w.op.seq,epoch=w.op.connection_epoch)
             return self._result(job,'recovery' if job.timed_out or w.state=='uncertain' else
                                 'stopping' if w.state=='stopping' else 'running')
-        if w.state == 'running' and (w.event['kind'] == STUCK or w.stuck_event is not None):
-            if self.link._now() - w.event_at >= STUCK_SETTLE_SECONDS:
-                return self._result(job, 'recovery', event=dict(w.stuck_event or w.event))
-        elif w.event['kind'] not in (1, 6):
-            return self._result(job, 'recovery', event=dict(w.stuck_event or w.event))
+        if w.fault_event is None and w.event['kind'] not in (1, 6, UNLOAD_INCOMPLETE):
+            if (w.event['kind'] == STUCK and w.state == 'running'
+                    and self.link._now() - w.event_at < STUCK_SETTLE_SECONDS):
+                return self._result(job, 'verifying', event=dict(w.event))
+            return self._result(job, 'recovery', event=dict(w.event))
         proof = self._postproof(job)
         if proof is None:
-            return self._result(job, 'verifying', event=dict(w.stuck_event or w.event))
-        if proof['verdict'] == 'cancelled':
-            return self._result(job, 'stopped', evidence=proof)
+            if w.event['kind'] == UNLOAD_INCOMPLETE:
+                return self._result(job, 'recovery', event=dict(w.event))
+            return self._result(job, 'verifying', event=dict(w.fault_event or w.event))
         if not job.proof:
             job.proof=uuid.uuid4().hex
         return self._result(job,'verified',proof=job.proof,evidence=proof)
@@ -164,15 +167,15 @@ class NativeExitWorker:
     def _start(self, job, p):
         if job.attempted:
             return self._status(job)  # never replay a possible native start
-        if not self._preflight(job):
-            return self._result(job,'preparing')
+        if self._status(job)['state'] != 'ready':
+            return self._result(job,'not_started')
         speed=p.get('speed_um_s')
         # Validate speed BEFORE setting attempted, using the original driver bounds.
         d=self.link.dictionary
         low=d.constant('ACE2K_LANE_SPEED_MIN_UM_S',9000)
         high=d.constant('ACE2K_LANE_SPEED_MAX_UM_S',70000)
         if type(speed) is not int or not low <= speed <= high or speed <= 0:
-            raise ValueError('native unload speed out of bounds')
+            return self._result(job, 'not_started', reason='native unload speed out of bounds')
         job.attempted=True
         job.deadline=self.link._now()+max(30.,4_000_000./speed+15.)
         try:
@@ -188,12 +191,8 @@ class NativeExitWorker:
         return self._result(job,'not_started' if result=='refused' else 'recovery')
 
     def _abort(self,job):
-        # No native frame was sent, or the MCU explicitly refused it. The
-        # caller must first settle the corresponding durable no-motion record.
-        if job.wire.state == 'refused':
-            # Refused start may have other native activity; leave for recovery.
-            return self._result(job,'recovery',reason='native start refused')
-        if job.wire.state != 'new':
+        # No native frame was sent, or the MCU explicitly refused it.
+        if job.wire.state not in ('new', 'refused'):
             return self._result(job,'recovery',reason='native motion may have started')
         self.guard.release_before_start(job.hold)
         result=self._result(job,'aborted')
@@ -208,6 +207,10 @@ class NativeExitWorker:
                 raise ValueError('bad native exit request')
             if method == 'native_exit_prepare':
                 return self._prepare(p)
+            if method == 'native_exit_release' and type(p.get('index')) is int:
+                receipt = self.released.get(p['index'])
+                if receipt is not None and p == receipt[0]:
+                    return dict(receipt[1])
             job=self._job(p)
             if method == 'native_exit_status':
                 return self._status(job)
@@ -220,7 +223,7 @@ class NativeExitWorker:
             if method == 'native_exit_abort':
                 return self._abort(job)
             if method == 'native_exit_release':
-                # Private coordinator acknowledgement of durable completion,
+                # Private coordinator acknowledgement of a verified outcome,
                 # NOT a public proof supplied by the screen. Recheck native
                 # evidence synchronously before dropping the link hold.
                 if not job.proof or p.get('proof') != job.proof:
@@ -228,6 +231,7 @@ class NativeExitWorker:
                 if not self.guard.finish(job.hold,lambda *e: True):
                     return self._result(job,'recovery',reason='completion no longer confirmed')
                 result=self._result(job,'released')
+                self.released[job.wire.op.lane] = (dict(p), result)
                 self.retired.add(job.token)
                 del self.jobs[job.wire.op.lane]
                 return result

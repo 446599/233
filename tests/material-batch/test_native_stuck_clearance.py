@@ -1,4 +1,4 @@
-"""Exercise the actual writer, host journal, and batch clearance together."""
+"""Exercise the actual writer, host session, and batch clearance together."""
 import importlib
 import struct
 import types
@@ -39,19 +39,27 @@ class NativeStuckClearanceTests(unittest.TestCase):
         device._serials[ACE] = self.link
         device._bg_staged = {2: (ACE, 2), SLOT: (ACE, SLOT)}
         device._bg_staged_uid = {2: UNIT, SLOT: UNIT}
+        device._gate_status_per_ace = {ACE: [1, 1, 1, 1]}
         device._staged_route_identity_valid = lambda head, ace, slot: True
         device._clear_staged_checked = Mock(
             side_effect=lambda head, ace, slot, uid: device._bg_staged.pop(head))
         self.writes = []
+        self.drop_release_reply = False
+        self.before_start = None
         self.before_release = None
         self.lane_seq = 16
 
         def request(idx, payload, callback):
             self.assertEqual(idx, ACE)
             self.writes.append(payload['method'])
+            if payload['method'] == 'native_exit_start' and self.before_start:
+                self.before_start()
             if payload['method'] == 'native_exit_release' and self.before_release:
                 self.before_release()
             reply = self.link._execute(payload)
+            if payload['method'] == 'native_exit_release' and self.drop_release_reply:
+                self.drop_release_reply = False
+                return
             if callback is not None:
                 callback(self=device, response=reply)
 
@@ -74,13 +82,17 @@ class NativeStuckClearanceTests(unittest.TestCase):
         self.assertEqual(self.host.jobs[self.token].identity['seq'], 17)
         self.lane_seq = 17
 
-    def report(self, time, *, present, fg=6):
+    def report(self, time, *, present, fg=6, encoder=88, mode=0):
         self.r.t = time
+        self.a._gate_status_per_ace[ACE][SLOT] = int(present)
+        modes = bytes([0, 0, 0, mode])
+        switches = 7 | int(present) << SLOT
+        self.a._info_per_ace = {ACE: protocol.make_status(switches, {'mode': modes})}
         self.link._dispatch('ace2k_sensors_state',
-                            {'switches': 7 | int(present) << SLOT, 'age_ms': 0})
-        self.link._dispatch('ace2k_feed_state', {'mode': bytes(4), 'seq': bytes([16, 16, 16, self.lane_seq])})
+                            {'switches': switches, 'age_ms': 0})
+        self.link._dispatch('ace2k_feed_state', {'mode': modes, 'seq': bytes([16, 16, 16, self.lane_seq])})
         self.link._dispatch('ace2k_lane_counters',
-                            {'encoder_um': struct.pack('<4i', 55, 66, 77, 88),
+                            {'encoder_um': struct.pack('<4i', 55, 66, 77, encoder),
                              'fg': struct.pack('<4I', 3, 4, 5, fg)})
 
     def event(self, time, kind, *, lane=SLOT, seq=17):
@@ -144,6 +156,110 @@ class NativeStuckClearanceTests(unittest.TestCase):
         self.assert_held()
         self.assertEqual(self.task.state, 'recovery')
 
+    def test_unload_incomplete_recovers_after_removal_in_the_same_session(self):
+        self.event(12.2, 13)
+        self.poll()
+        self.assert_held()
+        self.assertEqual(self.task.state, 'recovery')
+        self.report(18, present=True)
+        self.poll()
+        self.assert_held()
+        self.report(19, present=False, mode=7)
+        self.poll()
+        self.assert_held()
+
+        # A separate RUNOUT notification may be absent. Two fresh ready and
+        # empty reports with the original sequence can still confirm clearance.
+        self.link._native_exit.recovery_mask = (1 << SLOT) | (1 << 2)
+        self.a._lane_report_sent = {ACE: 'old mask'}
+        self.report(20, present=False)
+        self.poll()
+        self.assert_held()
+        self.report(21, present=False)
+        self.poll()
+
+        self.assertEqual(self.host.mask(ACE), 0)
+        self.assertFalse(self.link._native_exit.blocked(SLOT))
+        self.assertTrue(self.link._native_exit.blocked(2))
+        self.assertNotIn(ACE, self.a._lane_report_sent)
+        self.assertEqual(self.task.state, 'failed')
+        self.assertEqual(self.a._bg_staged, {2: (ACE, 2)})
+        self.assertEqual(self.writes.count('native_exit_start'), 1)
+
+    def test_lost_release_ack_is_read_back_without_resending_start(self):
+        self.event(12.2, 6)
+        self.report(13, present=False)
+        self.poll()
+        self.report(14, present=False)
+        self.drop_release_reply = True
+        self.poll()
+        self.assertEqual(self.host.jobs[self.token].state, 'releasing')
+        self.assertFalse(self.link._native_exit.blocked(SLOT))
+        self.report(20, present=False)
+        self.poll()
+        self.assertEqual(self.task.state, 'complete')
+        self.assertEqual(self.host.mask(ACE), 0)
+        self.assertEqual(self.writes.count('native_exit_start'), 1)
+        self.assertEqual(self.writes.count('native_exit_release'), 2)
+
+    def retry_after_stop(self):
+        self.assertTrue(self.host.cancel(self.token))
+        self.event(12.2, 1)
+        for now in (13, 14):
+            self.report(now, present=True)
+            self.poll()
+        self.assertEqual(self.task.state, 'cancelled')
+        proof = native.ReleasedHeadProof(ACE, SLOT, UNIT, 'usb1', self.link, 88, 6, 14)
+        return self.host.begin_released(proof, 60000)
+
+    def test_confirmed_start_refusal_releases_the_lane(self):
+        retry = self.retry_after_stop()
+        self.link._wait.return_value = ({'lane': SLOT, 'accepted': 0}, None)
+        for now in (15, 16):
+            self.report(now, present=True)
+            self.poll()
+        self.assertEqual(self.host.jobs[retry].state, 'failed')
+        self.assertEqual(self.host.mask(ACE), 0)
+        self.assertFalse(self.link._native_exit.blocked(SLOT))
+        self.assertEqual(self.a._bg_staged[SLOT], (ACE, SLOT))
+
+    def test_parking_change_between_prepare_and_start_does_not_lock_the_lane(self):
+        retry = self.retry_after_stop()
+        self.before_start = lambda: self.report(16.1, present=True, encoder=89)
+        for now in (15, 16):
+            self.report(now, present=True)
+            self.poll()
+        self.assertEqual(self.host.jobs[retry].state, 'failed')
+        self.assertEqual(self.host.mask(ACE), 0)
+        self.assertFalse(self.link._native_exit.blocked(SLOT))
+        self.assertEqual(self.a._bg_staged[SLOT], (ACE, SLOT))
+
+    def test_verified_stop_releases_motion_but_keeps_staged_filament(self):
+        self.assertTrue(self.host.cancel(self.token))
+        self.event(12.2, 1)
+        self.report(13, present=True)
+        self.poll()
+        self.assert_held()
+        self.report(14, present=True)
+        self.poll()
+        self.assertEqual(self.host.mask(ACE), 0)
+        self.assertFalse(self.link._native_exit.blocked(SLOT))
+        self.assertEqual(self.task.state, 'cancelled')
+        self.assertEqual(self.a._bg_staged[SLOT], (ACE, SLOT))
+        self.a._clear_staged_checked.assert_not_called()
+
+    def test_restart_ignores_legacy_journal_even_if_unreadable_as_json(self):
+        path = Path(self.tmp.name) / 'native.json'
+        path.write_text('corrupt old journal', encoding='utf-8')
+        with self.assertRaises(BlockingIOError):
+            native.HostNativeExit(self.a, path)
+        self.host.close()
+        restarted = native.HostNativeExit(self.a, path)
+        self.addCleanup(restarted.close)
+        self.assertEqual(restarted.status(), [])
+        self.assertEqual(restarted.mask(ACE), 0)
+        self.assertEqual(self.a._bg_staged[SLOT], (ACE, SLOT))
+
     def test_stuck_without_matching_runout_keeps_the_recovery_hold(self):
         self.event(12.2, 7)
         self.event(12.3, 4, seq=18)
@@ -152,7 +268,7 @@ class NativeStuckClearanceTests(unittest.TestCase):
         self.assert_held()
         self.assertEqual(self.task.state, 'recovery')
 
-    def test_connection_change_during_verification_keeps_the_durable_claim(self):
+    def test_connection_change_during_verification_keeps_the_live_claim(self):
         self.event(12.2, 7)
         self.event(12.3, 4)
         self.report(13, present=False)

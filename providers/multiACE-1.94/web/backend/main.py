@@ -768,6 +768,7 @@ def _parse_state(status: dict) -> dict:
         # "load failed" instead of "loaded" and allow a direct retry.
         load_failed = bool(isinstance(_src_raw, dict)
                            and _src_raw.get("load_failed"))
+        load_pending = bool(isinstance(_src_raw, dict) and _src_raw.get("load_pending"))
         loaded = bool(feed.get("filament_detected"))
         color = None
         material = ""
@@ -836,7 +837,7 @@ def _parse_state(status: dict) -> dict:
             "subtype":            subtype,
             "sku":                sku,
             "brand":              brand,
-            "head_source_known":  (d_explicit is not None) and not is_manual and not is_feeder,
+            "head_source_known":  (d_explicit is not None) and not load_pending and not is_manual and not is_feeder,
             "load_failed":        load_failed and not is_manual and not is_feeder,
             "manual":             is_manual,
             "feeder":             is_feeder,

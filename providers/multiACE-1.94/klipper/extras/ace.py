@@ -262,10 +262,8 @@ STALL_SRC_THRESHOLD = 0.020
 # A refused unwind (slot still winding down) is sent again this many
 # times, RETRACT_RETRY_PAUSE apart; the reply is awaited this long.
 RETRACT_SEND_RETRIES = 3
-# A bulk retract of this length or more is noted while it runs on a unit
-# whose motion ends with the host (ace2k, CFS Nano): a restart in the
-# middle leaves the strand in the path. RETRACT_PENDING_PRE_MM is the short
-# probe retract that came before the bulk piece.
+# A bulk retract of this length or more is noted in the running session on
+# a unit whose motion ends with the host (ACE2K, CFS Nano).
 RETRACT_PENDING_MIN_MM = 200
 RETRACT_PENDING_PRE_MM = 150
 RETRACT_PENDING_MIN_REDO_MM = 50
@@ -702,7 +700,6 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
     VARS_ACE_ACTIVE_DEVICE = 'ace__active_device'
     VARS_ACE_HEAD_SOURCE = 'ace__head_source'
     VARS_ACE_BG_STAGED = 'ace__bg_staged'
-    VARS_ACE_RETRACT_PENDING = 'ace__retract_pending'
     VARS_ACE_HEAD_MANUAL = 'ace__head_manual'
     VARS_ACE_HEAD = 'ace__ace_head'
     VARS_ACE_HEAD_FEEDER = 'ace__head_feeder'
@@ -3418,8 +3415,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
              getattr(self, '_save_spool_db', None)),
             ('overrides', getattr(self, '_slot_overrides', {}),
              getattr(self, '_save_slot_overrides', None)),
-            ('retract_pending', getattr(self, '_retract_pending', {}),
-             getattr(self, '_save_retract_pending', None)),
+            ('retract_pending', getattr(self, '_retract_pending', {}), None),
             ('auto_dry', getattr(self, '_auto_dry_cfg', {}),
              lambda: self.save_variable('ace__auto_dry', self._auto_dry_cfg,
                                         write=True)),
@@ -3475,8 +3471,12 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 oi, sub, payload = parts
                 ukey, ni = remap[oi]
                 if ni is None:
-                    bucket = parked.setdefault(ukey, {}).setdefault(name, {})
-                    bucket[str(sub)] = payload
+                    if name != 'retract_pending':
+                        bucket = parked.setdefault(ukey, {}).setdefault(name, {})
+                        if name == 'head_source' and payload.get('load_failed'):
+                            payload = dict(payload, load_pending=True, route_uid=ukey)
+                            payload.pop('load_failed', None)
+                        bucket[str(sub)] = payload
                     if name == 'bg_staged':
                         self._bg_staged_stop_pending.discard((oi, payload))
                     changed = True
@@ -3515,6 +3515,8 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         bucket = parked.get(ukey) or {}
         left = {}
         for name, store, saver in self._unit_state_stores():
+            if name == 'retract_pending':
+                continue  # Old parked operation notes are not physical routing data.
             entries = bucket.get(name) or {}
             if not isinstance(entries, dict) or not isinstance(store, dict):
                 continue
@@ -3525,6 +3527,8 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 except (TypeError, ValueError):
                     continue
                 nk, nv = self._unit_state_join(name, idx, sub_v, payload)
+                if name == 'head_source' and (nv.get('load_failed') or nv.get('load_pending')):
+                    nv.update(load_pending=True, load_failed=True, route_uid=ukey)
                 taken = store.get(nk)
                 if name == 'head_source':
                     taken = taken or (getattr(self, '_bg_staged', {}) or {}).get(nk)
@@ -5355,7 +5359,6 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         if self._ace_mode in ('multi', 'head'):
             self._restore_head_source()
             self._restore_bg_staged()
-            self._restore_retract_pending()
             self._ensure_extruder_change_handler()
         else:
             logging.info('[multiACE] %s mode - no head_source tracking'
@@ -11692,6 +11695,9 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                     if (_gate_prev == GATE_AVAILABLE
                             and gate_list[i] == GATE_EMPTY):
                         self._clear_sources_on_slot_empty(idx, i)
+                    elif (_gate_prev == GATE_UNKNOWN
+                          and gate_list[i] == GATE_EMPTY):
+                        self._clear_sources_on_slot_empty(idx, i, pending_only=True)
                     if (gate_list[i] == GATE_EMPTY
                             and self._empty_slot_releases_spool(idx, i)):
                         self._spool_release_slot(
@@ -15610,7 +15616,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         except Exception:
             return False
 
-    def _clear_sources_on_slot_empty(self, idx, slot):
+    def _clear_sources_on_slot_empty(self, idx, slot, *, pending_only=False):
         """A slot's input gate went from filament to empty. A head whose
         head_source points at that slot and whose toolhead sensor reads clear
         holds nothing of it any more: the strand left the MMU, so a retract
@@ -15618,7 +15624,9 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         mapping. A genuine spool runout keeps it: the gate empties while the
         rest of the strand is still in the bowden and the head still reads
         filament. A running load, unload, swap or background op owns the
-        mapping and decides itself."""
+        mapping and decides itself. At startup only an unverified source
+        belonging to the reporting unit may clear on the first empty reading.
+        """
         if (self._swap_in_progress
                 or not self._connected_per_ace.get(idx, False)
                 or self._reconnecting_per_ace.get(idx, False)):
@@ -15631,6 +15639,11 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 continue
             if (src.get('ace_index') != idx
                     or int(src.get('slot', -1)) != int(slot)):
+                continue
+            if pending_only and (not src.get('load_pending') or not src.get('route_uid')
+                                 or src['route_uid'] != self._unit_key(idx)):
+                continue
+            if head in getattr(self, '_bg_staged', {}):
                 continue
             if (head in getattr(self, '_loading_heads', ())
                     or self._feed_op_running(head)):
@@ -18608,7 +18621,14 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             for head in range(4):
                 key = str(head)
                 if key in saved and saved[key]:
-                    self._head_source[head] = saved[key]
+                    source = dict(saved[key])
+                    if source.get('load_failed') or source.get('load_pending'):
+                        # Restore unverified routing without restoring the old error.
+                        source.update(load_pending=True, load_failed=True)
+                        keys = self.save_variables.allVariables.get(self.VARS_UNIT_KEYS) or {}
+                        if isinstance(keys, dict) and not source.get('route_uid'):
+                            source['route_uid'] = keys.get(str(source['ace_index']))
+                    self._head_source[head] = source
                     logging.info('[multiACE] Restored head %d -> MMU %d / Slot %d' % (
                         head, saved[key]['ace_index'], saved[key]['slot']))
         self._reconcile_filament_feed_init()
@@ -18640,8 +18660,12 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         # load); an ACE_LOAD_HEAD already set head_source and returns early below.
         ace_index = self._active_device_index
         src = self._head_source.get(head)
-        if src is not None and src.get('load_failed'):
-            src['load_failed'] = False
+        if (src is not None and src.get('load_failed')
+                and (src.get('ace_index'), src.get('slot')) ==
+                    (ace_index, self._ace_slot_for_head(head))
+                and src.get('route_uid') in (None, self._unit_key(ace_index))):
+            src.pop('load_failed', None)
+            src.pop('load_pending', None)
             try:
                 self._save_head_source()
             except Exception as e:
@@ -18683,7 +18707,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             '(_ace_slot_for_head; module=%s channel=%s)' % (
                 head, ace_index, target_slot, module, channel))
 
-    def _save_head_source(self):
+    def _save_head_source(self, pending_head=None):
         """Persist the head -> ACE/slot mapping WITHOUT routing it through the
         G-code parser.
 
@@ -18714,6 +18738,11 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         # the next boot - and that fails the WHOLE variable file, not just this
         # entry. The round-trip also normalises tuples to lists.
         save_data = json.loads(json.dumps(save_data))
+        for head, source in save_data.items():
+            if isinstance(source, dict):
+                failed = source.pop('load_failed', False)
+                if failed or int(head) == pending_head:
+                    source['load_pending'] = True
         self.save_variable(self.VARS_ACE_HEAD_SOURCE, save_data, write=True)
 
     # --- Interrupted bulk retract ------------------------------------
@@ -18739,50 +18768,20 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             self._retract_pending[key] = {
                 'ace': int(idx), 'slot': int(slot), 'len': int(length),
                 'head': None if head is None else int(head)}
-            self._save_retract_pending()
             return key
         except Exception as e:
             logging.info('[multiACE] retract note failed: %s' % e)
             return None
 
     def _retract_pending_clear(self, key):
-        if key and self._retract_pending.pop(key, None) is not None:
-            self._save_retract_pending()
-
-    def _save_retract_pending(self):
-        try:
-            self.save_variable(self.VARS_ACE_RETRACT_PENDING,
-                               json.loads(json.dumps(self._retract_pending)),
-                               write=True)
-        except Exception as e:
-            logging.info('[multiACE] retract note save failed: %s' % e)
-
-    def _restore_retract_pending(self):
-        try:
-            saved = self.save_variables.allVariables.get(
-                self.VARS_ACE_RETRACT_PENDING, None)
-        except Exception:
-            saved = None
-        if not isinstance(saved, dict):
-            return
-        for key, e in saved.items():
-            try:
-                self._retract_pending[str(key)] = {
-                    'ace': int(e['ace']), 'slot': int(e['slot']),
-                    'len': int(e['len']),
-                    'head': None if e.get('head') is None else int(e['head'])}
-            except Exception:
-                continue
-            logging.info('[multiACE] retract of MMU %d / Slot %d (%d mm) was '
-                         'cut off by a restart - finished before head %s '
-                         'loads' % (e['ace'], e['slot'], e['len'],
-                                    e.get('head')))
+        if key:
+            self._retract_pending.pop(key, None)
 
     def _finish_interrupted_retract(self, gcmd, head):
-        """Before a head loads: pull back the rest of a strand whose bulk
-        retract a restart cut off, so the new strand does not run into it.
-        The redo is capped so that even a retract that had almost finished
-        stays within the slot's full unload length."""
+        """Resolve a tracked bulk retract before loading the same head.
+
+        Only notes created in this provider session can reach this code.
+        """
         pend = getattr(self, '_retract_pending', None)
         if not pend:
             return
@@ -21121,14 +21120,10 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         # destroy the very value the final stamp inherits from).
         # ACE heads only: for a feeder/manual head the stamp is an ACE claim
         # that is false by design (head_source is ACE routing).
-        # The SUCCESS path cleans it up again (the feeder branch below
-        # clears it after the load), but the FAILURE path never gets there:
-        # FEED_AUTO raises, the exception handler marks the stamp
-        # load_failed and PERSISTS it - a stale entry that survives every
-        # restart, blocks the feeder toggle and would route a later display
-        # unload to the wrong slot (source ace_index wins).
+        # Persist the provisional route as unverified. A restart can keep the
+        # physical source of a partially loaded strand without reviving an error.
+        previous_source = self._head_source.get(head)
         if self.head_uses_ace(head):
-            previous_source = self._head_source.get(head)
             keys = (self.VARS_ACE_HEAD_SOURCE, self.VARS_ACE_REVISION)
             variables = self.save_variables.allVariables
             previous_vars = {key: variables[key] for key in keys if key in variables}
@@ -21137,6 +21132,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                     ace_index, slot, {
                         'ace_index': ace_index,
                         'slot': slot,
+                        'route_uid': self._unit_key(ace_index),
                         'type': '',
                         # '' = unknown; a literal 000000 would be a DECLARED
                         # black and must not come from a placeholder stamp.
@@ -21144,7 +21140,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                         'brand': '',
                     }))
             try:
-                self._save_head_source()
+                self._save_head_source(pending_head=head)
             except Exception:
                 # No FEED_AUTO has run yet. Restore the old in-memory routing
                 # and the save_variables table, and propagate the real error.
@@ -21193,6 +21189,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         wheel_before = self._read_wheel_counts(module, channel)
 
         self._in_internal_load_head = True
+        self._material_batch._head_refused_before_motion = False
         self._material_batch.pending_load_park = park_reference
         try:
             try:
@@ -21205,7 +21202,10 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 try:
                     src = self._head_source.get(head)
                     if src is not None:
-                        src['load_failed'] = True
+                        if self._material_batch._head_refused_before_motion:
+                            self._head_source[head] = previous_source
+                        else:
+                            src['load_failed'] = True
                         self._save_head_source()
                 except Exception:
                     pass
@@ -21253,7 +21253,11 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             try:
                 src = self._head_source.get(head)
                 if src is not None:
-                    src['load_failed'] = True
+                    if _skip_reason in ('auto_mode', 'inited'):
+                        self._head_source[head] = previous_source
+                        self._material_batch._head_refused_before_motion = True
+                    else:
+                        src['load_failed'] = True
                     self._save_head_source()
             except Exception:
                 pass
@@ -23877,7 +23881,6 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                 self._convert_feeder_to_manual()
             self._restore_head_source()
             self._restore_bg_staged()
-            self._restore_retract_pending()
             try:
                 self._reconcile_unit_state('mode switch')
             except Exception as e:
@@ -24891,7 +24894,11 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             'event_seq': self._event_seq,
             # str keys: 1.4's status encoder rejects non-str dict keys
             # ("Dict key must be str"). The web backend reads both forms.
-            'head_source': {str(k): v for k, v in self._head_source.items()},
+            'head_source': {
+                str(k): ({key: value for key, value in v.items() if key != 'load_failed'}
+                         if v and v.get('load_pending') else v)
+                for k, v in self._head_source.items()
+            },
             'head_manual': {str(h): bool(self.head_manual.get(h, False))
                             for h in range(4)},
             'head_feeder': {str(h): bool(self.head_feeder.get(h, False))

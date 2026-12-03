@@ -366,6 +366,7 @@ class LoadResumeTests(unittest.TestCase):
         o._calibration_route_occupied = lambda: None
         o._wait_bg_op = lambda *a: None
         o._ensure_ace_available = lambda i: True
+        o._unit_key = lambda i: 'uid:unit%d' % i
         o._strict_staged_route = lambda *a: True
         o._staged_route_identity_valid = lambda *a: True
         o._bg_staged_identity = {}
@@ -394,7 +395,7 @@ class LoadResumeTests(unittest.TestCase):
         o.save_variables = types.SimpleNamespace(allVariables={})
         o._inherit_prev_capture = lambda h, a, s, d: d
         o._overlay_override = lambda a, s, d: d
-        o._save_head_source = lambda: None
+        o._save_head_source = lambda pending_head=None: None
         o._save_bg_staged = lambda: None
         o._read_wheel_counts = lambda *a: None
         o._audit_state = lambda *a: None
@@ -443,6 +444,8 @@ class LoadResumeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             o._cmd_ACE_LOAD_HEAD_body(Cmd(HEAD=0, ACE=0, SLOT=0))
         self.assertEqual(o._bg_staged, {0: (0, 0)})
+        self.assertIsNone(o._head_source[0])
+        self.assertTrue(o._material_batch._head_refused_before_motion)
 
     def test_confirmed_resume_clears_staged(self):
         o = self.make('success')

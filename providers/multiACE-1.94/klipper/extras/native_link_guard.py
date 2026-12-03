@@ -1,6 +1,6 @@
 """Driver-side reservation of one ACE2K lane.
 
-Not a public motion API. A host route coordinator must retain a durable claim
+Not a public motion API. A host route coordinator must retain a live claim
 on the actual tube/heads before calling reserve, and keep it through verified
 completion. All native wire access is serialized on the existing link._io.
 """
@@ -38,7 +38,7 @@ class NativeExitLinkGuard:
         self._invalid = False
 
     def invalidate(self):
-        # Called on close/reset. A host's durable route claim is NOT released.
+        # Called on close/reset. A host's current route claim is not released.
         with self.link._io:
             self._invalid = True
 
@@ -210,7 +210,7 @@ class NativeExitLinkGuard:
     def start(self, hold, speed_um_s):
         """Start once only after the selected lane is still following mask ACK.
 
-        The host must mark its durable transaction dispatched BEFORE calling
+        The host must mark its live transaction dispatched BEFORE calling
         this method. Failed/uncertain starts retain the host's ownership.
         """
         from .ace_protocol import still
@@ -286,10 +286,10 @@ class NativeExitLinkGuard:
             return True
 
     def finish(self, hold, commit_release):
-        """Release only after verified exit or stuck clearance and standstill.
+        """Release only after a verified exit, clearance or stopped task.
 
         commit_release(op, event, a, b, event_at, now) MUST synchronously
-        remove the exact durable host claim using this evidence. It must
+        remove the exact host claim using this evidence. It must
         return True on success, not just on acceptance. The caller must
         arrange the shared host lock order; this hook alone cannot own
         physical tubes or protect another transport.
@@ -307,7 +307,7 @@ class NativeExitLinkGuard:
                 return False
             verdict = wire.verdict(first[0], second[0], now=now,
                                   device_uid=wire.op.device_uid, connection_epoch=self.epoch)
-            if verdict not in ('complete', 'cleared'):
+            if verdict not in ('complete', 'cleared', 'cancelled'):
                 return False
             if verdict == 'cleared':
                 # A sensor edge can precede the next independent status report.
@@ -323,6 +323,7 @@ class NativeExitLinkGuard:
                 return False
             del owners[wire.op.lane]
             self._remove(group)
+            self.recovery_mask &= ~(1 << group)
             return True
 
     def _remove(self, group):
@@ -332,7 +333,7 @@ class NativeExitLinkGuard:
 
     def release_before_start(self, hold):
         with self.link._io:
-            if not self._current(hold) or hold.wire.state != 'new':
+            if not self._same_hold(hold) or hold.wire.state not in ('new', 'refused'):
                 raise RuntimeError('native motion may have started')
             group = hold.wire.op.lane
             self._remove(group)

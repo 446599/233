@@ -8,8 +8,9 @@ from math import isfinite
 import logging
 import struct
 
-from .native_eject_contract import (RUNOUT, STUCK, fresh_sample, native_start_fields,
-                                   outcome, start_gate, terminal_event)
+from .native_eject_contract import (RUNOUT, STUCK, fresh_sample,
+                                   native_start_fields, outcome, start_gate,
+                                   terminal_event)
 
 
 def start_once(link, fields, pack_block, timeout=0.5):
@@ -55,7 +56,7 @@ class NativeUnloadWire:
         self.state = 'new'
         self.event = None
         self.event_at = None
-        self.stuck_event = None
+        self.fault_event = None
         self.start_at = None
         self.last_queried = False
         self.stop_sent = False
@@ -162,7 +163,7 @@ class NativeUnloadWire:
             return 'started'
 
     def note_event(self, event, *, received_at, device_uid, connection_epoch, live=False):
-        """Keep the first final event and a live runout that settles its stuck fault."""
+        """Keep the first final event and a matching runout that settles it."""
         with self.link._io:
             if (not self._same_link() or self.state not in ('starting', 'running', 'uncertain', 'stopping')
                     or type(received_at) not in (int, float)
@@ -175,30 +176,38 @@ class NativeUnloadWire:
                 return False
             if self.event is not None:
                 if not (live and self.state in ('starting', 'running')
-                        and self.event['kind'] == STUCK and event['kind'] == RUNOUT
+                        and self.event['kind'] == STUCK
+                        and event['kind'] == RUNOUT
                         and received_at >= self.event_at):
                     return False
-                self.stuck_event = self.event
+                self.fault_event = self.event
             self.event, self.event_at = dict(event), received_at
+            if event['kind'] == STUCK:
+                self.last_queried = False  # allow one readback after the inlet falls
             return True
 
     def query_last(self, sample, *, device_uid, connection_epoch):
         """Recover a lost event once, only while the original task is owned."""
         with self.link._io:
             self._require_link()
-            if self.state not in ('running', 'uncertain', 'stopping') or self.event is not None or self.last_queried:
+            if self.state not in ('running', 'uncertain', 'stopping') or self.last_queried:
                 return False
             if device_uid != self.op.device_uid or connection_epoch != self.op.connection_epoch:
                 return False
             if (self.start_at is None or not fresh_sample(sample, after=self.start_at, now=self.link._now())
                     or sample.state not in ('ready', 'feed_error')):
                 return False
+            settling_fault = self.event is not None
+            if settling_fault and (self.event['kind'] != STUCK
+                    or sample.state != 'ready' or sample.present is not False
+                    or not fresh_sample(sample, after=self.event_at, now=self.link._now())):
+                return False
             self.last_queried = True
             reply = self.link._call('ace2k_feed_last_query', 'ace2k_feed_last', lane=self.op.lane)
             # The reply can block. Post-event telemetry must be newer than the
             # actual response, not the earlier time when the query began.
             return self.note_event(reply, received_at=self.link._now(), device_uid=device_uid,
-                                   connection_epoch=connection_epoch)
+                                   connection_epoch=connection_epoch, live=settling_fault)
 
     def cancel(self, *, lane, seq, connection_epoch):
         """A stale screen action may never stop a newer lane operation."""
@@ -214,8 +223,8 @@ class NativeUnloadWire:
     def verdict(self, a, b, *, now, device_uid, connection_epoch):
         with self.link._io:
             if (not self._same_link() or self.event is None
-                    or (self.stuck_event is not None and self.state != 'running')):
+                    or (self.fault_event is not None and self.state != 'running')):
                 return 'unconfirmed'
             return outcome(self.op, self.event, a, b, event_received_at=self.event_at,
                            now=now, device_uid=device_uid, connection_epoch=connection_epoch,
-                           stuck_event=self.stuck_event)
+                           fault_event=self.fault_event)

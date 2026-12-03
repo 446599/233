@@ -261,6 +261,78 @@ class RecoveryAdmissionTests(unittest.TestCase):
         self.runtime._park_store().forget("uid:unit0", 0)
         self.assertFalse(self.preview("unload", [self.row(0, 0)])["ticket"])
 
+    def test_boot_restores_the_route_without_requiring_a_previous_batch_task(self):
+        device = self.device
+        device.VARS_ACE_HEAD_SOURCE = 'ace__head_source'
+        device.VARS_UNIT_KEYS = 'ace__unit_keys'
+        device.save_variables = types.SimpleNamespace(allVariables={
+            device.VARS_ACE_HEAD_SOURCE: {
+                '0': dict(ace_index=0, slot=0, load_failed=True),
+                '1': dict(ace_index=1, slot=1),
+            },
+            device.VARS_UNIT_KEYS: {'0': 'uid:unit0'},
+        })
+        device._reconcile_filament_feed_init = Mock()
+        ace.MultiAce._restore_head_source(device)
+        self.assertTrue(device._head_source[0]['load_pending'])
+        self.assertEqual(device._head_source[1], dict(ace_index=1, slot=1))
+        self.assertTrue(self.preview('load', [self.row(0, 0)])['ticket'])
+        self.assertFalse(self.preview('load', [self.row(1, 0)])['ticket'])
+        device._unit_key = lambda unit: 'uid:replacement'
+        self.assertFalse(self.preview('load', [dict(ace=0, slot=0, serial='uid:replacement')])['ticket'])
+
+        device.save_variable = Mock()
+        ace.MultiAce._save_head_source(device, pending_head=1)
+        saved = device.save_variable.call_args.args[1]
+        self.assertNotIn('load_failed', saved['0'])
+        self.assertTrue(saved['0']['load_pending'])
+        self.assertTrue(saved['1']['load_pending'])
+        self.assertNotIn('load_pending', device._head_source[1])
+
+    def test_first_empty_status_only_clears_a_matching_unverified_source(self):
+        device = self.device
+        device._swap_in_progress = False
+        device._reconnecting_per_ace = {}
+        device._loading_heads = set()
+        device._feed_op_running = lambda head: False
+        device._head_filament_present = lambda sensor, head: self.sensors[head]
+        device.printer.lookup_object = lambda name, default=None: (
+            None if name == 'ace_bg_swap' else object())
+        self.sensors[0] = self.sensors[1] = False
+        source = dict(ace_index=0, slot=0, load_pending=True, route_uid='uid:unit0')
+        device._head_source[0] = source
+        device._head_source[1] = dict(ace_index=0, slot=0)
+        device._save_head_source = Mock()
+        device._t = lambda key, **values: key
+        device._disp = lambda number: number + 1
+        device.log_always = Mock()
+        device._bg_staged[0] = (0, 0)
+        ace.MultiAce._clear_sources_on_slot_empty(device, 0, 0, pending_only=True)
+        self.assertEqual(device._head_source[0], source)
+        device._bg_staged.clear()
+
+        ace.MultiAce._clear_sources_on_slot_empty(device, 0, 0, pending_only=True)
+        self.assertIsNone(device._head_source[0])
+        self.assertEqual(device._head_source[1], dict(ace_index=0, slot=0))
+        device._save_head_source.assert_called_once()
+
+    def test_reconnecting_ace_ignores_parked_retract_and_restores_source(self):
+        device = self.device
+        parked = {'uid:unit0': {
+            'retract_pending': {'0': {'len': 900, 'head': 0}},
+            'head_source': {'0': {'slot': 0, 'load_failed': True}},
+        }}
+        pending = {}
+        device._unit_state_stores = lambda: [
+            ('retract_pending', pending, None), ('head_source', device._head_source, None)]
+        device._unit_state_join = ace.MultiAce._unit_state_join
+
+        ace.MultiAce._unit_state_unpark(device, 'uid:unit0', 0, parked)
+        self.assertEqual(pending, {})
+        self.assertEqual(parked, {})
+        self.assertTrue(device._head_source[0]['load_pending'])
+        self.assertEqual(device._head_source[0]['route_uid'], 'uid:unit0')
+
     def test_staged_reference_survives_failed_retry(self):
         self.device._gate_status_per_ace = {0: [1] * 4}
         selection = self.runtime.head_attempt(0, 0)

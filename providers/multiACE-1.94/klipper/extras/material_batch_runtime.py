@@ -328,10 +328,18 @@ class MaterialBatchRuntime:
             return None
 
     def _head_recovery_for(self, ace, slot, uid):
-        return any(t.state == 'recovery' and not t.token
+        if any(t.state == 'recovery' and not t.token
                    and t.selection.route in ('head_load', 'head_unload', 'head_eject')
                    and (t.selection.ace, t.selection.slot, t.selection.uid) == (ace, slot, uid)
-                   for t in self.tasks.values())
+                   for t in self.tasks.values()):
+            return True
+        # A reboot discarded the error and batch task. The original physical
+        # route can still be retried once its device identity is verified.
+        source = self.ace._head_source.get(slot)
+        return (bool(source) and source.get('load_pending') is True
+                and isinstance(uid, str) and uid.startswith('uid:')
+                and (source.get('ace_index'), source.get('slot'), source.get('route_uid')) ==
+                    (ace, slot, uid))
 
     def clear_head_recovery(self, head, ace, slot, uid):
         # Only explicit verified head work or an independently confirmed
@@ -1078,12 +1086,16 @@ class MaterialBatchRuntime:
                     t.state='queued'
                 else:
                     t.state='rejected';t.detail='Lane telemetry timed out'
-            if t.state in ('native','stopping') and t.token:
+            if t.state in ('native','stopping','recovery') and t.token:
                 job=self.native.jobs.get(t.token)
+                if t.state == 'recovery' and (job is None or job.state not in TERMINAL):
+                    continue
                 if job is None:
                     t.state='recovery';t.detail='Native task missing'
                 elif job.state in ('complete','failed','cancelled','recovery'):
-                    if job.state in ('complete', 'failed') and t.selection.route in ('head_eject','released_eject'):
+                    exited = (job.state == 'complete' or job.state == 'failed'
+                              and getattr(job, 'terminal_state', None) == 'failed')
+                    if exited and t.selection.route in ('head_eject','released_eject'):
                         s = t.selection
                         try:
                             if (not self._same(s) or self.ace._head_sensor_present(s.slot) is not False
@@ -1095,6 +1107,7 @@ class MaterialBatchRuntime:
                         except Exception as exc:
                             t.state = 'recovery'
                             t.detail = str(exc)[:200]
+                            t.token = None  # the native task has already released its hold
                             continue
                     t.state=job.state;t.detail=job.reason
         if not idle:
