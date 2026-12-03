@@ -57,6 +57,8 @@ PROFILES = {
              'Keep interrupted filament routes, recover stopped exits and shorten background changes.'),
     '1941': ('2.1.2-233-1902.41', '1.94-233.20261203-paxx.41',
              'Drain queued tool motion at pickup, preserve pending routes and avoid repeated priming and wipes.'),
+    '1942': ('2.1.2-233-1902.42', '1.94-233.20261203-paxx.42',
+             'Use the configured return length for a confirmed nozzle unload when automatic measurement is off.'),
 }
 
 REPO = Path(__file__).resolve().parents[2]
@@ -116,7 +118,7 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
         screen_commit = RELEASE_SCREEN_COMMIT
         screen_version = RELEASE_SCREEN_VERSION
         provider_stager = stage_public_provider
-    elif profile in ('1940', '1941'):
+    elif profile in ('1940', '1941', '1942'):
         screen_commit = '9dedf1b01a9d6fcc434b753b4c89b0d7e8e42ade'
         screen_version = '1.2.0-233.20261203.1940'
         provider_stager = stage_public_provider
@@ -129,7 +131,7 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
     hook = root / ACTIVATION_HOOK
     hook.write_text(support_provider_194(hook.read_text()))
     report['runtime_file_sha256'][ACTIVATION_HOOK] = sha(hook)
-    if profile in ('1937', '1938', '1939', '1940', '1941'):
+    if profile in ('1937', '1938', '1939', '1940', '1941', '1942'):
         extra_runtime = []
         ds_src = REPO / 'overlays/233-native-ui/root' / DEVICE_SERVICE_REL
         ds_dst = root / DEVICE_SERVICE_REL
@@ -162,7 +164,7 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
                  'web/backend/ace2k_flasher.py', 'web/backend/settings_catalog.py',
                  'web/backend/preflight_core.py', 'web/backend/orca_plugin/multiace_orca.py'):
         report['route_file_sha256'][path] = sha(SOURCE / path)
-    if profile in ('1940', '1941'):
+    if profile in ('1940', '1941', '1942'):
         for path in ('klipper/extras/ace_bg_swap.py', 'klipper/extras/ace_swap.py',
                      'tools/post_process_virtual_toolheads.py'):
             report['route_file_sha256'][path] = sha(SOURCE / path)

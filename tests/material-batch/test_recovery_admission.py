@@ -1,3 +1,4 @@
+from dataclasses import replace
 import importlib
 import importlib.util
 import sys
@@ -159,11 +160,62 @@ class RecoveryAdmissionTests(unittest.TestCase):
         self.device._save_bg_staged_checked = Mock()
         self.n.begin_released = self.n.begin_parked
 
+    def test_fixed_length_unload_with_no_park_record_reaches_normal_feed(self):
+        self.missing_loaded_route()
+        a, rt = self.device, self.runtime
+        a._active_device_index = 1
+        a._ace_section_retract_length_slot = {}
+        a._ace_section_retract_length = {0: 1350, 1: 1630}
+        a.retract_length = 1950
+        a.get_retract_length = lambda unit, slot: ace.MultiAce.get_retract_length(a, unit, slot)
+        rt._park_length = Mock(side_effect=AssertionError('manual unload consulted calibration'))
+        rt._loaded_park[3] = replace(rt.head_attempt(1, 3), route='encoder_unload',
+                                     anchor=(0, 0), flow_start_encoder=1_300_000)
+        for override, expected in ((0, 1630), (880, 880)):
+            plan, distance = rt.head_park_plan(3, 1, 3, override)
+            self.assertEqual(plan.route, 'head_unload')
+            a._retract_length_override = distance or None
+            self.assertEqual(ace.MultiAce._resolve_retract_length(a, 3), expected)
+        a._ace_section_retract_length_slot[1, 3] = 1510
+        def unload(line):
+            self.assertEqual(line, 'ACE_UNLOAD_HEAD HEAD=3 ACE=1 SLOT=3')
+            plan, override = rt.head_park_plan(3, 1, 3, 0)
+            a._retract_length_override = override or None
+            self.assertEqual(ace.MultiAce._resolve_retract_length(a, 3), 1510)
+            self.sensors[3] = False
+            a._last_unload_ok = True
+            a._head_source[3] = None
+        a.gcode.run_script_from_command.side_effect = unload
+        batch = self.start(self.preview('unload', [self.row(1, 3)]))
+        rt.tick(10)
+        self.reactor.callbacks.pop(0)(10)
+        self.assertEqual(rt.tasks[batch['tasks'][0]].state, 'complete')
+        self.assertEqual(self.started, [])
+        rt._park_length.assert_not_called()
+
+    def test_fixed_length_keeps_auto_and_physical_source_checks_separate(self):
+        self.missing_loaded_route()
+        a, rt = self.device, self.runtime
+        a.auto_bowden_length = True
+        self.assertFalse(self.preview('unload', [self.row(1, 3)])['ticket'])
+        a.auto_bowden_length = False
+        a._head_source[3]['route_uid'] = 'uid:replacement'
+        result = self.preview('unload', [self.row(1, 3)])
+        self.assertFalse(result['ticket'])
+        self.assertIn('recorded head source', result['slots'][0]['detail'])
+        a._head_source[3]['route_uid'] = a._unit_key(1)
+        self.sensors[3] = False
+        self.assertFalse(self.preview('unload', [self.row(1, 3)])['ticket'])
+        a._head_source[3] = None
+        self.assertIsNone(rt.capture_load_park(3, 1, 3, None))
+        self.assertFalse(self.sent)
+        a.gcode.run_script_from_command.assert_not_called()
+
     def test_explicit_eject_releases_known_head_then_requires_native_completion(self):
         self.missing_loaded_route()
         self.device._head_source[2] = {"ace_index": 1, "slot": 2}
         self.sensors[2] = True
-        self.assertFalse(self.preview("unload", [self.row(1, 3)])["ticket"])
+        self.assertTrue(self.preview("unload", [self.row(1, 3)])["ticket"])
         preview = self.preview("eject", [self.row(1, 3)])
         self.assertFalse(preview["needs_parking_confirmation"])
         batch = self.start(preview, False)
@@ -506,7 +558,7 @@ class RecoveryAdmissionTests(unittest.TestCase):
         plan, length = self.runtime.head_park_plan(1, 2, 1, 0)
 
         self.assertTrue(preview_result["ticket"])
-        self.assertEqual((plan.ace, plan.slot, length), (2, 1, 1234))
+        self.assertEqual((plan.ace, plan.slot, length), (2, 1, 0))
 
     def test_matching_head_source_and_staged_allow_same_route_unload(self):
         self.device._head_source[0] = {"ace_index": 0, "slot": 0}
@@ -520,8 +572,6 @@ class RecoveryAdmissionTests(unittest.TestCase):
         self.assertEqual((plan.ace, plan.slot, length), (0, 0, 1234))
 
     def test_failed_source_ignores_old_loaded_park_anchor(self):
-        from dataclasses import replace
-
         self.device._gate_status_per_ace = {0: [1] * 4}
         self.make_recovery()
         self.sensors[0] = True

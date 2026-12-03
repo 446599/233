@@ -2,8 +2,8 @@ name: Build U1 release firmware
 run-name: Build U1 firmware from ${{ github.ref_name }}
 on:
   push:
-    branches: [build/u1-1938-public-release, build/u1-1939-prerelease, build/u1-1940-recovery-swap, build/u1-1941-swap-handoff]
-    tags: ['v2.1.2-233-1902.40', 'v2.1.2-233-1902.41']
+    branches: [build/u1-1938-public-release, build/u1-1939-prerelease, build/u1-1940-recovery-swap, build/u1-1941-swap-handoff, build/u1-1942-configured-unload]
+    tags: ['v2.1.2-233-1902.40', 'v2.1.2-233-1902.41', 'v2.1.2-233-1902.42']
   workflow_dispatch:
     inputs:
       source_ref:
@@ -36,6 +36,7 @@ jobs:
             build/u1-1939-prerelease|v2.1.2-233-1902.39) profile=1939 ;;
             build/u1-1940-recovery-swap|v2.1.2-233-1902.40) profile=1940 ;;
             build/u1-1941-swap-handoff|v2.1.2-233-1902.41) profile=1941 ;;
+            build/u1-1942-configured-unload|v2.1.2-233-1902.42) profile=1942 ;;
             *) echo "Unsupported U1 ref: $ref" >&2; exit 1 ;;
           esac
           echo "profile=$profile" >> "$GITHUB_OUTPUT"
@@ -44,7 +45,7 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo 'screen_commit=9dedf1b01a9d6fcc434b753b4c89b0d7e8e42ade' >> "$GITHUB_OUTPUT"
       - id: screen
-        if: contains(fromJSON('["1940","1941"]'), steps.source.outputs.profile)
+        if: contains(fromJSON('["1940","1941","1942"]'), steps.source.outputs.profile)
         env:
           GH_TOKEN: ${{ github.token }}
           PIN: ${{ steps.source.outputs.screen_commit }}
@@ -55,7 +56,7 @@ jobs:
           echo "id=$id" >> "$GITHUB_OUTPUT"
   rebuild-screen:
     needs: select
-    if: contains(fromJSON('["1940","1941"]'), needs.select.outputs.profile) && needs.select.outputs.screen_id == ''
+    if: contains(fromJSON('["1940","1941","1942"]'), needs.select.outputs.profile) && needs.select.outputs.screen_id == ''
     uses: ./.github/workflows/u1_1940_screen.yml
     with:
       source_commit: ${{ needs.select.outputs.screen_commit }}

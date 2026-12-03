@@ -215,7 +215,14 @@ class MaterialBatchRuntime:
         uid=a._unit_key(ace)
         port,link=self._identity(ace,slot,uid)
         selection=Selection(ace,slot,uid,port,link,'head_unload')
-        if (source and not source.get('load_failed')
+        if source and source.get('route_uid') and source['route_uid'] != uid:
+            raise ValueError('Selected ACE no longer matches the recorded head source')
+        if (not a.auto_bowden_length and not eject and staged is None and source
+                and not (source.get('load_failed') or source.get('load_pending'))):
+            # Zero delegates to the feed module's slot / unit / global settings.
+            # Keep the selection for the ordinary post-unload sensor checks.
+            return selection, override
+        if (a.auto_bowden_length and source and not source.get('load_failed')
                 and (swapping or self._print_idle()) and not override):
             captured=self._loaded_park.get(head)
             if (captured is not None and (captured.ace,captured.slot)==(ace,slot)
@@ -262,14 +269,12 @@ class MaterialBatchRuntime:
         """Sample at the existing load boundary, before any material moves."""
         self._loaded_park.pop(head, None)
         a = self.ace
-        auto = self.auto_swap_route(ace, head, slot)
+        if not self.auto_swap_route(ace, head, slot):
+            return None
         if staged:
             return self.take_staged_park(head, ace, slot)
         self._staged_park.pop(head, None)
-        if ((not auto and (background or not self._print_idle() or a._swap_in_progress))
-                or head != slot or not a.head_uses_ace(head)
-                or getattr(a._protocols.get(ace), 'NAME', '') != 'ace2k'
-                or a._head_sensor_present(head) is not False or a._head_source.get(head)
+        if (a._head_sensor_present(head) is not False or a._head_source.get(head)
                 or self.native.mask(ace) & (1 << slot)
                 or (not background and slot in a._bg_lanes_on(ace))):
             return None
@@ -1003,8 +1008,8 @@ class MaterialBatchRuntime:
                     command='ACE_LOAD_HEAD' if s.route=='head_load' else 'ACE_UNLOAD_HEAD'
                     line='%s HEAD=%d ACE=%d SLOT=%d'%(command,s.slot,s.ace,s.slot)
                     if s.route=='head_unload':
-                        plan,length=self.head_park_plan(s.slot,s.ace,s.slot,0)
-                        if plan.route=='head_unload':
+                        plan,length=self.head_park_plan(s.slot,s.ace,s.slot,0,eject=t.action=='eject')
+                        if plan.route=='head_unload' and length:
                             line+=' RETRACT_LENGTH=%d'%length
                     moved=True
                     self._head_refused_before_motion=False
