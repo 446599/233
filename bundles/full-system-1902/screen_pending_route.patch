@@ -1,0 +1,92 @@
+--- a/include/multiace_status.h
++++ b/include/multiace_status.h
+@@ -61,6 +61,8 @@
+     std::string brand;
+     std::string subtype;
+     bool load_failed = false;
++    bool load_pending = false;
++    bool route_unconfirmed() const { return load_pending || load_failed; }
+ };
+ 
+ /// One bay of one unit (`aces[k].slots[n]`).
+--- a/src/printer/multiace_status.cpp
++++ b/src/printer/multiace_status.cpp
+@@ -108,6 +108,7 @@
+     out.brand = str_or_empty(src, "brand");
+     out.subtype = str_or_empty(src, "subtype");
+     out.load_failed = bool_of(field(src, "load_failed")).value_or(false);
++    out.load_pending = bool_of(field(src, "load_pending")).value_or(false);
+     return out;
+ }
+ 
+--- a/src/printer/ams_backend_multiace.cpp
++++ b/src/printer/ams_backend_multiace.cpp
+@@ -126,7 +126,7 @@
+         return std::nullopt;
+     }
+     const auto& src = head_source_[static_cast<size_t>(head)];
+-    if (!src || src->load_failed || src->ace < 0 || src->slot < 0) {
++    if (!src || src->route_unconfirmed() || src->ace < 0 || src->slot < 0) {
+         return std::nullopt;
+     }
+     // A route naming a unit the engine is not reporting describes a bay this
+@@ -712,7 +712,7 @@
+     const auto index = static_cast<size_t>(head);
+     const auto& physical = head_physical_source_[index];
+     const auto& recorded = head_source_[index];
+-    if (head_presence_[index] != true || !physical || !recorded || recorded->load_failed ||
++    if (head_presence_[index] != true || !physical || !recorded || recorded->route_unconfirmed() ||
+         physical->ace != recorded->ace || physical->slot != recorded->slot ||
+         physical->ace < 0 || physical->slot < 0 || physical->slot >= multiace::kBaysPerUnit ||
+         unit_position_locked(physical->ace) < 0) {
+@@ -764,7 +764,7 @@
+     std::optional<std::pair<int, int>> bay;
+     std::optional<std::pair<int, int>> recorded;
+     bool head_has_source = false;
+-    bool head_load_failed = false;
++    bool route_unconfirmed = false;
+     std::optional<bool> physical_presence;
+     bool bay_empty = false;
+     multiace::Mode mode = multiace::Mode::UNKNOWN;
+@@ -786,7 +786,7 @@
+             ace_head = ace_fed_locked(head);
+             const auto& src = head_source_[static_cast<size_t>(head)];
+             head_has_source = src.has_value();
+-            head_load_failed = src && src->load_failed;
++            route_unconfirmed = src && src->route_unconfirmed();
+             physical_presence = head_presence_[static_cast<size_t>(head)];
+             if (src && src->ace >= 0 && src->slot >= 0) {
+                 recorded = std::make_pair(src->ace, src->slot);
+@@ -870,16 +870,16 @@
+     }
+     // A failed source is evidence of the lane, not of a loaded nozzle.
+     // Retrying that same lane cannot drive a second strand into its shared path.
+-    const bool retry_failed_bay =
+-        head_load_failed && physical_presence == false && recorded == bay;
+-    if (head_load_failed && physical_presence != true && !retry_failed_bay) {
++    const bool retry_original_bay =
++        route_unconfirmed && physical_presence == false && recorded == bay;
++    if (route_unconfirmed && !retry_original_bay) {
+         return AmsError(AmsResult::WRONG_STATE, "failed ACE route requires confirmation",
+                         physical_presence == false
+                             ? "上次进料未完成，请从原槽重试；换槽前先确认原料路。"
+                             : "喷头状态待确认，请先检查喷头是否有料。",
+                         "", slot_index);
+     }
+-    if (!head_loaded && (!head_has_source || retry_failed_bay)) {
++    if (!head_loaded && (!head_has_source || retry_original_bay)) {
+         AmsError err = dispatch_feed(multiace::load_gcode(head, bay), kEventLoadComplete, head);
+         if (err.success()) {
+             cancel_pending_load("a new load");
+--- a/tests/unit/test_ams_backend_multiace.cpp
++++ b/tests/unit/test_ams_backend_multiace.cpp
+@@ -568,7 +568,8 @@
+     CapturingMultiAce b;
+     auto frame = ace_frame("head_mode_4ace.json");
+     frame["ace"]["mode"] = "multi";
+-    frame["ace"]["head_source"]["1"] = {{"ace_index", 1}, {"slot", 1}, {"load_failed", true}};
++    const auto flag = GENERATE(std::string("load_failed"), std::string("load_pending"));
++    frame["ace"]["head_source"]["1"] = {{"ace_index", 1}, {"slot", 1}, {flag, true}};
+     frame["ace"]["head_presence"]["1"] = false;
+     int bay = multiace::bay_global(1, 1);
+     bool allowed = true;
