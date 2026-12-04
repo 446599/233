@@ -1,16 +1,19 @@
 name: Build 233 Screen with pending filament routes
 on:
   push:
-    branches: [build/u1-1940-screen]
+    branches: [build/u1-1940-screen, build/u1-1943-screen]
   workflow_dispatch:
   workflow_call:
     inputs:
       source_commit:
         required: true
         type: string
+      profile:
+        type: string
+        default: '1940'
 env:
-  U1_PROFILE: '1940'
-  SCREEN_VERSION: '1.2.0-233.20261203.1940'
+  U1_PROFILE: ${{ github.ref_name == 'build/u1-1943-screen' && '1943' || inputs.profile || '1940' }}
+  SCREEN_VERSION: ${{ (github.ref_name == 'build/u1-1943-screen' || inputs.profile == '1943') && '1.2.0-233.20261204.1943' || '1.2.0-233.20261203.1940' }}
 permissions:
   contents: read
 jobs:
@@ -74,6 +77,9 @@ jobs:
           patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_dryer_cooldown.patch
           patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_reboot_loaded_head.patch
           patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_pending_route.patch
+          if [[ "$U1_PROFILE" == 1943 ]]; then
+            patch -d "$screen" --batch --fuzz=0 -p1 < bundles/full-system-1902/screen_stock_restore.patch
+          fi
           SCREEN_TREE="$screen" python3 -m unittest discover -s bundles/full-system-1902 -p test_screen_i18n_source.py -v
           echo "SCREEN_TREE=$screen" >> "$GITHUB_ENV"
       - name: Restore the pinned font sources and regenerate runtime Chinese fonts

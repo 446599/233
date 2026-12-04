@@ -1,0 +1,64 @@
+--- a/ui_xml/settings_system_overlay.xml
++++ b/ui_xml/settings_system_overlay.xml
+@@ -21,4 +21,7 @@
+       </setting_action_row>
+         <setting_action_row name="row_language_time" label="Language and time" icon="translate" callback="on_language_time_clicked" bind_description="settings_status_language_time" description_min_bp="2" />
++        <setting_action_row name="row_stock_touchscreen" label="Restore factory touchscreen" icon="monitor" callback="on_restore_stock_screen" description_min_bp="2">
++          <bind_flag_if cond="not local_upgrade_available" flag="hidden" />
++        </setting_action_row>
+         <setting_action_row name="row_local_firmware" label="Local firmware update" icon="folder_upload" callback="on_local_firmware_clicked" description_min_bp="2">
+         <bind_flag_if cond="not local_upgrade_available" flag="hidden" />
+--- a/src/ui/settings/ui_panel_settings.cpp
++++ b/src/ui/settings/ui_panel_settings.cpp
+@@ -399,4 +399,20 @@
+         {"on_u1_account_clicked", nav_row<get_u1_account_overlay>()},
+         {"on_connection_clicked", nav_row<get_connection_settings_overlay>()},
++        {"on_restore_stock_screen", [](lv_event_t*) {
++            helix::ui::modal_confirm(lv_tr("Restore factory touchscreen"),
++                lv_tr("Use the Snapmaker touchscreen at the next printer restart?"),
++                ModalSeverity::Info, lv_tr("Confirm"), [] {
++                    helix::material_workspace::request("/system/stock-screen", {{"confirm", true}},
++                        [](const nlohmann::json& data, std::string error) {
++                            if (error.empty() && data.value("selected", std::string{}) == "snapmaker") {
++                                ToastManager::instance().show(ToastSeverity::SUCCESS,
++                                    lv_tr("Restart the printer when ready to use the factory touchscreen."));
++                            } else {
++                                ToastManager::instance().show(ToastSeverity::ERROR,
++                                    error.empty() ? lv_tr("Operation failed") : error.c_str());
++                            }
++                        }, true);
++                });
++        }},
+         {"on_local_firmware_clicked",
+          [](lv_event_t*) { helix::ui::get_material_workspace().open_firmware(); }},
+--- a/src/printer/material_workspace.cpp
++++ b/src/printer/material_workspace.cpp
+@@ -159,5 +159,7 @@
+     if (mock && !local_fixture) {
+         nlohmann::json data = nlohmann::json::object();
+-        if (path == "/state") {
++        if (path == "/system/stock-screen" && post && body.value("confirm", false)) {
++            data["selected"] = "snapmaker";
++        } else if (path == "/state") {
+             data["spools"] = {{"demo1",
+                                {{"material", "PLA"},
+--- a/translations/zh.yml
++++ b/translations/zh.yml
+@@ -1,4 +1,7 @@
+ locale: zh
+ translations:
++  "Restore factory touchscreen": "恢复原厂屏幕"
++  "Use the Snapmaker touchscreen at the next printer restart?": "下次开机使用原厂屏幕？"
++  "Restart the printer when ready to use the factory touchscreen.": "已选择原厂屏幕，方便时重启打印机即可生效。"
+   '%d-%d': '%d-%d'
+   '%d-%d°C': '%d-%d°C'
+--- a/ui_xml/translations/zh.xml
++++ b/ui_xml/translations/zh.xml
+@@ -1,4 +1,7 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <translations languages="zh">
++  <translation tag="Restore factory touchscreen" zh="恢复原厂屏幕"/>
++  <translation tag="Use the Snapmaker touchscreen at the next printer restart?" zh="下次开机使用原厂屏幕？"/>
++  <translation tag="Restart the printer when ready to use the factory touchscreen." zh="已选择原厂屏幕，方便时重启打印机即可生效。"/>
+   <translation tag="Filament feed insufficient" zh="耗材走料不足"/>
+   <translation tag="Remove the PEI sheet from the bed before retrying calibration." zh="请先取下热床上的 PEI 钢板，再重新校准。"/>
