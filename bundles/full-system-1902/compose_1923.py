@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 
+from config233.stage import stage as stage_233_config
 from compose_1916 import require, sha
 from compose_1922 import SCREEN_VERSION, compose as compose_system
 
@@ -61,6 +62,8 @@ PROFILES = {
              'Use the configured return length for a confirmed nozzle unload when automatic measurement is off.'),
     '1943': ('2.1.2-233-1902.43', '1.94-233.20261204-paxx.43',
              'Use live motion for local update checks, enable advanced mode on install and offer the factory screen.'),
+    '1944': ('2.1.2-233-1902.44', '1.94-233.20261204-paxx.44',
+             'Migrate to 233 settings, enable MultiACE and tube measurement on clean installs, and report slot label write failures.'),
 }
 
 REPO = Path(__file__).resolve().parents[2]
@@ -140,7 +143,7 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
         screen_commit = '9dedf1b01a9d6fcc434b753b4c89b0d7e8e42ade'
         screen_version = '1.2.0-233.20261203.1940'
         provider_stager = stage_public_provider
-    elif profile == '1943':
+    elif profile in ('1943', '1944'):
         screen_commit = 'ec8825f07190d728611b7537a5aad8cd6373d5bc'
         screen_version = '1.2.0-233.20261204.1943'
         provider_stager = stage_public_provider
@@ -153,7 +156,7 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
     hook = root / ACTIVATION_HOOK
     hook.write_text(support_provider_194(hook.read_text()))
     report['runtime_file_sha256'][ACTIVATION_HOOK] = sha(hook)
-    if profile in ('1937', '1938', '1939', '1940', '1941', '1942', '1943'):
+    if profile in ('1937', '1938', '1939', '1940', '1941', '1942', '1943', '1944'):
         extra_runtime = []
         ds_src = REPO / 'overlays/233-native-ui/root' / DEVICE_SERVICE_REL
         ds_dst = root / DEVICE_SERVICE_REL
@@ -179,7 +182,7 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
                 status_yaml.write_text(yaml_text.replace(old_cmd, new_cmd, 1))
                 extra_runtime.append(PAXX_STATUS_YAML_REL)
 
-        if profile == '1943':
+        if profile in ('1943', '1944'):
             for path in ('usr/local/lib/u1-device-service/idle_checks.py',
                          'home/lava/klipper/klippy/extras/u1_native_upgrade.py'):
                 destination = root / path
@@ -193,6 +196,10 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
             (root / writer).write_text(allow_section_spacing((root / writer).read_text()))
             extra_runtime.append(writer)
 
+        if profile == '1944':
+            extra_runtime.extend(stage_233_config(root))
+            report['route_file_sha256']['config/extended/ace.cfg'] = sha(SOURCE / 'config/extended/ace.cfg')
+
         report['runtime_files'] = sorted(set(report['runtime_files']).union(extra_runtime))
         report['runtime_file_sha256'].update({p: sha(root / p) for p in extra_runtime})
     for path in ('klipper/extras/ace_protocol_ace2k.py', 'klipper/extras/ace_protocol_cfs.py',
@@ -200,7 +207,7 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
                  'web/backend/ace2k_flasher.py', 'web/backend/settings_catalog.py',
                  'web/backend/preflight_core.py', 'web/backend/orca_plugin/multiace_orca.py'):
         report['route_file_sha256'][path] = sha(SOURCE / path)
-    if profile in ('1940', '1941', '1942', '1943'):
+    if profile in ('1940', '1941', '1942', '1943', '1944'):
         for path in ('klipper/extras/ace_bg_swap.py', 'klipper/extras/ace_swap.py',
                      'tools/post_process_virtual_toolheads.py'):
             report['route_file_sha256'][path] = sha(SOURCE / path)

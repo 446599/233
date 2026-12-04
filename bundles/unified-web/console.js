@@ -9,7 +9,7 @@ const dialog = document.querySelector('#confirm');
 const titles = {
   overview:'总览', control:'控制', material:'耗材', jobs:'打印任务', settings:'设置',
   aceconfig:'MultiACE 参数', multiace:'MultiACE 完整面板', printhub:'上传与打印预检',
-  devices:'ACE 设备与固件', calibration:'料管校准', paxx:'PAXX 维护与系统升级',
+  devices:'ACE 设备与固件', calibration:'料管校准', paxx:'固件维护与升级',
   screen:'机身屏幕', fluidd:'打印机工作台'
 };
 const parents = {aceconfig:'settings', devices:'settings', calibration:'settings', multiace:'material',

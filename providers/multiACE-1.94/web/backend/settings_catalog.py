@@ -489,7 +489,7 @@ SETTINGS_SCHEMA: list[dict[str, Any]] = [
         "key": "auto_bowden_length", "section": "ace", "group": "feed_safety",
         "label": "自动测量 Bowden 管长",
         "description": "结合编码器测量每条通道实际管路长度用于自动退料。",
-        "type": "bool", "default": False, "effect": "restart", "advanced": False,
+        "type": "bool", "default": True, "effect": "restart", "advanced": False,
     },
     {
         "key": "resistance_pause", "section": "live", "group": "feed_safety",

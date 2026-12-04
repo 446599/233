@@ -176,7 +176,7 @@ export function renderSystemOverviewSection(ctx, state) {
     summaryCard.append(metrics);
 
     if (ov.error) {
-      summaryCard.append(el('p', {class: 'muted u1-soft-note'}, 'PAXX 状态面板暂不可用：' + ov.error));
+      summaryCard.append(el('p', {class: 'muted u1-soft-note'}, '固件状态面板暂不可用：' + ov.error));
     }
     const panels = Object.entries(ov.status || {}).filter(([, p]) => p && !p.hidden && Array.isArray(p.items) && p.items.length);
     if (panels.length) {
@@ -348,6 +348,6 @@ export function renderDangerZoneCard(ctx, state) {
   if (!dangerNode) return null;
   return el('article', {class: 'card stack u1-danger-zone'},
     el('h2', {class: 'error'}, '危险操作区'),
-    el('p', {class: 'muted'}, '以下操作会重启系统、重置 PAXX 扩展设置或切换系统启动槽位，执行前需二次确认并保持打印机空闲。'),
+    el('p', {class: 'muted'}, '以下操作会重启系统、重置扩展设置或切换系统启动槽位，执行前需二次确认并保持打印机空闲。'),
     dangerNode);
 }

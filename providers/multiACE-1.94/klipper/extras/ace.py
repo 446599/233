@@ -886,7 +886,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         self.swap_default_temp = config.getint('swap_default_temp', 250, minval=180, maxval=300)
 
         self.swap_retract_length = config.getint('swap_retract_length', 0, minval=0, maxval=2000)
-        self.auto_bowden_length = config.getboolean('auto_bowden_length', False)
+        self.auto_bowden_length = config.getboolean('auto_bowden_length', True)
 
         # Deliberately not in the shipped ace.cfg: the per-swap ANTI_OOZE
         # stamp is the mechanism, this is only the silent BASE for unstamped

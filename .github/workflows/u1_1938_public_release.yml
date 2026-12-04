@@ -2,8 +2,8 @@ name: Build U1 release firmware
 run-name: Build U1 firmware from ${{ github.ref_name }}
 on:
   push:
-    branches: [build/u1-1938-public-release, build/u1-1939-prerelease, build/u1-1940-recovery-swap, build/u1-1941-swap-handoff, build/u1-1942-configured-unload, build/u1-1943-local-upgrade]
-    tags: ['v2.1.2-233-1902.40', 'v2.1.2-233-1902.41', 'v2.1.2-233-1902.42', 'v2.1.2-233-1902.43']
+    branches: [build/u1-1938-public-release, build/u1-1939-prerelease, build/u1-1940-recovery-swap, build/u1-1941-swap-handoff, build/u1-1942-configured-unload, build/u1-1943-local-upgrade, build/u1-1944-native-config]
+    tags: ['v2.1.2-233-1902.40', 'v2.1.2-233-1902.41', 'v2.1.2-233-1902.42', 'v2.1.2-233-1902.43', 'v2.1.2-233-1902.44']
   workflow_dispatch:
     inputs:
       source_ref:
@@ -39,6 +39,7 @@ jobs:
             build/u1-1941-swap-handoff|v2.1.2-233-1902.41) profile=1941 ;;
             build/u1-1942-configured-unload|v2.1.2-233-1902.42) profile=1942 ;;
             build/u1-1943-local-upgrade|v2.1.2-233-1902.43) profile=1943 ;;
+            build/u1-1944-native-config|v2.1.2-233-1902.44) profile=1944 ;;
             *) echo "Unsupported U1 ref: $ref" >&2; exit 1 ;;
           esac
           echo "profile=$profile" >> "$GITHUB_OUTPUT"
@@ -47,14 +48,14 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           screen_commit=9dedf1b01a9d6fcc434b753b4c89b0d7e8e42ade
           screen_profile=1940
-          if [[ "$profile" == 1943 ]]; then
+          if [[ "$profile" == 1943 || "$profile" == 1944 ]]; then
             screen_commit=ec8825f07190d728611b7537a5aad8cd6373d5bc
             screen_profile=1943
           fi
           echo "screen_profile=$screen_profile" >> "$GITHUB_OUTPUT"
           echo "screen_commit=$screen_commit" >> "$GITHUB_OUTPUT"
       - id: screen
-        if: contains(fromJSON('["1940","1941","1942","1943"]'), steps.source.outputs.profile)
+        if: contains(fromJSON('["1940","1941","1942","1943","1944"]'), steps.source.outputs.profile)
         env:
           GH_TOKEN: ${{ github.token }}
           SCREEN_PROFILE: ${{ steps.source.outputs.screen_profile }}
@@ -66,7 +67,7 @@ jobs:
           echo "id=$id" >> "$GITHUB_OUTPUT"
   rebuild-screen:
     needs: select
-    if: contains(fromJSON('["1940","1941","1942","1943"]'), needs.select.outputs.profile) && needs.select.outputs.screen_id == ''
+    if: contains(fromJSON('["1940","1941","1942","1943","1944"]'), needs.select.outputs.profile) && needs.select.outputs.screen_id == ''
     uses: ./.github/workflows/u1_1940_screen.yml
     with:
       source_commit: ${{ needs.select.outputs.screen_commit }}
@@ -97,6 +98,7 @@ jobs:
           python3 -m unittest discover -s tests/material-batch -v
           python3 -m unittest discover -s bundles/ace2k-empty-rotation-experiment -v
           python3 -m unittest discover -s overlays/233-native-ui/root/usr/local/lib/u1-device-service -p 'test_upgrade_guard.py' -v
+          node bundles/full-system-1902/config233/test-picker.cjs
           node bundles/unified-web/tests/batch-query.cjs
           sh bundles/multiace-190/test_paxx_1902_mounts.sh
           bash -n bundles/full-system-1902/build_1916.sh

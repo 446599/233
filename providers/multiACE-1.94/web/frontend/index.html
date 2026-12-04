@@ -3555,6 +3555,7 @@ reboot</pre>
                 :disabled="!slotOccupied(picker.ace, picker.slot) || (state.tag_op && state.tag_op.busy)"
                 :title="t('ui.dialog.read_tag_title')">{{ t('ui.dialog.picker_read_tag') }}</button>
       </div>
+      <p v-if="picker.error" role="alert">{{ t('ui.common.error') }}: {{ picker.error }}</p>
       <div class="row nt-dlg-foot">
         <button class="nt-cancel" @click="closePicker">{{ t('ui.common.cancel') }}</button>
         <button @click="savePicker(false)" class="primary nt-main">{{ t('ui.dialog.picker_save') }}</button>

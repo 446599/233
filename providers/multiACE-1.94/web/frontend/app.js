@@ -4598,17 +4598,17 @@ createApp({
       // picker does - otherwise the slot would still show whatever was
       // declared before.
       if (sp.material) {
-        fetch(`${API}/slot-override`, {
+        writeSlotOverride(`${API}/slot-override`, {
           method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({
             ace: a, slot: sl,
             material: sp.material || "",
             color: "#" + String(sp.color || "000000").replace("#", ""),
-            vendor: sp.vendor || "",
+            brand: sp.vendor || "",
             subtype: sp.subtype || "",
           }),
-        }).then(() => reloadState()).catch(() => {});
+        }).then(() => reloadState()).catch(e => setMacroLog(`${t("ui.common.error")}: ${e.message || e}`));
       }
     }
     function spoolUnassign(sp) {
@@ -5489,6 +5489,7 @@ createApp({
       return (picker.subtype && !s.includes(picker.subtype)) ? [...s, picker.subtype] : s;
     });
     const picker = reactive({
+      error: "",
       show: false,
       ace: 0,
       slot: 0,
@@ -5640,6 +5641,7 @@ createApp({
       nextTick(() => { _pickerOpening = false; });
     }
     function closePicker() {
+      picker.error = "";
       picker.show = false;
       // The search dropdown must not survive the dialog: reopened later it
       // would show stale rows over a different slot/head context.
@@ -5896,7 +5898,15 @@ createApp({
           && _ovSub(picker.subtype) === _ovSub(r.subtype)
           && _ovColor(picker.color) === _ovColor(r.color);
     }
+    async function writeSlotOverride(url, options) {
+      const response = await fetch(url, options);
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.ok !== true) {
+        throw new Error(result.detail || `HTTP ${response.status}`);
+      }
+    }
     async function savePicker(loadAfter) {
+      picker.error = "";
       // "Save + load" is a load like any other; plain "Save" only writes the
       // identity and is not gated.
       if (loadAfter && picker.ace !== null && picker.ace !== undefined
@@ -5971,37 +5981,22 @@ createApp({
         reloadState();
         return;
       }
-      if (_pickerMatchesRfid()) {
-        // Values equal the RFID tag -> drop any existing override so the
-        // RFID identity stays the source of truth (no shadow override).
-        try {
-          await fetch(`${API}/slot-override/${aceIdx}/${slotIdx}`, {method: "DELETE"});
-        } catch (e) {
-          setMacroLog(`${t("ui.common.error")}: ${e}`);
-        }
-        closePicker();
-        enqueue("MULTIACE_REFRESH_OVERRIDES", {}, {silent: true});
-        if (loadAfter) {
-          loadSlot(aceIdx, slotIdx);
-        }
-        reloadState();
-        return;
-      }
       try {
-        await fetch(`${API}/slot-override`, {
-          method: "POST",
-          headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({
-            ace: aceIdx,
-            slot: slotIdx,
-            material: picker.material || "",
-            brand:    picker.vendor || "",
-            subtype:  picker.subtype || "",
-            color:    picker.color || "",
-          }),
-        });
+        if (_pickerMatchesRfid()) {
+          await writeSlotOverride(`${API}/slot-override/${aceIdx}/${slotIdx}`, {method: "DELETE"});
+        } else {
+          await writeSlotOverride(`${API}/slot-override`, {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+              ace: aceIdx, slot: slotIdx, material: picker.material || "",
+              brand: picker.vendor || "", subtype: picker.subtype || "", color: picker.color || "",
+            }),
+          });
+        }
       } catch (e) {
-        setMacroLog(`${t("ui.common.error")}: ${e}`);
+        picker.error = String(e.message || e);
+        return;
       }
       closePicker();
       enqueue("MULTIACE_REFRESH_OVERRIDES", {}, {silent: true});
@@ -6014,9 +6009,10 @@ createApp({
       const aceIdx = picker.ace;
       const slotIdx = picker.slot;
       try {
-        await fetch(`${API}/slot-override/${aceIdx}/${slotIdx}`, {method: "DELETE"});
+        await writeSlotOverride(`${API}/slot-override/${aceIdx}/${slotIdx}`, {method: "DELETE"});
       } catch (e) {
-        setMacroLog(`${t("ui.common.error")}: ${e}`);
+        picker.error = String(e.message || e);
+        return;
       }
       closePicker();
       enqueue("MULTIACE_REFRESH_OVERRIDES", {}, {silent: true});
@@ -6143,13 +6139,14 @@ createApp({
         if (writeOverrides && proposals.length) {
           for (const o of proposals) {
             try {
-              await fetch(`${API}/slot-override`, {
+              await writeSlotOverride(`${API}/slot-override`, {
                 method: "POST",
                 headers: {"Content-Type": "application/json"},
                 body: JSON.stringify(o),
               });
             } catch (e) {
               setMacroLog(`${t("ui.common.error")}: ${e}`);
+              return;
             }
           }
           enqueue("MULTIACE_REFRESH_OVERRIDES", {}, {silent: true});
@@ -6262,7 +6259,7 @@ createApp({
       retract_length: 1950,
       seat_overshoot_length: '',
       swap_retract_length: '',
-      auto_bowden_length: false,
+      auto_bowden_length: true,
       swap_purge_length: '',
       dryer_temp: '',
       dryer_duration: '',
@@ -6392,7 +6389,7 @@ createApp({
       configForm.retract_length = num('retract_length');
       configForm.seat_overshoot_length = numOrEmpty(params.seat_overshoot_length);
       configForm.swap_retract_length = numOrEmpty(params.swap_retract_length);
-      configForm.auto_bowden_length = /^(true|yes|on|1)$/i.test(params.auto_bowden_length || '');
+      configForm.auto_bowden_length = /^(true|yes|on|1)$/i.test(params.auto_bowden_length ?? 'true');
       configForm.swap_purge_length = numOrEmpty(params.swap_purge_length);
       configForm.dryer_temp        = numOrEmpty(params.dryer_temp);
       configForm.dryer_duration    = numOrEmpty(params.dryer_duration);
@@ -9366,7 +9363,7 @@ createApp({
           preflight.applying = (mode === "head") ? (headPlan || "loadout") : mode;
           try {
             for (const o of ops.overrides) {
-              await fetch(`${API}/slot-override`, {
+              await writeSlotOverride(`${API}/slot-override`, {
                 method: "POST",
                 headers: {"Content-Type": "application/json"},
                 body: JSON.stringify({

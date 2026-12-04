@@ -6469,12 +6469,15 @@ async def sync_slot_override(req: SlotOverride) -> dict:
 
 @app.delete("/api/slot-override/{ace}/{slot}")
 async def delete_slot_override(ace: int, slot: int) -> dict:
+    _reload_overrides_if_changed()
     key = _override_key(ace, slot)
     if key in _slot_overrides:
         old = _slot_overrides.pop(key, None)
+        if not _save_overrides_to_disk():
+            _slot_overrides[key] = old
+            raise HTTPException(500, "Unable to clear slot override")
         _trace.info("override DROP via picker DELETE MMU %d / slot %d (was %s)",
                     ace, slot, old)
-        _save_overrides_to_disk()
     return {"ok": True}
 
 _load_overrides_from_disk()
