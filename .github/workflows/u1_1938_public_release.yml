@@ -2,8 +2,8 @@ name: Build U1 release firmware
 run-name: Build U1 firmware from ${{ github.ref_name }}
 on:
   push:
-    branches: [build/u1-1938-public-release, build/u1-1939-prerelease, build/u1-1940-recovery-swap, build/u1-1941-swap-handoff, build/u1-1942-configured-unload]
-    tags: ['v2.1.2-233-1902.40', 'v2.1.2-233-1902.41', 'v2.1.2-233-1902.42']
+    branches: [build/u1-1938-public-release, build/u1-1939-prerelease, build/u1-1940-recovery-swap, build/u1-1941-swap-handoff, build/u1-1942-configured-unload, build/u1-1943-local-upgrade]
+    tags: ['v2.1.2-233-1902.40', 'v2.1.2-233-1902.41', 'v2.1.2-233-1902.42', 'v2.1.2-233-1902.43']
   workflow_dispatch:
     inputs:
       source_ref:
@@ -24,6 +24,7 @@ jobs:
       ref: ${{ steps.source.outputs.ref }}
       screen_id: ${{ steps.screen.outputs.id }}
       screen_commit: ${{ steps.source.outputs.screen_commit }}
+      screen_profile: ${{ steps.source.outputs.screen_profile }}
     steps:
       - id: source
         env:
@@ -37,29 +38,39 @@ jobs:
             build/u1-1940-recovery-swap|v2.1.2-233-1902.40) profile=1940 ;;
             build/u1-1941-swap-handoff|v2.1.2-233-1902.41) profile=1941 ;;
             build/u1-1942-configured-unload|v2.1.2-233-1902.42) profile=1942 ;;
+            build/u1-1943-local-upgrade|v2.1.2-233-1902.43) profile=1943 ;;
             *) echo "Unsupported U1 ref: $ref" >&2; exit 1 ;;
           esac
           echo "profile=$profile" >> "$GITHUB_OUTPUT"
           # Preserve the event's exact source even if its branch advances.
           if [[ -z "$REQUESTED" || "$ref" == "$GITHUB_REF_NAME" ]]; then ref="$GITHUB_SHA"; fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
-          echo 'screen_commit=9dedf1b01a9d6fcc434b753b4c89b0d7e8e42ade' >> "$GITHUB_OUTPUT"
+          screen_commit=9dedf1b01a9d6fcc434b753b4c89b0d7e8e42ade
+          screen_profile=1940
+          if [[ "$profile" == 1943 ]]; then
+            screen_commit=ec8825f07190d728611b7537a5aad8cd6373d5bc
+            screen_profile=1943
+          fi
+          echo "screen_profile=$screen_profile" >> "$GITHUB_OUTPUT"
+          echo "screen_commit=$screen_commit" >> "$GITHUB_OUTPUT"
       - id: screen
-        if: contains(fromJSON('["1940","1941","1942"]'), steps.source.outputs.profile)
+        if: contains(fromJSON('["1940","1941","1942","1943"]'), steps.source.outputs.profile)
         env:
           GH_TOKEN: ${{ github.token }}
+          SCREEN_PROFILE: ${{ steps.source.outputs.screen_profile }}
           PIN: ${{ steps.source.outputs.screen_commit }}
         run: |
           set -euo pipefail
-          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=U1-1940-screen-build" |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=U1-${SCREEN_PROFILE}-screen-build" |
             jq -r --arg pin "$PIN" '[.artifacts[] | select(.expired == false and .workflow_run.head_sha == $pin)] | first.id // empty')
           echo "id=$id" >> "$GITHUB_OUTPUT"
   rebuild-screen:
     needs: select
-    if: contains(fromJSON('["1940","1941","1942"]'), needs.select.outputs.profile) && needs.select.outputs.screen_id == ''
+    if: contains(fromJSON('["1940","1941","1942","1943"]'), needs.select.outputs.profile) && needs.select.outputs.screen_id == ''
     uses: ./.github/workflows/u1_1940_screen.yml
     with:
       source_commit: ${{ needs.select.outputs.screen_commit }}
+      profile: ${{ needs.select.outputs.screen_profile }}
   contracts:
     needs: select
     runs-on: ubuntu-24.04
@@ -85,6 +96,7 @@ jobs:
           python3 -m unittest discover -s bundles/full-system-1902 -v
           python3 -m unittest discover -s tests/material-batch -v
           python3 -m unittest discover -s bundles/ace2k-empty-rotation-experiment -v
+          python3 -m unittest discover -s overlays/233-native-ui/root/usr/local/lib/u1-device-service -p 'test_upgrade_guard.py' -v
           node bundles/unified-web/tests/batch-query.cjs
           sh bundles/multiace-190/test_paxx_1902_mounts.sh
           bash -n bundles/full-system-1902/build_1916.sh
@@ -124,7 +136,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: needs.rebuild-screen.result == 'success'
         with:
-          name: U1-1940-screen-build
+          name: U1-${{ needs.select.outputs.screen_profile }}-screen-build
           path: screen-input
       - name: Compose and read back the public firmware
         run: |

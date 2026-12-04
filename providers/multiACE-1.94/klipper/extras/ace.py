@@ -24795,6 +24795,10 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
                     # bound spool because the card carries none.
                     'ident_src': s.get('ident_src', ''),
                 })
+                # Expose the controller's motor phase independently of spool identity.
+                motor_phase = s.get('lane_mode', s.get('slot_status'))
+                if motor_phase is not None:
+                    slots_out[-1]['lane_mode'] = motor_phase
                 self._publish_manual_slot_identity(i, slots_out[-1])
             protocol = self._protocols.get(i)
             # Pushed external reading (ACE_SET_HUMIDITY): last value, age,
@@ -24881,6 +24885,8 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             'native_exit_tasks': self._native_exit_host.status() if hasattr(self,'_native_exit_host') else [],
             'material_batch_tasks': self._material_batch.status() if hasattr(self,'_material_batch') else [],
             'material_motion_idle': self._material_batch.ota_motion_idle(),
+            'upgrade_motion_idle': (self._material_batch.ota_motion_idle(include_parked=False)
+                                    and (getattr(self, '_calibration', None) or {}).get('state') not in CAL_MOVING_STATES),
             'auto_dry_masters': auto_dry_masters,
             # Driver switches as read from [ace] (ace_drivers.DRIVERS),
             # additive 1.30b: {name: bool}.

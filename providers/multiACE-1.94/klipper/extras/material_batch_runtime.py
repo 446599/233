@@ -155,13 +155,13 @@ class MaterialBatchRuntime:
         except ValueError:
             return False
 
-    def ota_motion_idle(self):
-        """Report actual outstanding motion/recovery rather than invented legacy fields."""
-        a=self.ace
-        return not (self.head_running is not None
-                    or any(t.state in ACTIVE for t in self.tasks.values())
-                    or a._loading_heads or a._bg_staged or a._retract_pending
-                    or a._calibration_route_occupied())
+    def ota_motion_idle(self, *, include_parked=True):
+        """The local updater needs outstanding work; existing callers also check route occupancy."""
+        a = self.ace
+        states = ACTIVE if include_parked else ACTIVE - {'awaiting_parking', 'recovery'}
+        return not (self.head_running is not None or a._loading_heads or a._retract_pending
+                    or any(t.state in states for t in self.tasks.values())
+                    or (include_parked and (a._bg_staged or a._calibration_route_occupied())))
 
     def auto_swap_route(self, ace, head, slot):
         a = self.ace

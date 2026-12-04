@@ -102,7 +102,7 @@ class U1NativeUpgrade:
                 raise ValueError("设备命令正在执行，请结束后重试升级")
             mutex.__enter__()
             locked = True
-            require_machine_idle(self.snapshot())
+            require_machine_idle(self.snapshot(), upgrade=True)
             self.write_receipt(token)
         except Exception as exc:
             if locked:

@@ -16,6 +16,7 @@ import stat
 import shutil
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -1337,7 +1338,7 @@ def validate_u1(path):
 
 
 
-def machine_idle():
+def machine_idle(*, upgrade=False):
     # Discovery distinguishes an absent ACE from an omitted/stale status field.
     # Read heater names first, then query every relevant object in ONE snapshot.
     base = "http://127.0.0.1:7125/printer/objects/"
@@ -1364,7 +1365,7 @@ def machine_idle():
     snapshot = result.get("result", {}).get("status", {})
     if not isinstance(snapshot, dict) or not requested.issubset(snapshot):
         raise ValueError("打印机状态数据不完整，请刷新后重试")
-    require_machine_idle(snapshot)
+    require_machine_idle(snapshot, upgrade=upgrade)
 
 
 @contextmanager
@@ -1379,6 +1380,44 @@ def device_operation():
         yield
     finally:
         LOCK.release()
+
+
+def select_factory_screen(payload):
+    if payload.get("confirm") is not True:
+        raise ValueError("请先确认恢复原厂屏幕")
+    with device_operation():
+        config = Path("/oem/printer_data/config/extended/extended2.cfg")
+        save_factory_gui(config, "/usr/local/bin/extended-config.py")
+        return {"selected": "snapmaker"}
+
+
+def save_factory_gui(config, tool):
+    # Use the vendor writer on a copy so a failed update/readback leaves the live
+    # configuration intact, including any PAXX comments and unrelated settings.
+    config = config.resolve(strict=True)
+    stat_before = config.stat()
+    with tempfile.NamedTemporaryFile(dir=config.parent, delete=False) as tmp:
+        pending = Path(tmp.name)
+    try:
+        shutil.copy2(config, pending)
+        subprocess.run([tool, "add", str(pending), "components", "gui", "snapmaker"], check=True)
+        saved = subprocess.check_output([tool, "get", str(pending), "components", "gui", ""], text=True)
+        if saved.strip() != "snapmaker":
+            raise ValueError("无法确认原厂屏幕设置已保存")
+        os.chown(pending, stat_before.st_uid, stat_before.st_gid)
+        with pending.open("rb") as stream:
+            os.fsync(stream.fileno())
+        if config.stat().st_mtime_ns != stat_before.st_mtime_ns:
+            raise ValueError("屏幕配置刚有变更，请重试")
+        # A PAXX installation can already run HelixScreen before 233 has
+        # completed its first-boot setup. Preserve an explicit stock selection.
+        marker = config.parent / ".233-native-ui-initialized.json"
+        if not marker.exists():
+            with marker.open("x") as stream:
+                json.dump({"selected_by_user": "snapmaker"}, stream)
+        os.replace(pending, config)
+    finally:
+        pending.unlink(missing_ok=True)
 
 
 def sync_spoolman(payload):
@@ -1601,12 +1640,19 @@ def prepare(payload):
             raise ValueError("当前本地升级目标为 U1 打印机")
         set_state(state="validating", pct=0, msg="正在复制并校验本地文件", error="")
         PREPARED.clear()
+        staged = STORE / "package.tmp"
         try:
-            if path.stat().st_size == 0 or path.stat().st_size > 2 * 1024**3:
+            staged.unlink(missing_ok=True)
+            size = path.stat().st_size
+            if size == 0 or size > 2 * 1024**3:
                 raise ValueError("固件大小无效")
-            if shutil.disk_usage(STORE).free < 3 * path.stat().st_size + 128 * 1024**2:
+            # Factory upfileUnpack extracts one payload set; updateEngine reads it
+            # in place. An older service-owned package is replaced before unpack.
+            previous = STORE / "package.bin"
+            previous_stat = previous.stat() if previous.exists() else None
+            reclaimable = previous_stat.st_blocks * 512 if previous_stat and previous_stat.st_nlink == 1 else 0
+            if shutil.disk_usage(STORE).free < size + max(0, size - reclaimable) + 128 * 1024**2:
                 raise ValueError("本地暂存空间不足")
-            staged = STORE / "package.tmp"
             with path.open("rb") as source, staged.open("wb") as dest:
                 shutil.copyfileobj(source, dest, 1024 * 1024)
                 dest.flush()
@@ -1639,6 +1685,8 @@ def prepare(payload):
         except Exception as exc:
             set_state(state="error", error=str(exc), msg="校验失败", boot_id=boot_id())
             raise
+        finally:
+            staged.unlink(missing_ok=True)
 
 
 def run_u1(path):
@@ -1647,11 +1695,10 @@ def run_u1(path):
         controls = UpgradeControls()
         installer_started = False
         try:
-            machine_idle()
-            set_state(state="flashing", pct=None,
-                      msg="正在锁定控制服务并核对设备状态", scope=dict(UPGRADE_SCOPE))
+            machine_idle(upgrade=True)
+            set_state(state="validating", pct=None,
+                      msg="写入前检查：正在停止控制服务", scope=dict(UPGRADE_SCOPE))
             controls.quiesce()
-            set_state(msg="正在升级 U1 主机与全部 MCU，请保持供电")
             # The installer owns its flash/reboot lifecycle. Never kill it.
             with (STORE / "upgrade.log").open("w") as log:
                 proc = subprocess.Popen(
@@ -1661,6 +1708,7 @@ def run_u1(path):
                 )
                 installer_started = True
                 ACTIVE_PROCESS = proc
+                set_state(state="flashing", msg="原厂升级程序已启动，请保持供电")
                 reboot_seen = False
                 for line in proc.stdout:
                     log.write(line)
@@ -1708,8 +1756,8 @@ def start(payload):
         if not INSTALLER.is_file() or not os.access(INSTALLER, os.X_OK):
             raise ValueError("当前系统缺少 U1 升级执行器")
         # Hashing a full package can take seconds: inspect live state afterwards.
-        machine_idle()
-        set_state(state="flashing", pct=0, msg="启动 U1 主机及 MCU 升级",
+        machine_idle(upgrade=True)
+        set_state(state="validating", pct=0, msg="写入前检查：正在核对设备状态",
                   boot_id=boot_id(), scope=dict(UPGRADE_SCOPE))
         try:
             threading.Thread(target=run_u1, args=(path,), daemon=True).start()
@@ -1806,6 +1854,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = prepare(data)
             elif self.command == "POST" and route == "/firmware/start":
                 result = start(data)
+            elif self.command == "POST" and route == "/system/stock-screen":
+                result = select_factory_screen(data)
             elif self.command == "GET" and route == "/system/overview":
                 result = system_overview()
             elif self.command == "GET" and route == "/system/actions":

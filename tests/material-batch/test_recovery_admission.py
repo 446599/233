@@ -63,6 +63,26 @@ class RecoveryAdmissionTests(unittest.TestCase):
             )
         )
 
+    def test_local_upgrade_uses_outstanding_work_not_parked_material(self):
+        ace = types.SimpleNamespace(_loading_heads=set(), _retract_pending={},
+                                    _bg_staged={1: (0, 1)})
+        runtime = types.SimpleNamespace(ace=ace, head_running=None, tasks={})
+        def idle():
+            return batch_runtime.MaterialBatchRuntime.ota_motion_idle(runtime, include_parked=False)
+
+        self.assertFalse(batch_runtime.MaterialBatchRuntime.ota_motion_idle(runtime))
+        for state in ('complete', 'recovery', 'awaiting_parking'):
+            runtime.tasks[1] = types.SimpleNamespace(state=state)
+            with self.subTest(state=state):
+                self.assertTrue(idle())
+        for state in ('queued', 'sampling', 'stopping', 'native', 'head_running'):
+            runtime.tasks[1].state = state
+            with self.subTest(state=state):
+                self.assertFalse(idle())
+        runtime.tasks.clear()
+        ace._retract_pending[1] = True
+        self.assertFalse(idle())
+
     def test_head_mode_confirm_checks_the_lane_without_treating_slot_as_head(self):
         self.device._ace_mode = 'head'
         self.device.head_uses_ace = lambda head: head == 0

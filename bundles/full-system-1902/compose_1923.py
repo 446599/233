@@ -59,12 +59,30 @@ PROFILES = {
              'Drain queued tool motion at pickup, preserve pending routes and avoid repeated priming and wipes.'),
     '1942': ('2.1.2-233-1902.42', '1.94-233.20261203-paxx.42',
              'Use the configured return length for a confirmed nozzle unload when automatic measurement is off.'),
+    '1943': ('2.1.2-233-1902.43', '1.94-233.20261204-paxx.43',
+             'Use live motion for local update checks, enable advanced mode on install and offer the factory screen.'),
 }
 
 REPO = Path(__file__).resolve().parents[2]
 DEVICE_SERVICE_REL = 'usr/local/lib/u1-device-service/device_service.py'
 NGINX_WEB_REL = 'etc/nginx/fluidd.d/u1-web.conf'
 PAXX_STATUS_YAML_REL = 'usr/local/share/firmware-config/functions/01_status_system.yaml'
+
+
+def enable_advanced_at_install(script):
+    # The factory upgrader clears /oem/.printer_data before activating the new slot.
+    # S48 runs this copy once per install, before starting the settings/web services.
+    initialize = "\t\tcp -rfH /home/lava/origin_printer_data/* /oem/printer_data/\n\t\tsync"
+    require(script.count(initialize) == 1, 'factory printer-data initialization changed')
+    return script.replace(initialize, initialize.replace('\t\tsync', '\t\ttouch /oem/printer_data/.fluidd\n\t\tsync'))
+
+
+def allow_section_spacing(script):
+    # PAXX reads INI sections with ConfigParser. Its line-preserving writer must
+    # find the same section boundary when an existing user config has blank lines.
+    boundary = '        elif section_found and line.strip() == "":\n            break\n'
+    require(script.count(boundary) == 1, 'unexpected PAXX INI writer')
+    return script.replace(boundary, '')
 
 
 def support_provider_194(hook):
@@ -122,6 +140,10 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
         screen_commit = '9dedf1b01a9d6fcc434b753b4c89b0d7e8e42ade'
         screen_version = '1.2.0-233.20261203.1940'
         provider_stager = stage_public_provider
+    elif profile == '1943':
+        screen_commit = 'ec8825f07190d728611b7537a5aad8cd6373d5bc'
+        screen_version = '1.2.0-233.20261204.1943'
+        provider_stager = stage_public_provider
     elif not rebuild_screen:
         require(sha(screen_archive) == SCREEN_SHA256, 'expected the deployed 1902.22 screen archive')
     compose_system(root, previous, output, commit, screen_archive, screen_provenance,
@@ -131,7 +153,7 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
     hook = root / ACTIVATION_HOOK
     hook.write_text(support_provider_194(hook.read_text()))
     report['runtime_file_sha256'][ACTIVATION_HOOK] = sha(hook)
-    if profile in ('1937', '1938', '1939', '1940', '1941', '1942'):
+    if profile in ('1937', '1938', '1939', '1940', '1941', '1942', '1943'):
         extra_runtime = []
         ds_src = REPO / 'overlays/233-native-ui/root' / DEVICE_SERVICE_REL
         ds_dst = root / DEVICE_SERVICE_REL
@@ -157,6 +179,20 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
                 status_yaml.write_text(yaml_text.replace(old_cmd, new_cmd, 1))
                 extra_runtime.append(PAXX_STATUS_YAML_REL)
 
+        if profile == '1943':
+            for path in ('usr/local/lib/u1-device-service/idle_checks.py',
+                         'home/lava/klipper/klippy/extras/u1_native_upgrade.py'):
+                destination = root / path
+                require(destination.is_file(), 'missing installed upgrade component: ' + path)
+                shutil.copyfile(REPO / 'overlays/233-native-ui/root' / path, destination)
+                extra_runtime.append(path)
+            init = 'etc/init.d/S48setup-lava-env'
+            (root / init).write_text(enable_advanced_at_install((root / init).read_text()))
+            extra_runtime.append(init)
+            writer = 'usr/local/bin/extended-config.py'
+            (root / writer).write_text(allow_section_spacing((root / writer).read_text()))
+            extra_runtime.append(writer)
+
         report['runtime_files'] = sorted(set(report['runtime_files']).union(extra_runtime))
         report['runtime_file_sha256'].update({p: sha(root / p) for p in extra_runtime})
     for path in ('klipper/extras/ace_protocol_ace2k.py', 'klipper/extras/ace_protocol_cfs.py',
@@ -164,7 +200,7 @@ def compose(root, previous, output, commit, screen_archive, screen_provenance, p
                  'web/backend/ace2k_flasher.py', 'web/backend/settings_catalog.py',
                  'web/backend/preflight_core.py', 'web/backend/orca_plugin/multiace_orca.py'):
         report['route_file_sha256'][path] = sha(SOURCE / path)
-    if profile in ('1940', '1941', '1942'):
+    if profile in ('1940', '1941', '1942', '1943'):
         for path in ('klipper/extras/ace_bg_swap.py', 'klipper/extras/ace_swap.py',
                      'tools/post_process_virtual_toolheads.py'):
             report['route_file_sha256'][path] = sha(SOURCE / path)

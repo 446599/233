@@ -126,15 +126,66 @@ def require_ace_idle(ace):
                 raise ValueError("请先结束 ACE 槽位进退料操作")
 
 
-def require_machine_idle(status):
+def require_upgrade_ace_idle(ace):
+    """Stop active work before handing control to the stock system installer."""
+    if not isinstance(ace, dict):
+        raise ValueError("无法读取 MultiACE 设备状态")
+    motion_idle = ace.get("upgrade_motion_idle", ace.get("material_motion_idle"))
+    if (motion_idle is False or ace.get("busy") or ace.get("swap_in_progress")
+            or ace.get("unload_all_active") or ace.get("feed_operations")
+            or ace.get("status") == "busy" or (ace.get("tag_op") or {}).get("busy")
+            or (ace.get("calibration_unload") or {}).get("active")):
+        raise ValueError("请先结束耗材操作，再进行本地升级")
+    if not isinstance(ace.get("aces"), list):
+        raise ValueError("无法读取 MultiACE 设备状态")
+    for key in ("native_exit_tasks", "material_batch_tasks"):
+        for task in ace.get(key, []):
+            if task.get("state") not in FINISHED | {"rejected", "recovery", "awaiting_parking"}:
+                raise ValueError("MultiACE 正在执行或等待执行耗材任务")
+    calibration = ace.get("calibration") or {}
+    if calibration.get("busy") or calibration.get("state") in {
+        "feeding", "retracting", "returning", "feed_jogging", "homing", "verifying_feed",
+        "verifying_splitter", "verifying_return", "verify_toolhead_adjusting", "verify_splitter_adjusting",
+    }:
+        raise ValueError("MultiACE 正在移动耗材进行校准")
+    action = ace.get("slot_action") or {}
+    if action.get("busy") or action.get("state") not in FINISHED | {None, "recovery", "rejected"}:
+        raise ValueError("MultiACE 正在执行槽位操作")
+    for index, unit in enumerate(ace["aces"]):
+        if not isinstance(unit, dict):
+            raise ValueError("无法读取 MultiACE 设备状态")
+        name = "ACE %s" % (unit.get("idx", index) + 1)
+        if unit.get("fw_hold"):
+            raise ValueError(name + " 正在更新固件")
+        dryer = unit.get("dryer_status") or {}
+        if (unit.get("auto_dry_running") or dryer.get("rotisserie")
+                or dryer.get("status") not in (None, "", "stop", "idle")):
+            raise ValueError(name + " 正在烘干或旋转")
+        if unit.get("connected") is False:
+            continue
+        if unit.get("status") != "ready" or unit.get("feed_assist", -1) != -1:
+            raise ValueError(name + " 尚未就绪或正在辅助送料")
+        for slot in unit.get("slots") or []:
+            mode = slot.get("lane_mode", slot.get("slot_status"))
+            if mode is None and slot.get("status") in {
+                "feeding", "retracting", "unloading", "loading", "rolling_back", "busy",
+            }:
+                mode = slot["status"]
+            if mode is not None and mode not in ("idle", "ready", "empty", "error"):
+                raise ValueError(name + " 槽位正在运动或尚未停稳：" + str(mode))
+
+
+def require_machine_idle(status, *, upgrade=False):
     """Validate one complete status snapshot, including all installed heaters."""
     require_idle(status)
     if "ace" in status:
-        require_ace_idle(status["ace"])
+        check_ace = require_upgrade_ace_idle if upgrade else require_ace_idle
+        check_ace(status["ace"])
     if (status.get("ace_bg_swap") or {}).get("busy"):
         raise ValueError("请先结束后台换料")
     native = status.get("ace_native_guard") or {}
-    if native.get("state", "idle") != "idle" or native.get("selftest_active"):
+    stopped_guard_states = ("idle", "confirmed") if upgrade else ("idle",)
+    if native.get("state", "idle") not in stopped_guard_states or native.get("selftest_active"):
         raise ValueError("请先结束耗材测试并确认料路位置")
     for name, feed in status.items():
         if not name.startswith("filament_feed "):

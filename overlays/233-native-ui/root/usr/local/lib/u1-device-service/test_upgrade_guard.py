@@ -353,7 +353,8 @@ class UpgradeHandoffTests(unittest.TestCase):
         def hashed(path):
             self.events.append(("hash", "finished"))
             return service.PREPARED["sha256"]
-        def now_busy():
+        def now_busy(*, upgrade):
+            self.assertIs(upgrade, True)
             self.assertEqual(self.events[-1], ("hash", "finished"))
             raise ValueError("slot became busy during package hash")
         with (patch.object(service, "sha256_file", side_effect=hashed),
