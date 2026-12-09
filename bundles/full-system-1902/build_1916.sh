@@ -41,19 +41,31 @@ case "$PROFILE" in
         VERSION=2.1.2-233-1902.${PROFILE#19}
         if (( PROFILE >= 1924 )); then COMPOSE="$HERE/compose_1923.py"; fi
         ;;
+    1947)
+        BASE_VERSION=2.1.2-233-1902.46
+        BASE_COMMIT=3cc51624f595f455884f371bdec45275447924b7
+        BASE_SHA=0fd3f90ea1338b25716d4ccf41802576ef436f434f5dc1211c133ff2a9941585
+        VERSION=2.1.2-233-1902.47
+        ;;
     *) echo 'unrecognized candidate profile' >&2; exit 1 ;;
 esac
 FILE="U1_233_${VERSION}_upgrade.bin"
 [[ ! -e "$OUT/$FILE" ]] || { echo 'output image already exists' >&2; exit 1; }
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/u1-unified-web.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
-printf '%s  %s\n' "$BASE_SHA" "$BASE_ZIP" | sha256sum -c -
-unzip -q "$BASE_ZIP" -d "$WORK/base"
-(cd "$WORK/base" && sha256sum -c SHA256SUMS.txt)
-[[ $(cat "$WORK/base/SOURCE_COMMIT.txt") == "$BASE_COMMIT" ]]
+if (( PROFILE == 1947 )); then
+    printf '%s  %s\n' "$BASE_SHA" "$BASE_ZIP/U1_233_${BASE_VERSION}_upgrade.bin" | sha256sum -c -
+    BASE="$BASE_ZIP"
+else
+    printf '%s  %s\n' "$BASE_SHA" "$BASE_ZIP" | sha256sum -c -
+    unzip -q "$BASE_ZIP" -d "$WORK/base"
+    BASE="$WORK/base"
+fi
+(cd "$BASE" && sha256sum -c SHA256SUMS.txt)
+[[ $(cat "$BASE/SOURCE_COMMIT.txt") == "$BASE_COMMIT" ]]
 make -C "$REPO/tools" -j2
 INPUT="$WORK/input"
-"$REPO/scripts/helpers/unpack_firmware.sh" "$WORK/base/U1_233_${BASE_VERSION}_upgrade.bin" "$INPUT" | tee "$WORK/base-unpack.log"
+"$REPO/scripts/helpers/unpack_firmware.sh" "$BASE/U1_233_${BASE_VERSION}_upgrade.bin" "$INPUT" | tee "$WORK/base-unpack.log"
 [[ $(cat "$INPUT/UPFILE_VERSION") == "$BASE_VERSION" ]]
 BASE_SIZE=$(stat -c %s "$INPUT/rk-unpacked/rootfs.img")
 (cd "$INPUT" && find . -maxdepth 1 -type f ! -name rk-rom.img ! -name update.img ! -name UPFILE_VERSION -print0 | sort -z | xargs -0 -r sha256sum) > "$WORK/base-outer.sha256"
@@ -62,17 +74,20 @@ unsquashfs -d "$ROOT" "$INPUT/rk-unpacked/rootfs.img"
 [[ $(stat -c '%u:%g' "$ROOT/etc/passwd") == 0:0 ]]
 [[ $(stat -c '%u:%g' "$ROOT/home/lava/bin/hwver.sh") == 1000:1000 ]]
 COMMIT=$(git -C "$REPO" rev-parse HEAD)
-compose_args=("$ROOT" "$WORK/base/composition.json" "$WORK/composition.json" "$COMMIT")
-if (( PROFILE >= 1918 )); then
+compose_args=("$ROOT" "$BASE/composition.json" "$WORK/composition.json" "$COMMIT")
+if (( PROFILE >= 1918 && PROFILE != 1947 )); then
     SCREEN_ARCHIVE=$(realpath "${4:?screen archive required}")
     SCREEN_PROVENANCE=$(realpath "${5:?screen provenance required}")
     compose_args+=("$SCREEN_ARCHIVE" "$SCREEN_PROVENANCE")
     if (( PROFILE == 1918 || PROFILE == 1919 || PROFILE >= 1924 )); then
         compose_args+=(--profile "$PROFILE")
     fi
-    cp "$SCREEN_PROVENANCE" "$WORK/base/screen-provenance.json"
+    cp "$SCREEN_PROVENANCE" "$BASE/screen-provenance.json"
 fi
 python3 "$COMPOSE" "${compose_args[@]}"
+if (( PROFILE == 1947 )); then
+    python3 "$HERE/test_config_1947.py" "$ROOT"
+fi
 sh -n "$ROOT/etc/init.d/S58u1-device-service"
 bash -n "$ROOT/usr/local/bin/extended-pkg"
 mksquashfs "$ROOT" "$WORK/rootfs-new.img" -comp zstd -noappend -processors 2
@@ -103,7 +118,7 @@ while read -r expected file; do
     [[ "$actual" == "$expected" ]] || { echo "readback mismatch: $file" >&2; exit 1; }
 done < "$WORK/rootfs.sha256"
 mkdir -p "$OUT"
-cp "$WORK/composition.json" "$WORK/rootfs-capacity.json" "$WORK/base/screen-provenance.json" "$OUT/"
+cp "$WORK/composition.json" "$WORK/rootfs-capacity.json" "$BASE/screen-provenance.json" "$OUT/"
 mv "$WORK/$FILE" "$OUT/$FILE"
 printf '%s\n' "$COMMIT" > "$OUT/SOURCE_COMMIT.txt"
 (cd "$OUT" && sha256sum "$FILE" composition.json rootfs-capacity.json screen-provenance.json SOURCE_COMMIT.txt > SHA256SUMS.txt)
