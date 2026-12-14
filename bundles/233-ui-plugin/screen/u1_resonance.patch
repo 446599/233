@@ -1,0 +1,273 @@
+--- a/include/ui_u1_factory_calibration.h
++++ b/include/ui_u1_factory_calibration.h
+@@ -2,6 +2,7 @@
+ #pragma once
+ 
+ #include "ui_timer_guard.h"
++#include "u1_phase_status.h"
+ 
+ #include "core/static_panel_registry.h"
+ #include "overlay_base.h"
+@@ -45,7 +46,9 @@
+     lv_obj_t* widget(const char* name) const;
+     IMoonrakerClient* client_ = nullptr;
+     LvglTimerGuard timer_;
+-    std::string kind_, notice_, homed_, noise_;
++    std::string kind_, notice_, homed_;
++    U1PhaseStatus phase_;
++    std::optional<bool> pending_auto_;
+     int machine_ = -1, head_ = 0, step_ = 0;
+     uint64_t epoch_ = 0;
+     bool eligible_ = false, parked_ = false, read_busy_ = false, motion_ = false;
+--- a/src/ui/calibration/ui_u1_factory_calibration.cpp
++++ b/src/ui/calibration/ui_u1_factory_calibration.cpp
+@@ -28,9 +28,9 @@
+ std::string extruder(int n) {
+     return n ? "extruder" + std::to_string(n) : "extruder";
+ }
+-const std::array<const char*, 14> actions = {"enter", "motors", "next",  "home",    "tool",
++const std::array<const char*, 16> actions = {"enter", "motors", "next",  "home",    "tool",
+                                              "move",  "left",   "right", "capture", "verify",
+-                                             "save",  "noise",  "exit",  "refresh"};
++                                             "save",  "noise",  "auto_on", "auto_off", "exit", "refresh"};
+ int machine_state(const json& object) {
+     auto it = object.find("main_state");
+     if (it != object.end() && it->is_number_integer())
+@@ -55,7 +55,7 @@
+ }
+ void U1FactoryCalibration::register_callbacks() {
+     for (auto key : actions) {
+-        static std::array<std::string, 14> names;
++        static std::array<std::string, actions.size()> names;
+         size_t pos = std::find(actions.begin(), actions.end(), key) - actions.begin();
+         names[pos] = "u1_factory_" + std::string(key);
+         lv_xml_register_event_cb(nullptr, names[pos].c_str(), [](lv_event_t* e) {
+@@ -107,7 +107,8 @@
+             }));
+     }
+     reset_position();
+-    noise_.clear();
++    phase_ = {};
++    pending_auto_.reset();
+     image_.clear();
+     notice_ = "正在核对设备状态";
+     render();
+@@ -151,6 +152,9 @@
+             ++epoch_;
+             client_ = get_moonraker_client();
+             machine_ = -1;
++            phase_ = {};
++            pending_auto_.reset();
++            queued_action_.clear();
+             read_busy_ = eligible_ = entered_ = motion_ = reference_ = false;
+             reset_position();
+             step_ = 0;
+@@ -172,9 +176,13 @@
+                     {"webhooks", {"state"}},
+                     {"machine_state_manager", {"main_state", "action_code"}},
+                     {"toolhead", {"homed_axes", "position"}}};
+-    if (kind_ == "noise")
+-        objects["stepper_resonance_calibrate"] = {"state"};
+-    else {
++    if (kind_ == "noise") {
++        // Query the full alias to support both the legacy and Phase Stepping backends.
++        objects["stepper_resonance_calibrate"] = nullptr;
++        objects["motion_report"] = {"live_velocity", "live_extruder_velocity"};
++        objects["pause_resume"] = {"is_paused"};
++        objects["idle_timeout"] = {"state"};
++    } else {
+         objects["homing_precise_corexy"] = {"use_calibration_origin", "calibrated_origin"};
+         objects["extruder"] = {"real_extruder_stats"};
+     }
+@@ -190,12 +198,23 @@
+                 const auto& head = obj(values, "toolhead");
+                 const auto& ext = obj(values, "extruder");
+                 const auto& source = obj(values, "homing_precise_corexy");
+-                const auto& noise = obj(values, "stepper_resonance_calibrate");
+                 const auto print = json_util::safe_string(obj(values, "print_stats"), "state");
+                 const auto web = json_util::safe_string(obj(values, "webhooks"), "state");
+                 const auto prev = machine_;
+                 machine_ = machine_state(obj(values, "machine_state_manager"));
+-                noise_ = json_util::safe_string(noise, "state");
++                if (kind_ == "noise") {
++                    phase_ = U1PhaseStatus::read(values);
++                    if (pending_auto_) {
++                        notice_ = phase_.automatic == pending_auto_ ? "已确认自动补偿设置"
++                                                                    : "设置未确认，请检查当前状态";
++                        pending_auto_.reset();
++                    } else if (phase_.running() || notice_ == "正在读取结果" ||
++                               notice_ == "未收到原厂校准状态，请检查设备连接" ||
++                               notice_ == "设备连接已改变，请核对原机的校准状态" ||
++                               notice_ == "状态请求未发送") {
++                        notice_.clear();
++                    }
++                }
+                 if (prev != machine_ && machine_ == 0) {
+                     entered_ = false;
+                     step_ = 0;
+@@ -205,7 +224,7 @@
+                     web == "ready" &&
+                     (print == "standby" || print == "complete" || print == "cancelled") &&
+                     machine_ >= 0 &&
+-                    (kind_ == "noise" ? !noise_.empty()
++                    (kind_ == "noise" ? !phase_.state.empty()
+                                       : !ext.empty() && (kind_ == "park" || !source.empty()));
+                 homed_ = json_util::safe_string(head, "homed_axes");
+                 const auto pos = head.find("position");
+@@ -276,8 +295,13 @@
+         return !read_busy_;
+     if (!eligible_ || motion_)
+         return false;
+-    if (kind_ == "noise")
+-        return key == "noise" && machine_ == 0 && noise_ != "calibrating" && noise_ != "homing";
++    if (kind_ == "noise") {
++        if (machine_ != 0 || pending_auto_)
++            return false;
++        if (key == "noise")
++            return phase_.can_start();
++        return (key == "auto_on" || key == "auto_off") && phase_.can_change(key == "auto_on");
++    }
+     if (key == "enter")
+         return machine_ == 0;
+     if (machine_ != (kind_ == "origin" ? 13 : 12))
+@@ -319,6 +343,9 @@
+         return kind_ == "origin" ? "G28 X Y FORCE_CALIBRATION 1\nM400" : "G28 X Y\nM400";
+     if (key == "noise")
+         return "STEPPER_RESONANCE_FACTORY_CALIBRATE";
++    if (key == "auto_on" || key == "auto_off")
++        return key == "auto_on" ? "PHASE_STEPPING_AUTO_ENABLE ENABLE=1"
++                                : "PHASE_STEPPING_AUTO_ENABLE ENABLE=0";
+     const auto name = extruder(head_);
+     if (key == "move")
+         return "MOVE_TO_PARK_CALIBRATION_POINT EXTRUDER=" + name + "\nM400";
+@@ -362,7 +389,11 @@
+     else if (action == "motors")
+         msg = "释放电机以便手动张紧同步带？释放后须重新回零。";
+     else if (action == "noise")
+-        msg = "设备将回零、切换至 T0、测量两轴并自动保存降噪参数。开始前请清空移动路径。";
++        msg = "请清空热床和运动路径。设备将回零、切换到 1 号头并测量双轴，成功后自动保存并启用补偿。";
++    else if (action == "auto_on")
++        msg = "开启自动补偿？设备将在回零后使用已保存的双轴校准数据。";
++    else if (action == "auto_off")
++        msg = "关闭自动补偿？补偿将立即停止，保留已保存的校准数据。";
+     else if (action == "move")
+         msg = fmt::format("将转换器移动至 T{} 的原厂校准位？", head_);
+     else if (action == "verify")
+@@ -410,6 +441,18 @@
+             return;
+         motion_ = false;
+         notice_ = "设备已确认操作";
++        if (kind_ == "noise") {
++            // The RPC acknowledges the command. Only the subsequent snapshot is a result.
++            eligible_ = false;
++            phase_ = {};
++            notice_ = "正在读取结果";
++            if (action != "noise")
++                pending_auto_ = action == "auto_on";
++            // Ignore a poll already in flight when the write completed.
++            ++epoch_;
++            read_busy_ = false;
++            queued_action_.clear();
++        }
+         if (action == "motors")
+             guide(1);
+         if (action == "home" && kind_ == "origin")
+@@ -436,11 +479,19 @@
+             motion_ = false;
+             reset_position();
+             notice_ = "固件未确认操作：" + err.message;
++            if (kind_ == "noise") {
++                eligible_ = false;
++                phase_ = {};
++                notice_ = "操作未确认  " + U1PhaseStatus::reason(err.message);
++                ++epoch_;
++                read_busy_ = false;
++                queued_action_.clear();
++            }
+             query();
+             render();
+         });
+     auto id = client_->send_jsonrpc("printer.gcode.script", {{"script", gcode}}, success, failure,
+-                                    600000, true);
++                                    action == "noise" ? 3600000 : 600000, true);
+     if (!id) {
+         motion_ = false;
+         notice_ = "指令未发送";
+@@ -459,7 +510,7 @@
+             lv_label_set_text(child, text.c_str());
+     };
+     const bool origin = kind_ == "origin", noise = kind_ == "noise";
+-    set("factory_heading", origin ? "回零原点校准" : noise ? "电机降噪校准" : "取放头泊位校准");
++    set("factory_heading", origin ? "回零原点校准" : noise ? "电机共振校准" : "取放头泊位校准");
+ 
+     std::string state = machine_ < 0     ? "状态待确认"
+                         : machine_ == 0  ? "待机"
+@@ -469,16 +520,16 @@
+                                          : "设备正忙";
+     std::string note, filename;
+     if (noise) {
+-        if (noise_ == "completed")
+-            note = "固件已完成测量并保存结果。";
+-        else if (noise_ == "failed")
+-            note = "固件报告测量失败。检查机械状态后可重试。";
+-        else if (noise_ == "homing")
+-            note = "正在回零并准备打印头。";
+-        else if (noise_ == "calibrating")
+-            note = "正在扫描 XY 电机共振。";
+-        else
+-            note = "使用 U1 自带的双轴电机降噪测量，参数由设备保存。";
++        if (machine_ < 0) {
++            state = "等待设备状态";
++        } else {
++            state = phase_.summary();
++            note = phase_.description();
++        }
++        if (auto* start = widget("factory_noise")) {
++            if (auto* label = lv_obj_find_by_name(start, "label"))
++                lv_label_set_text(label, phase_.valid == true ? "重新校准" : "开始校准");
++        }
+     } else if (machine_ == 0)
+         note = "请在技术支持指导下操作，确认平台与转换器运动路径无障碍。";
+     else if (origin && step_ >= 1 && step_ <= 3) {
+@@ -513,7 +564,17 @@
+     }
+     set("factory_status", state);
+     set("factory_instruction", note);
+-    set("factory_feedback", notice_);
++    std::string feedback = notice_;
++    if (noise) {
++        if (machine_ >= 0 && (phase_.running() || (phase_.state == "failed" && !phase_.error.empty())))
++            feedback.clear();
++        else if (machine_ >= 0 && !motion_ && feedback.empty() &&
++                 (!eligible_ || !phase_.can_start() || machine_ != 0))
++            feedback = "请等待设备回到待机状态";
++        if (auto* label = widget("factory_feedback"))
++            lv_obj_set_flag(label, LV_OBJ_FLAG_HIDDEN, feedback.empty());
++    }
++    set("factory_feedback", feedback);
+     auto* img = widget("factory_illustration");
+     if (img) {
+         lv_obj_set_flag(img, LV_OBJ_FLAG_HIDDEN, filename.empty());
+@@ -535,7 +596,8 @@
+         auto* row = widget(("factory_" + std::string(key)).c_str());
+         if (!row)
+             continue;
+-        lv_obj_set_flag(row, LV_OBJ_FLAG_HIDDEN, !allowed(key));
++        const bool polling = noise && std::string(key) == "refresh" && machine_ >= 0;
++        lv_obj_set_flag(row, LV_OBJ_FLAG_HIDDEN, polling || !allowed(key));
+     }
+ }
+ } // namespace helix::ui
+--- a/ui_xml/u1_factory_calibration.xml
++++ b/ui_xml/u1_factory_calibration.xml
+@@ -21,7 +21,9 @@
+       <setting_action_row name="factory_capture" label="记录当前位置" icon="chevron_right" callback="u1_factory_capture"/>
+       <setting_action_row name="factory_verify" label="验证候选取放坐标" icon="chevron_right" callback="u1_factory_verify"/>
+       <setting_action_row name="factory_save" label="保存已验证坐标" icon="chevron_right" callback="u1_factory_save"/>
+-      <setting_action_row name="factory_noise" label="开始电机降噪校准" icon="chevron_right" callback="u1_factory_noise"/>
++      <setting_action_row name="factory_noise" label="开始电机共振校准" icon="sine_wave" callback="u1_factory_noise"/>
++      <setting_action_row name="factory_auto_on" label="开启自动补偿" icon="chevron_right" callback="u1_factory_auto_on"/>
++      <setting_action_row name="factory_auto_off" label="关闭自动补偿" icon="chevron_right" callback="u1_factory_auto_off"/>
+       <setting_action_row name="factory_exit" label="结束并退出校准" icon="chevron_right" callback="u1_factory_exit"/>
+       <setting_action_row name="factory_refresh" label="刷新设备状态" icon="chevron_right" callback="u1_factory_refresh"/>
+     </lv_obj>

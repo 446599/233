@@ -1,0 +1,30 @@
+#!/usr/bin/python3 -B
+"""Publish the four-port U1 default once. Never replace a user's map."""
+import json
+import os
+import sys
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+if sys.argv[1:] != ["start"]:
+    sys.exit(0)
+parent = Path("/oem/printer_data/config/233-ui")
+if parent.is_symlink():
+    sys.exit("233 UI config path is a symlink")
+if not parent.exists():
+    parent.mkdir(mode=0o755)
+    os.chown(parent, 1000, 1000)
+dest = parent / "hub.json"
+if not dest.exists() and not dest.is_symlink():
+    data = Path("/usr/local/share/233/hub.json").read_bytes()
+    assert set(json.loads(data)["hub_ports"]) == {"J1", "J2", "J3", "J4"}
+    with NamedTemporaryFile(dir=parent) as f:
+        f.write(data)
+        f.flush()
+        os.fchmod(f.fileno(), 0o644)
+        os.fchown(f.fileno(), 1000, 1000)
+        os.fsync(f.fileno())
+        try:
+            os.link(f.name, dest)
+        except FileExistsError:
+            pass

@@ -1,0 +1,431 @@
+--- a/src/ui/filament/u1_filament_overview.cpp
++++ b/src/ui/filament/u1_filament_overview.cpp
+@@ -203,6 +203,10 @@
+ U1FilamentOverview::U1FilamentOverview() = default;
+
+ U1FilamentOverview::~U1FilamentOverview() {
++    if (host_ && hub_ && lv_obj_is_valid(hub_)) {
++        auto& p=*plugin_inventory::controller(hub_);
++        p.refresh_home={};
++    }
+     set_secondary_fullscreen(false);
+     if (host_ && !host_parent_) lv_obj_delete(host_);
+     cancel_color_layout_timer();
+@@ -239,7 +243,7 @@
+         fill_obj(page, kScreen(), 0);
+         return page;
+     };
+-    hub_ = make_page();
++    plugin_inventory::controller(hub_)->refresh_home=[this]{ refresh(); };
+     color_page_ = make_page();
+     lv_obj_add_flag(color_page_, LV_OBJ_FLAG_HIDDEN);
+     dryer_page_ = make_page();
+@@ -330,10 +334,19 @@
+                 if (auto* self = static_cast<U1FilamentOverview*>(lv_event_get_user_data(e))) {
+                     const int idx = static_cast<int>(reinterpret_cast<intptr_t>(
+                         lv_obj_get_user_data(static_cast<lv_obj_t*>(lv_event_get_current_target(e)))));
+-                    if (idx == 0) self->on_action_load();
+-                    else if (idx == 1) self->on_action_unload();
+-                    else if (idx == 2) self->on_action_eject();
+-                    else if (idx == 3) self->on_action_dry();
++                    auto& panel=*plugin_inventory::controller(self->hub_);
++                    if (panel.picking) {
++                        plugin_inventory::picked_action(self->hub_,idx);
++                        return;
++                    }
++                    const auto* card=self->selected_slot();
++                    if (!card) return;
++                    if (card->ace<0) {
++                        if (idx==0) self->on_action_load();
++                        if (idx==1) self->on_action_unload();
++                        return;
++                    }
++                    plugin_inventory::native_action(self->hub_,idx,card->ace,card->local_slot,card->head);
+                 }
+             }, this);
+         if (i == 3) lv_obj_set_name(actions_[i], "u1_filament_dry");
+@@ -341,30 +354,24 @@
+                              reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+     }
+
+-    dim_ = make_box(hub_);
+-    lv_obj_set_style_bg_color(dim_, lv_color_black(), LV_PART_MAIN);
+-    lv_obj_set_style_bg_opa(dim_, 70, LV_PART_MAIN);
+-    lv_obj_add_flag(dim_, LV_OBJ_FLAG_CLICKABLE);
+-    lv_obj_add_flag(dim_, LV_OBJ_FLAG_HIDDEN);
+-    lv_obj_add_event_cb(dim_, [](lv_event_t* e) {
+-        if (auto* self = static_cast<U1FilamentOverview*>(lv_event_get_user_data(e)))
+-            self->hide_edit_menu();
+-    }, LV_EVENT_CLICKED, this);
+-
+-    edit_menu_ = make_box(hub_);
+-    outline_obj(edit_menu_, kCard(), kBorder(), 10, 1);
+-    soft_shadow(edit_menu_, 40);
+-    lv_obj_add_flag(edit_menu_, LV_OBJ_FLAG_HIDDEN);
+-    lv_obj_add_flag(edit_menu_, LV_OBJ_FLAG_CLICKABLE);
+-    edit_identify_ = make_soft_button(edit_menu_, "识别", false, [](lv_event_t* e) {
+-        if (auto* self = static_cast<U1FilamentOverview*>(lv_event_get_user_data(e)))
+-            self->on_identify();
+-    }, this);
+-    edit_edit_ = make_soft_button(edit_menu_, "编辑", false, [](lv_event_t* e) {
+-        if (auto* self = static_cast<U1FilamentOverview*>(lv_event_get_user_data(e)))
+-            self->open_edit();
+-    }, this);
+-    lv_obj_set_name(edit_edit_, "u1_filament_edit_slot");
++    auto& panel=*plugin_inventory::controller(hub_);
++    panel.preview_item=make_soft_button(hub_,"多选",false,[](lv_event_t* e) {
++        auto* self=static_cast<U1FilamentOverview*>(lv_event_get_user_data(e));
++        if (!self || self->external_only_) return;
++        auto& p=*plugin_inventory::controller(self->hub_);
++        if (p.batch.running()) {
++            p.batch={};
++            ui_notification_info("耗材","已取消后续操作，当前动作继续。");
++            self->apply_hub_data();
++            return;
++        }
++        if (p.mode || p.calibration_view || p.action_pending) return;
++        self->hide_edit_menu();
++        p.picking=!p.picking;
++        p.preview={};
++        self->apply_hub_data();
++    },this);
++    lv_obj_set_name(panel.preview_item,"u1_filament_multi");
+
+     UI_MANAGED_SUBJECT_INT(external_supply_visible_, 0, "u1_external_supply_visible",
+                            edit_subjects_);
+@@ -432,10 +439,6 @@
+         lv_obj_set_style_text_color(lv_obj_get_child(card.pencil, 0), kMuted(), LV_PART_MAIN);
+         lv_obj_set_style_bg_color(card.well, kElevated(), LV_PART_MAIN);
+     }
+-    lv_obj_set_style_bg_color(dim_, lv_color_black(), LV_PART_MAIN);
+-    lv_obj_set_style_border_color(edit_edit_, kBorder(), LV_PART_MAIN);
+-    lv_obj_set_style_text_color(lv_obj_get_child(edit_edit_, 0), kPrimary(), LV_PART_MAIN);
+-    lv_obj_set_style_text_color(lv_obj_get_child(edit_identify_, 0), kText(), LV_PART_MAIN);
+     refresh_color_widgets();
+     lv_obj_set_style_border_color(sv_cursor_, kText(), LV_PART_MAIN);
+     lv_obj_set_style_bg_color(hue_cursor_, kText(), LV_PART_MAIN);
+@@ -488,6 +491,7 @@
+ void U1FilamentOverview::show_hub() {
+     edit_draft_.reset();
+     show_page(Page::Hub);
++    plugin_inventory::show(hub_);
+ }
+
+ void U1FilamentOverview::show_page(Page page) {
+@@ -539,6 +543,16 @@
+ void U1FilamentOverview::select_card(int index) {
+     if (index < 0 || index >= static_cast<int>(slots_.size()))
+         return;
++    auto& panel=*plugin_inventory::controller(hub_);
++    if (panel.batch.running()) return;
++    if (panel.picking) {
++        const auto& card=slots_[static_cast<size_t>(index)];
++        const auto t=plugin_inventory::target(hub_,card.ace,card.local_slot,card.head);
++        const int port=plugin_inventory::pick_port(t);
++        if (card.connected && port>=0) panel.preview.toggle(port,t.slot,t.key);
++        apply_hub_data();
++        return;
++    }
+     selected_card_ = index;
+     const auto& slot = slots_[static_cast<size_t>(index)];
+     selected_global_ = slot.global_index;
+@@ -572,7 +586,7 @@
+         lv_obj_set_pos(external_title_, row_x, toolbar_y);
+         lv_obj_set_size(external_title_, row_w, kToolbarH);
+     }
+-    const int mode_w = 160;
++    const int mode_w = 132;
+     const int mode_x = group_count > 0 ? row_x : (width - mode_w) / 2;
+     lv_obj_set_pos(mode_bar_, mode_x, toolbar_y);
+     lv_obj_set_size(mode_bar_, mode_w, kToolbarH);
+@@ -580,7 +594,14 @@
+     place_row_cell(mode_ace_, 0, 0, mode_w - 2, kToolbarH - 2, 0, 2, 0);
+     place_row_cell(mode_head_, 0, 0, mode_w - 2, kToolbarH - 2, 1, 2, 0);
+     const int group_x = row_x + mode_w + kCardGap;
+-    const int group_w = row_w - mode_w - kCardGap;
++    constexpr int multi_w = 60;
++    const int group_w = row_w - mode_w - multi_w - 2 * kCardGap;
++    auto* multi = plugin_inventory::controller(hub_)->preview_item;
++    lv_obj_set_hidden(multi, external_only_);
++    lv_obj_set_pos(multi, row_x + row_w - multi_w, toolbar_y);
++    lv_obj_set_size(multi, multi_w, kToolbarH);
++    outline_obj(multi, kPrimarySoft(), kPrimary(), 8, 1);
++    lv_obj_set_style_text_color(lv_obj_get_child(multi, 0), kPrimary(), LV_PART_MAIN);
+     for (int i = 0; i < group_count; ++i) {
+         place_row_cell(group_pills_[static_cast<size_t>(i)], group_x, toolbar_y,
+                        group_w, kToolbarH, i, group_count, kCardGap);
+@@ -631,10 +652,6 @@
+                        i, action_count, kCardGap);
+     }
+
+-    lv_obj_set_pos(dim_, 0, 0);
+-    lv_obj_set_size(dim_, width, height);
+-    lv_obj_move_foreground(dim_);
+-    lv_obj_move_foreground(edit_menu_);
+     laid_out_ = true;
+ }
+
+@@ -800,6 +817,13 @@
+             card.source_unknown = route.ace >= 0 && presence == true && !source &&
+                 backend->upstream_slot(card.head) == slot->global_index;
+         }
++        if (card.ace>=0) {
++            const auto t=plugin_inventory::target(hub_,card.ace,card.local_slot,card.head);
++            plugin_inventory::decorate(card,t);
++            if (edit_draft_ && edit_draft_->original.global_index==card.global_index &&
++                (!card.editable || plugin_inventory::controller(hub_)->editing!=t.identity()))
++                edit_invalidated_=true;
++        }
+         slots_.push_back(std::move(card));
+     }
+     lv_label_set_text(empty_label_, !online ? "打印机离线" : ready ? "当前喷头没有可用料槽 · 检查 ACE 连接"
+@@ -833,6 +857,19 @@
+
+ void U1FilamentOverview::apply_hub_data() {
+     const bool by_ace = showing_ace_;
++    auto& panel=*plugin_inventory::controller(hub_);
++    if (external_only_) {
++        panel.batch={};
++        panel.picking=false;
++        panel.preview={};
++    }
++    const bool multi=panel.picking;
++    const auto red=lv_color_hex(0xe02028);
++    auto* toggle=panel.preview_item;
++    auto* caption=lv_obj_get_child(toggle,0);
++    plugin_inventory::set_caption(caption,panel.batch.running()?"取消":multi?"退出":"多选");
++    outline_obj(toggle,multi?kPrimary():kPrimarySoft(),kPrimary(),8,1);
++    lv_obj_set_style_text_color(caption,multi?kOnPrimary():kPrimary(),LV_PART_MAIN);
+     auto paint_mode = [&](lv_obj_t* btn, bool on) {
+         outline_obj(btn, on ? kCard() : kElevated(), on ? kPrimarySoft() : kElevated(), 8, 1);
+         if (lv_obj_t* label = lv_obj_get_child(btn, 0)) {
+@@ -875,12 +912,26 @@
+     const bool can_eject = can_act && !external && card->inlet_has_filament;
+     const bool can_dry = card && card->connected && backend && !external &&
+         helix::dryer_info(*backend, card->backend_unit).supported;
+-    const std::array<bool, 4> available{can_load, head_action, can_eject, can_dry};
++    std::array<bool, 4> available{can_load, head_action, can_eject, can_dry};
++    if (card && !external) {
++        const auto t=plugin_inventory::target(hub_,card->ace,card->local_slot,card->head);
++        available=t.enabled;
++        for (int i=0;i<3;++i) available[i]=available[i] && can_act;
++        available[0]=available[0] && can_load;
++        available[3]=available[3] && card->connected;
++        lv_label_set_text(lv_obj_get_child(actions_.front(),0),t.loaded?"已进料":"进料");
++    }
++    if (multi) {
++        const auto choices=plugin_inventory::picked_targets(panel);
++        available=choices.available();
++        if (panel.batch.running()) available.fill(false);
++        plugin_inventory::set_caption(lv_obj_get_child(actions_[0],0),"进料");
++    }
+     for (size_t i = 0; i < actions_.size(); ++i) {
+         auto* action = actions_[i];
+         lv_obj_set_hidden(action, external_only_ && i >= 2);
+         const bool enabled = available[i];
+-        const bool primary = enabled && i == 0;
++        const bool primary = enabled && i==0;
+         lv_obj_set_disabled(action, !enabled);
+         apply_font(lv_obj_get_child(action, 0), primary ? "font_body" : "font_small");
+         outline_obj(action, primary ? kPrimary() : kElevated(),
+@@ -904,8 +955,8 @@
+         lv_obj_remove_flag(pill, LV_OBJ_FLAG_HIDDEN);
+         const int group = by_ace ? ace_groups_[static_cast<size_t>(i)].index : i;
+         const bool on = group == (by_ace ? selected_ace_ : selected_head_);
+-        const std::string label = by_ace ? fmt::format("ACE {}", group + 1)
+-            : fmt::format("喷头 {}{}", i + 1, on && unknown_head_source ? " ?" : "");
++        const std::string label = by_ace ? fmt::format("ACE{}", group + 1)
++            : fmt::format("喷头{}{}", i + 1, on && unknown_head_source ? "?" : "");
+         if (lv_obj_t* text = lv_obj_get_child(pill, 0)) {
+             lv_label_set_text(text, label.c_str());
+             apply_font(text, "font_small");
+@@ -924,13 +975,24 @@
+         }
+         const auto& slot = slots_[static_cast<size_t>(i)];
+         lv_obj_remove_flag(w.root, LV_OBJ_FLAG_HIDDEN);
+-        const bool selected = (i == selected_card_);
++        const auto t=multi ? plugin_inventory::target(hub_,slot.ace,slot.local_slot,slot.head)
++                           : plugin_inventory::Target{};
++        const int port=plugin_inventory::pick_port(t);
++        const bool eligible=slot.connected && port>=0;
++        const bool selected=multi ? eligible && panel.preview.keys[port]==t.key &&
++                                    panel.preview.selected(port,t.slot) : i==selected_card_;
+         // Keep border geometry fixed so the pencil and text never shift when selected.
+-        outline_obj(w.root, slot.current ? kLoadedCard() : kCard(), selected ? kPrimary() : kBorder(),
++        outline_obj(w.root, slot.current ? kLoadedCard() : kCard(), selected ? (multi ? red : kPrimary()) : kBorder(),
+                     kCardRadius, kCardBorder);
+         lv_label_set_text(w.title, slot.title.c_str());
+-        if (slot.editable) lv_obj_remove_flag(w.pencil, LV_OBJ_FLAG_HIDDEN);
+-        else lv_obj_add_flag(w.pencil, LV_OBJ_FLAG_HIDDEN);
++        // Reuse the pencil target as a checkbox, without changing card geometry.
++        lv_obj_set_hidden(w.pencil,multi ? !eligible : !slot.editable && slot.ace<0);
++        auto* glyph=lv_obj_get_child(w.pencil,0);
++        const char* symbol=helix::ui::icon::lookup_codepoint(multi?"check":"pencil");
++        plugin_inventory::set_caption(glyph,multi && !selected ? "" : symbol ? symbol : "");
++        outline_obj(w.pencil,multi ? (selected?red:kCard()) : kElevated(),
++                    multi && selected ? red : kBorder(),6,multi?2:1);
++        lv_obj_set_style_text_color(glyph,multi?lv_color_hex(0xffffff):kMuted(),LV_PART_MAIN);
+         // Keep the source warning when needed; ordinary captions contain only
+         // the material/presence state, with current feed marked by the background.
+         lv_label_set_text(w.type, slot.source_unknown ? "来源待确认" : slot.type.c_str());
+@@ -940,9 +1002,11 @@
+         const auto color = slot.has_color ? lv_color_hex(slot.color_rgb) : kMuted();
+         // With no estimate the whole color area is a swatch. A known zero weight
+         // leaves the track empty, with the material color visible on its edge.
+-        const int fill_w = slot.has_weight ? static_cast<int>(std::round(well_w * slot.fill))
++        const int fill_w = !slot.has_color ? 0 : slot.has_weight ? static_cast<int>(std::round(well_w * slot.fill))
+                                            : slot.has_color ? well_w : 0;
+-        lv_obj_set_style_border_color(w.well, slot.has_color && fill_w == 0 ? color : kBorder(),
++        // White and near-white filament need a visible edge on the light theme.
++        const bool light=slot.has_color && (slot.color_rgb&0xf0f0f0u)==0xf0f0f0u;
++        lv_obj_set_style_border_color(w.well, light ? kMuted() : slot.has_color && fill_w == 0 ? color : kBorder(),
+                                       LV_PART_MAIN);
+         lv_obj_set_hidden(w.fill, fill_w <= 0 || well_h <= 0);
+         if (fill_w > 0 && well_h > 0) {
+@@ -953,10 +1017,6 @@
+ }
+
+ void U1FilamentOverview::hide_edit_menu() {
+-    if (dim_)
+-        lv_obj_add_flag(dim_, LV_OBJ_FLAG_HIDDEN);
+-    if (edit_menu_)
+-        lv_obj_add_flag(edit_menu_, LV_OBJ_FLAG_HIDDEN);
+     menu_global_ = -1;
+ }
+
+@@ -964,71 +1024,11 @@
+     if (card < 0 || card >= static_cast<int>(slots_.size()))
+         return;
+     select_card(card);
++    if (plugin_inventory::controller(hub_)->picking) return;
+     const auto* slot = selected_slot();
+-    if (!slot || !slot->editable) return;
++    if (!slot || (!slot->editable && slot->ace<0)) return;
+     menu_global_ = slot->global_index;
+-    const bool identify = slot->ace >= 0;
+-    if (identify) lv_obj_remove_flag(edit_identify_, LV_OBJ_FLAG_HIDDEN);
+-    else lv_obj_add_flag(edit_identify_, LV_OBJ_FLAG_HIDDEN);
+-    // The assigned offsets anchor the popover without flushing layout in the click handler.
+-    const int menu_w = 116;
+-    const int menu_h = (identify ? 2 : 1) * kActionH + 2;
+-    const int W = lv_obj_get_width(host_);
+-    const int H = lv_obj_get_height(host_);
+-    const auto& widgets = cards_[static_cast<size_t>(card)];
+-    const int pencil_x = lv_obj_get_style_x(cards_row_, LV_PART_MAIN) +
+-                         lv_obj_get_style_x(widgets.root, LV_PART_MAIN) +
+-                         kCardBorder + lv_obj_get_style_x(widgets.pencil, LV_PART_MAIN);
+-    const int pencil_y = lv_obj_get_style_y(cards_row_, LV_PART_MAIN) + kCardBorder +
+-                         lv_obj_get_style_y(widgets.pencil, LV_PART_MAIN);
+-    const int mx = std::clamp(pencil_x + kPencilSize - menu_w, kMinMargin,
+-                              W - kMinMargin - menu_w);
+-    const int my = std::min(pencil_y + kPencilSize + 4, H - kMinMargin - menu_h);
+-
+-    lv_obj_set_layout(dim_, LV_LAYOUT_NONE);
+-    lv_obj_add_flag(dim_, LV_OBJ_FLAG_IGNORE_LAYOUT);
+-    lv_obj_add_flag(dim_, LV_OBJ_FLAG_FLOATING);
+-    lv_obj_set_layout(edit_menu_, LV_LAYOUT_NONE);
+-    lv_obj_add_flag(edit_menu_, LV_OBJ_FLAG_IGNORE_LAYOUT);
+-    lv_obj_add_flag(edit_menu_, LV_OBJ_FLAG_FLOATING);
+-    lv_obj_set_pos(dim_, 0, 0);
+-    lv_obj_set_size(dim_, W, H);
+-    lv_obj_set_pos(edit_menu_, mx, my);
+-    lv_obj_set_size(edit_menu_, menu_w, menu_h);
+-    lv_obj_set_pos(edit_identify_, 0, 0);
+-    lv_obj_set_size(edit_identify_, menu_w - 2, kActionH);
+-    fill_obj(edit_identify_, kCard(), 0);
+-    lv_obj_set_style_shadow_opa(edit_identify_, 0, LV_PART_MAIN);
+-    lv_obj_set_pos(edit_edit_, 0, identify ? kActionH : 0);
+-    lv_obj_set_size(edit_edit_, menu_w - 2, kActionH);
+-    fill_obj(edit_edit_, kCard(), 0);
+-    lv_obj_set_style_shadow_opa(edit_edit_, 0, LV_PART_MAIN);
+-    lv_obj_set_style_border_side(edit_edit_, LV_BORDER_SIDE_TOP, LV_PART_MAIN);
+-    lv_obj_set_style_border_width(edit_edit_, 1, LV_PART_MAIN);
+-    lv_obj_set_style_border_color(edit_edit_, kBorder(), LV_PART_MAIN);
+-    if (lv_obj_t* lab = lv_obj_get_child(edit_edit_, 0)) {
+-        lv_obj_set_style_text_color(lab, kPrimary(), LV_PART_MAIN);
+-        apply_font(lab, "font_heading");
+-    }
+-    if (lv_obj_t* lab = lv_obj_get_child(edit_identify_, 0)) {
+-        lv_obj_set_style_text_color(lab, kText(), LV_PART_MAIN);
+-        apply_font(lab, "font_body");
+-    }
+-    lv_obj_remove_flag(dim_, LV_OBJ_FLAG_HIDDEN);
+-    lv_obj_remove_flag(edit_menu_, LV_OBJ_FLAG_HIDDEN);
+-    lv_obj_move_foreground(dim_);
+-    lv_obj_move_foreground(edit_menu_);
+-    spdlog::info("[U1Filament] edit menu shown at {},{}", mx, my);
+-}
+-
+-void U1FilamentOverview::on_identify() {
+-    const int target = menu_global_;
+-    hide_edit_menu();
+-    const auto* slot = selected_slot();
+-    if (!slot || !slot->editable || slot->ace < 0 || slot->global_index != target)
+-        return;
+-    ui::get_material_workspace().open_action(slot->head, slot->backend_unit - 1,
+-                                              "read_tag", {}, slot->local_slot, {}, slot->ace);
++    open_edit();
+ }
+
+ void U1FilamentOverview::build_edit_page() {
+@@ -1099,22 +1099,28 @@
+     }
+
+     edit_draft_.emplace(*slot);
++    if (card->ace>=0) {
++        const auto t=plugin_inventory::target(hub_,card->ace,card->local_slot,card->head);
++        plugin_inventory::controller(hub_)->editing=t.identity();
++        if (card->has_color) edit_draft_->color=card->color_rgb;
++        if (card->type!="未识别") edit_draft_->material=card->type;
++    }
+     edit_backend_ = backend;
+     edit_connection_ = client->connection_generation();
+     edit_serial_ = unit->serial_number;
+     edit_invalidated_ = false;
+     edit_label_ = card->ace < 0 ? card->title
+-        : fmt::format("ACE {} · {} 槽", card->ace + 1, card->local_slot + 1);
++        : fmt::format("ACE{}-{} 同步网页", card->ace + 1, card->local_slot + 1);
+     lv_subject_copy_string(&edit_target_, edit_label_.c_str());
+
+     // The first option carries the exact current string, including aliases and
+     // material names that a tag or the user supplied outside the catalog.
+     edit_materials_.clear();
+-    edit_materials_.push_back(slot->material);
+-    std::string options = slot->material.empty() ? "未设置" : slot->material;
++    edit_materials_.push_back(edit_draft_->material);
++    std::string options = edit_draft_->material.empty() ? "未设置" : edit_draft_->material;
+     std::replace(options.begin(), options.end(), '\n', ' ');
+     for (const auto* name : filament::get_all_material_names()) {
+-        if (slot->material == name) continue;
++        if (edit_draft_->material == name) continue;
+         edit_materials_.emplace_back(name);
+         options += "\n";
+         options += name;
+@@ -1174,6 +1180,18 @@
+     if (!updated) {
+         show_hub();
+         show_feedback("耗材信息已变化，请重新打开编辑");
++        return;
++    }
++    if (const auto bay=multiace::bay_of(target)) {
++        const auto t=plugin_inventory::target(hub_,bay->first,bay->second,slot->mapped_tool);
++        auto& panel=*plugin_inventory::controller(hub_);
++        if (!edit_invalidated_ && !t.key.empty() && t.identity()==panel.editing &&
++            !panel.action_pending && t.state=="ready") {
++            show_hub();
++            plugin_inventory::sync_label(plugin_inventory::controller(hub_),t,updated->material,updated->color_rgb);
++        } else {
++            show_feedback("无法保存，请刷新后重试");
++        }
+         return;
+     }
+     if (updated->material == slot->material && updated->color_rgb == slot->color_rgb) {
+@@ -1455,7 +1473,7 @@
+     const int width = host_w > 1 ? host_w : 480;
+     const int height = host_h > 1 ? host_h : 236;
+     const auto body = page_content(width, height, 192);
+-    constexpr int target_w = 128;
++    constexpr int target_w = 176;
+     constexpr int chip = 22;
+     place_page_heading(color_back_, color_title_, width, target_w);
+     const int target_right = width - kMinMargin;

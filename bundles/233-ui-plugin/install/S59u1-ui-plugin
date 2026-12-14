@@ -1,0 +1,29 @@
+#!/bin/sh
+# Independent of the MultiACE service, including on stop/restart.
+set -eu
+ROOT=/usr/local/share/233-ui-plugin
+PID=/var/run/233-ui-plugin.pid
+export PYTHONDONTWRITEBYTECODE=1
+
+start() {
+    if [ -s "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; then
+        return 0
+    fi
+    rm -f "$PID"
+    start-stop-daemon -S -b -m -p "$PID" -x /usr/bin/python3 -- "$ROOT/service.py"
+}
+
+stop() {
+    if [ -s "$PID" ]; then
+        start-stop-daemon -K -p "$PID" -x /usr/bin/python3 -s TERM || return $?
+        rm -f "$PID"
+    fi
+}
+
+[ "$#" -gt 0 ] || set -- usage
+case "$1" in
+  start) start ;;
+  stop) stop ;;
+  restart) stop && start ;;
+  *) printf 'Usage: %s {start|stop|restart}\n' "$0" >&2; exit 2 ;;
+esac

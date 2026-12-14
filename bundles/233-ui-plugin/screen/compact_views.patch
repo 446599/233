@@ -1,0 +1,235 @@
+--- a/ui_xml/advanced_panel.xml
++++ b/ui_xml/advanced_panel.xml
+@@ -74,14 +74,16 @@
+     <!-- ================================================================== -->
+     <!-- SCROLLABLE CONTENT AREA -->
+     <!-- ================================================================== -->
+-    <lv_obj width="100%" flex_grow="1" style_pad_gap="#u1_card_gap" flex_flow="column" scrollable="true" style_bg_color="#screen_bg" name="more_scroll" scrollbar_mode="auto" scroll_dir="ver" height="0" style_pad_hor="#u1_page_pad" style_pad_top="#space_xs" style_pad_bottom="#u1_card_gap">
++    <!-- Retain a separate native scroll position per category. Keep the contents
++         mounted so switching tabs never changes another list's scroll range. -->
++    <lv_obj width="100%" flex_grow="1" style_pad_gap="#u1_card_gap" flex_flow="column" scrollable="true" style_bg_color="#screen_bg" name="more_scroll_tools" scrollbar_mode="auto" scroll_dir="ver" height="0" style_pad_left="#u1_page_pad" style_pad_right="#u1_card_pad_roomy" style_pad_top="#space_xs" style_pad_bottom="#u1_card_gap">
++      <bind_flag_if_not_eq subject="u1_more_category" flag="hidden" ref_value="0"/>
+       <!-- Disable settings rows when printer not connected or klippy not ready -->
+       <!-- ================================================================== -->
+       <!-- TOOLS SECTION -->
+       <!-- ================================================================== -->
+       <lv_obj name="group_tools" width="100%" height="content" flex_flow="column" style_pad_all="0" style_pad_gap="#u1_card_gap" scrollable="false">
+         <bind_state_if_not_eq subject="nav_buttons_enabled" state="disabled" ref_value="1"/>
+-        <bind_flag_if cond="u1_more_category ne 0" flag="hidden"/>
+         <responsive_grid name="more_tool_tiles" min_col_width="#u1_advanced_tile_min_width" max_cols="2" fit_items="false" style_pad_column="#u1_card_gap" style_pad_row="#u1_card_gap">
+           <!-- Macro Browser -->
+           <u1_settings_tile name="row_macros" label="宏命令" icon="script_text" description="运行打印宏" height="#u1_advanced_tile_height" label_lines="2">
+@@ -129,12 +131,15 @@
+           <setting_info_row name="row_no_spoolman" label="Spoolman" icon="spoolman" value="Not configured"/>
+         </lv_obj>
+       </lv_obj>
+-      <!-- ================================================================== -->
+-      <!-- AUTOMATION SECTION -->
++    </lv_obj>
++    <lv_obj width="100%" flex_grow="1" style_pad_gap="#u1_card_gap" flex_flow="column" scrollable="true" style_bg_color="#screen_bg" name="more_scroll_system" scrollbar_mode="auto" scroll_dir="ver" height="0" style_pad_left="#u1_page_pad" style_pad_right="#u1_card_pad_roomy" style_pad_top="#space_xs" style_pad_bottom="#u1_card_gap">
++      <bind_flag_if_not_eq subject="u1_more_category" flag="hidden" ref_value="2"/>
++      <!-- ================================================================== -->
++      <!-- POWER AND AUTOMATION -->
+       <!-- ================================================================== -->
+       <responsive_grid name="group_power" min_col_width="#u1_advanced_tile_min_width" max_cols="2" fit_items="false" style_pad_column="#u1_card_gap" style_pad_row="#u1_card_gap">
+         <bind_state_if_not_eq subject="nav_buttons_enabled" state="disabled" ref_value="1"/>
+-        <bind_flag_if cond="u1_more_category ne 2 or platform_host_power_supported eq 0" flag="hidden"/>
++        <bind_flag_if_eq subject="platform_host_power_supported" flag="hidden" ref_value="0"/>
+         <!-- Shutdown / Reboot — both rows open the same dialog (which presents
+            both actions plus, on dual-host, the printer/screen/both scope). -->
+         <u1_settings_tile name="row_shutdown" label="关机" icon="power" description="关闭打印机或屏幕" height="#u1_advanced_tile_height" label_lines="2">
+@@ -145,7 +150,6 @@
+         </u1_settings_tile>
+       </responsive_grid>
+       <lv_obj width="100%" height="content" style_pad_left="#space_md" style_pad_right="#space_md" style_pad_top="#space_sm" style_pad_bottom="#space_sm" style_pad_gap="#u1_card_gap" scrollable="false" name="more_recovery_actions" style_pad_all="0">
+-        <bind_flag_if cond="u1_more_category ne 2" flag="hidden"/>
+         <bind_style_if name="estop_bar_column" cond="ui_is_portrait"/>
+         <bind_style_if name="estop_bar_row" cond="ui_is_portrait" invert="true"/>
+         <ui_button name="advanced_estop_btn" style_radius="#u1_card_radius" height="#u1_touch_target" icon="alert_octagon" text="E-Stop (M112)" variant="danger">
+@@ -171,7 +175,6 @@
+       </lv_obj>
+       <lv_obj name="group_automation" width="100%" height="content" flex_flow="column" style_pad_all="0" style_pad_gap="#u1_card_gap" scrollable="false">
+         <bind_state_if_not_eq subject="nav_buttons_enabled" state="disabled" ref_value="1"/>
+-        <bind_flag_if cond="u1_more_category ne 2" flag="hidden"/>
+         <text_body width="100%" text="扩展与自动化" style_text_font="#font_body_bold" style_text_color="#text_muted" style_margin_top="#space_xs"/>
+         <responsive_grid name="more_extension_tiles" min_col_width="#u1_advanced_tile_min_width" max_cols="2" fit_items="false" style_pad_column="#u1_card_gap" style_pad_row="#u1_card_gap">
+           <!-- Timelapse Videos -->
+@@ -244,12 +247,14 @@
+           <setting_info_row name="row_helix_macros_restart_pending" label="Helper Macros" icon="script_text" value="Restart pending"/>
+         </lv_obj>
+       </lv_obj>
++    </lv_obj>
++    <lv_obj width="100%" flex_grow="1" style_pad_gap="#u1_card_gap" flex_flow="column" scrollable="true" style_bg_color="#screen_bg" name="more_scroll_calibration" scrollbar_mode="auto" scroll_dir="ver" height="0" style_pad_left="#u1_page_pad" style_pad_right="#u1_card_pad_roomy" style_pad_top="#space_xs" style_pad_bottom="#u1_card_gap">
++      <bind_flag_if_not_eq subject="u1_more_category" flag="hidden" ref_value="1"/>
+       <!-- ================================================================== -->
+       <!-- CALIBRATION SECTION -->
+       <!-- ================================================================== -->
+       <responsive_grid name="group_calibration" min_col_width="#u1_advanced_tile_min_width" max_cols="2" fit_items="false" style_pad_column="#u1_card_gap" style_pad_row="#u1_card_gap">
+         <bind_state_if_not_eq subject="nav_buttons_enabled" state="disabled" ref_value="1"/>
+-        <bind_flag_if cond="u1_more_category ne 1" flag="hidden"/>
+         <u1_settings_tile name="row_bed_mesh_view" label="热床网格" icon="grid_large" description="查看高度与平整度" height="#u1_advanced_tile_height" label_lines="2">
+           <bind_flag_if_eq subject="printer_has_bed_mesh" flag="hidden" ref_value="0"/>
+           <event_cb trigger="clicked" callback="on_calibration_bed_mesh"/>
+@@ -320,18 +325,6 @@
+           <event_cb trigger="clicked" callback="on_pid_tuning_clicked"/>
+         </u1_settings_tile>
+       </responsive_grid>
+-      <!-- ================================================================== -->
+-      <!-- POWER SECTION -->
+-      <!-- ================================================================== -->
+-      <!-- Both rows open the same dialog the home-panel power widget uses,
+-           which handles single-/dual-host scope and confirms the action.
+-           Hidden whole (header + rows) on platforms without host power
+-           controls (Android) — see platform_host_power_supported in
+-           app_globals.cpp. -->
+-      <!-- Bottom padding for scroll -->
+     </lv_obj>
+-    <!-- ================================================================== -->
+-    <!-- PINNED EMERGENCY BAR (non-scrolling, always enabled) -->
+-    <!-- ================================================================== -->
+   </view>
+ </component>
+--- a/ui_xml/print_tune_panel.xml
++++ b/ui_xml/print_tune_panel.xml
+@@ -6,6 +6,7 @@
+     <!-- Two 44px targets and one 8px gap fit inside the scrolling body. -->
+     <px name="u1_speed_grid_min_height" value="96"/>
+     <px name="u1_speed_grid_max_height" value="156"/>
++    <px name="u1_pa_step_width" value="84"/>
+   </consts>
+   <!-- Styles for Z-offset step amount radio buttons (L040: TWO bind_styles per button) -->
+   <styles>
+@@ -85,12 +86,12 @@
+       </ui_button>
+     </lv_obj>
+     <!-- Original tuning controls remain accessible from More tuning. -->
+-    <lv_obj name="overlay_content" width="100%" height="0" flex_grow="1" flex_flow="column" style_pad_gap="#u1_card_gap" style_pad_all="#u1_page_pad" scrollable="false">
++    <lv_obj name="overlay_content" width="100%" height="0" flex_grow="1" flex_flow="column" style_pad_gap="#u1_card_gap" style_pad_all="#u1_page_pad" style_pad_right="0" scrollable="false">
+       <bind_flag_if_eq subject="tune_show_advanced" flag="hidden" ref_value="0"/>
+       <!-- Disable content when printer not connected or klippy not ready -->
+       <bind_state_if_not_eq subject="nav_buttons_enabled" state="disabled" ref_value="1"/>
+       <lv_obj name="tune_advanced_scroll" width="100%" height="0" flex_grow="1"
+-              flex_flow="column" style_pad_all="0" style_pad_gap="#u1_card_gap"
++              flex_flow="column" style_pad_all="0" style_pad_right="#u1_card_pad_roomy" style_pad_gap="#u1_card_gap"
+               scrollable="true" scroll_dir="ver" scrollbar_mode="auto">
+         <!-- Fit both adjustment groups in the first landscape viewport. -->
+         <lv_obj name="speed_flow_row" width="100%" height="content" style_pad_all="0" scrollable="false" style_pad_gap="#u1_card_gap">
+@@ -166,7 +167,7 @@
+                             style_text_font="#u1_aux_font" style_text_color="#text_muted" long_mode="dots" clickable="false" event_bubble="true"/>
+               </lv_obj>
+             </lv_obj>
+-            <lv_obj width="100%" height="content" style_pad_all="0" flex_flow="row" style_pad_gap="#space_xxs" scrollable="false">
++            <lv_obj width="100%" height="content" style_pad_all="0" flex_flow="row" style_pad_gap="#u1_compact_gap" scrollable="false">
+               <ui_button name="btn_flow_minus_5" width="0" style_min_width="0" style_pad_hor="0" height="#u1_touch_target" flex_grow="1" text="-5%" variant="outline" style_radius="#u1_card_radius" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap">
+                 <event_cb trigger="clicked" callback="on_tune_flow_adjust" user_data="-5"/>
+               </ui_button>
+@@ -182,13 +183,19 @@
+             </lv_obj>
+           </lv_obj>
+         </lv_obj>
+-        <!-- Reset Speed & Flow, with live pressure advance beside it; the PA group
+-             wraps under the button where the row is too narrow for both. -->
+-        <lv_obj name="reset_pa_row" width="100%" height="content" style_pad_all="0" flex_flow="row_wrap" style_pad_gap="#space_xs" style_flex_cross_place="center" scrollable="false">
+-          <ui_button name="btn_reset" variant="secondary" height="#u1_touch_target" flex_grow="1" style_min_width="40%" icon="refresh" text="恢复速度与流量 100%" style_pad_hor="#u1_compact_gap" style_radius="#u1_card_radius" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap">
+-            <event_cb trigger="clicked" callback="on_tune_reset_clicked"/>
+-          </ui_button>
+-          <tune_pa_row name="tune_pa_row"/>
++        <!-- Reset applies only to speed and flow. PA has its own touch row. -->
++        <ui_button name="btn_reset" width="100%" variant="secondary" height="#u1_touch_target" icon="refresh" text="恢复速度与流量 100%" style_pad_hor="#u1_compact_gap" style_radius="#u1_card_radius" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap">
++          <event_cb trigger="clicked" callback="on_tune_reset_clicked"/>
++        </ui_button>
++        <lv_obj name="u1_pressure_card" width="100%" height="content" style_pad_all="#u1_card_pad_roomy"
++                flex_flow="row_wrap" style_pad_gap="#u1_card_gap" style_flex_cross_place="center"
++                style_flex_main_place="space_between" scrollable="false">
++          <style name="styles.u1_card"/>
++          <text_body text="压力提前">
++            <bind_flag_if cond="tune_pa_session_active eq 1 or ui_breakpoint eq 0" flag="hidden"/>
++          </text_body>
++          <tune_pa_row name="tune_pa_row" step_width="#u1_pa_step_width" gap="#u1_card_gap"
++                       minus_text="-0.001" plus_text="+0.001"/>
+         </lv_obj>
+         <!-- Z-Offset Baby Stepping Section (flex_grow claims remaining space, content aligned to bottom) -->
+         <lv_obj name="z_offset_section" width="100%" height="content" style_pad_all="#u1_card_pad" flex_flow="column" style_pad_gap="#space_xs" scrollable="false" style_bg_color="#card_bg" style_bg_opa="255" style_radius="#u1_card_radius" style_border_width="1" style_border_color="#border">
+@@ -211,30 +218,30 @@
+               <!-- Amount selectors (left) + direction buttons (right) -->
+               <lv_obj width="100%" height="content" style_pad_all="0" flex_flow="row" style_pad_gap="#space_sm" style_flex_cross_place="center" scrollable="false">
+                 <!-- Amount selector buttons (radio-style: one active at a time) -->
+-                <lv_obj height="content" flex_grow="1" style_pad_all="0" flex_flow="row" style_pad_gap="#space_xxs" scrollable="false">
+-                  <ui_button name="btn_z_step_0" height="#u1_touch_target" flex_grow="1" text="0.05" style_pad_hor="#u1_compact_gap" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap">
++                <lv_obj height="content" flex_grow="1" style_pad_all="0" flex_flow="row" style_pad_gap="#u1_compact_gap" scrollable="false">
++                  <ui_button name="btn_z_step_0" width="0" style_min_width="0" height="#u1_touch_target" flex_grow="1" text="0.05" style_pad_hor="#u1_compact_gap" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap">
+                     <bind_style_if name="z_step_selected" cond="z_step_selected_idx eq 0"/>
+                     <bind_style_if name="z_step_unselected" cond="z_step_selected_idx ne 0"/>
+                     <event_cb trigger="clicked" callback="on_tune_z_step" user_data="0"/>
+                   </ui_button>
+-                  <ui_button name="btn_z_step_1" height="#u1_touch_target" flex_grow="1" text="0.025" style_pad_hor="#u1_compact_gap" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap">
++                  <ui_button name="btn_z_step_1" width="0" style_min_width="0" height="#u1_touch_target" flex_grow="1" text="0.025" style_pad_hor="#u1_compact_gap" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap">
+                     <bind_style_if name="z_step_selected" cond="z_step_selected_idx eq 1"/>
+                     <bind_style_if name="z_step_unselected" cond="z_step_selected_idx ne 1"/>
+                     <event_cb trigger="clicked" callback="on_tune_z_step" user_data="1"/>
+                   </ui_button>
+-                  <ui_button name="btn_z_step_2" height="#u1_touch_target" flex_grow="1" text="0.01" style_pad_hor="#u1_compact_gap" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap">
++                  <ui_button name="btn_z_step_2" width="0" style_min_width="0" height="#u1_touch_target" flex_grow="1" text="0.01" style_pad_hor="#u1_compact_gap" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap">
+                     <bind_style_if name="z_step_selected" cond="z_step_selected_idx eq 2"/>
+                     <bind_style_if name="z_step_unselected" cond="z_step_selected_idx ne 2"/>
+                     <event_cb trigger="clicked" callback="on_tune_z_step" user_data="2"/>
+                   </ui_button>
+-                  <ui_button name="btn_z_step_3" height="#u1_touch_target" flex_grow="1" text="0.005" style_pad_hor="#u1_compact_gap" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap">
++                  <ui_button name="btn_z_step_3" width="0" style_min_width="0" height="#u1_touch_target" flex_grow="1" text="0.005" style_pad_hor="#u1_compact_gap" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap">
+                     <bind_style_if name="z_step_selected" cond="z_step_selected_idx eq 3"/>
+                     <bind_style_if name="z_step_unselected" cond="z_step_selected_idx ne 3"/>
+                     <event_cb trigger="clicked" callback="on_tune_z_step" user_data="3"/>
+                   </ui_button>
+                 </lv_obj>
+                 <!-- Direction buttons stacked vertically -->
+-                <lv_obj width="#z_tune_dir_col_w" height="content" style_pad_all="0" flex_flow="column" style_pad_gap="#space_xxs" scrollable="false">
++                <lv_obj width="#z_tune_dir_col_w" height="content" style_pad_all="0" flex_flow="column" style_pad_gap="#u1_compact_gap" scrollable="false">
+                   <ui_button name="btn_z_farther" width="100%" icon="arrow_up" bind_icon="tune_z_farther_icon">
+                     <event_cb trigger="clicked" callback="on_tune_z_adjust" user_data="1"/>
+                   </ui_button>
+--- a/ui_xml/components/tune_pa_row.xml
++++ b/ui_xml/components/tune_pa_row.xml
+@@ -2,14 +2,16 @@
+ <!-- Copyright (C) 2025-2026 356C LLC -->
+ <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+ <component>
+-  <!-- Live pressure advance for the active extruder, sharing a row with the
+-       speed and flow reset in both orientations of the print tune panel (it
+-       wraps under it where the row is too narrow). The value is the printer's
+-       own report, so a step that Klipper refused never shows as applied. The
+-       Tuner button appears only while a pressure-advance test print runs, as
+-       the way back to the full-screen tuner. -->
++  <!-- Keep the compact portrait defaults. U1 landscape provides room for full
++       step labels, still using the printer report and the same nudge actions. -->
++  <api>
++    <prop name="step_width" type="string" default="#tune_pa_btn_w"/>
++    <prop name="gap" type="string" default="#space_xxs"/>
++    <prop name="minus_text" type="string" default="-.001"/>
++    <prop name="plus_text" type="string" default="+.001"/>
++  </api>
+   <view name="tune_pa_row"
+-        width="content" height="content" style_pad_all="0" flex_flow="row" style_pad_gap="#space_xxs"
++        width="content" height="content" style_pad_all="0" flex_flow="row" style_pad_gap="$gap"
+         style_flex_cross_place="center" scrollable="false">
+     <text_small text="PA" style_text_color="#text_muted"/>
+     <text_heading name="pa_display" bind_text="tune_pa_display" style_pad_right="#space_xs"/>
+@@ -17,16 +19,15 @@
+       <bind_flag_if_eq subject="tune_pa_session_active" flag="hidden" ref_value="0"/>
+       <event_cb trigger="clicked" callback="on_tune_open_pa_tuner"/>
+     </ui_button>
+-    <!-- Coarse steps give way in portrait and on the smallest panels, where the
+-         row shares its width with the reset button. -->
++    <!-- Keep the original breakpoint gate for coarse steps. -->
+     <ui_button name="btn_pa_minus_5" width="#tune_pa_btn_w" height="#u1_touch_target" style_min_width="#u1_touch_target" style_pad_hor="0" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap" text="-.005">
+       <bind_flag_if cond="ui_is_portrait eq 1 or ui_breakpoint le 1" flag="hidden"/>
+       <event_cb trigger="clicked" callback="on_tune_pa_adjust" user_data="-5"/>
+     </ui_button>
+-    <ui_button name="btn_pa_minus_1" width="#tune_pa_btn_w" height="#u1_touch_target" style_min_width="#u1_touch_target" style_pad_hor="0" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap" text="-.001">
++    <ui_button name="btn_pa_minus_1" width="$step_width" style_radius="#u1_card_radius" height="#u1_touch_target" style_min_width="#u1_touch_target" style_pad_hor="0" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap" text="$minus_text">
+       <event_cb trigger="clicked" callback="on_tune_pa_adjust" user_data="-1"/>
+     </ui_button>
+-    <ui_button name="btn_pa_plus_1" width="#tune_pa_btn_w" height="#u1_touch_target" style_min_width="#u1_touch_target" style_pad_hor="0" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap" text="+.001">
++    <ui_button name="btn_pa_plus_1" width="$step_width" style_radius="#u1_card_radius" height="#u1_touch_target" style_min_width="#u1_touch_target" style_pad_hor="0" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap" text="$plus_text">
+       <event_cb trigger="clicked" callback="on_tune_pa_adjust" user_data="1"/>
+     </ui_button>
+     <ui_button name="btn_pa_plus_5" width="#tune_pa_btn_w" height="#u1_touch_target" style_min_width="#u1_touch_target" style_pad_hor="0" style_pad_top="#u1_compact_gap" style_pad_bottom="#u1_compact_gap" text="+.005">

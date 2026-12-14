@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>233 耗材状态</title>
+<link rel="stylesheet" href="material.css">
+<main>
+  <header><h1 id="title">233 耗材状态</h1><label for="language">语言 / Language</label>
+    <select id="language"><option value="zh">中文</option><option value="en">English</option></select></header>
+  <nav aria-label="页面">
+    <button id="tab-material" type="button" aria-pressed="true">耗材状态</button>
+    <button id="tab-calibration" type="button" aria-pressed="false">料路测量</button>
+  </nav>
+  <p id="status" role="status">正在读取…</p>
+  <p id="action-message" role="status" hidden></p>
+  <section id="material-view">
+    <section id="heads" class="grid" aria-label="喷头"></section>
+    <section id="hubs" class="grid" aria-label="料盒"></section>
+  </section>
+  <section id="calibration-view" hidden>
+    <p id="calibration-description"></p>
+    <p id="calibration-state" role="status">正在读取校准状态…</p>
+    <p id="calibration-measurements"></p>
+    <div id="calibration-route" class="route-fields">
+      <label><span id="label-jack">Hub 插口</span><select id="cal-jack"></select></label>
+      <label><span id="label-slot">ACE 槽位</span><select id="cal-slot"></select></label>
+      <label><span id="label-head">目标喷头</span><select id="cal-head"></select></label>
+      <label><span id="label-scope">保存范围</span><select id="cal-scope">
+        <option value="ace">整台 ACE</option><option value="slot" selected>单槽</option>
+      </select></label>
+    </div>
+    <p id="calibration-hint"></p>
+    <p id="calibration-message" role="status" hidden></p>
+    <section id="calibration-controls" class="grid" aria-label="校准操作"></section>
+  </section>
+</main>
+<script type="module" src="material.mjs"></script>
+</html>

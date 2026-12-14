@@ -1,0 +1,233 @@
+--- a/include/u1_home_overview.h
++++ b/include/u1_home_overview.h
+@@ -3,6 +3,7 @@
+
+ #include "ui_coalesced_timer.h"
+ #include "ui_observer_guard.h"
++#include "u1_fan_readout.h"
+ #include "ui_widget_ref.h"
+
+ #include "gcode_preview_fetcher.h"
+@@ -42,7 +43,6 @@
+     void observe();
+     void update_light();
+     void update_speed();
+-    void update_fan();
+     void update_remaining();
+     void update_nozzles();
+     void update_active_tool();
+@@ -68,8 +68,7 @@
+
+     lv_subject_t light_text_subject_{};
+     char light_text_buf_[12]{};
+-    lv_subject_t fan_text_subject_{};
+-    char fan_text_buf_[12]{};
++    U1FanReadout fan_readout_;
+     lv_subject_t speed_text_subject_{};
+     char speed_text_buf_[12]{};
+     lv_subject_t remaining_text_subject_{};
+@@ -82,7 +81,6 @@
+     ObserverGuard light_config_observer_;
+     ObserverGuard light_state_observer_;
+     ObserverGuard speed_observer_;
+-    ObserverGuard fan_observer_;
+     ObserverGuard remaining_observer_;
+     ObserverGuard active_tool_observer_;
+     ObserverGuard tools_observer_;
+--- a/include/ui_panel_controls.h
++++ b/include/ui_panel_controls.h
+@@ -6,6 +6,7 @@
+ #include "ui_component_keypad.h"
+ #include "ui_heater_icon_binder.h"
+ #include "ui_observer_guard.h"
++#include "u1_fan_readout.h"
+ #include "ui_panel_base.h"
+ #include "ui_print_tune_overlay.h"
+ #include "ui_temperature_utils.h"
+@@ -244,6 +245,7 @@
+
+     /// @brief Temperature observer bundle (nozzle + bed temps)
+     helix::ui::TemperatureObserverBundle<ControlsPanel> temp_observers_;
++    helix::U1FanReadout u1_fan_readout_;
+     ObserverGuard fan_observer_;
+     ObserverGuard fans_version_observer_;      // Multi-fan list changes
+     ObserverGuard temp_sensor_count_observer_; // Temp sensor list changes
+--- a/src/ui/home/u1_home_overview.cpp
++++ b/src/ui/home/u1_home_overview.cpp
+@@ -54,6 +54,60 @@
+ }
+
+ } // namespace
++
++void U1FanReadout::init(SubjectManager& subjects, bool compact) {
++    compact_ = compact;
++    UI_MANAGED_SUBJECT_STRING(caption_, caption_buffer_, "风扇",
++                              compact ? "u1_home_fan_caption" : "u1_controls_fan_caption", subjects);
++    UI_MANAGED_SUBJECT_STRING(speed_, speed_buffer_, "—",
++                              compact ? "u1_home_fan_text" : "u1_controls_fan_text", subjects);
++}
++
++void U1FanReadout::stop() {
++    reported_.reset();
++    speed_lifetime_.reset();
++    mounted_.reset();
++    topology_.reset();
++    discovery_.reset();
++    printer_ = nullptr;
++}
++
++void U1FanReadout::watch(PrinterState& printer) {
++    stop();
++    printer_ = &printer;
++    auto& tools = ToolState::instance();
++    const auto changed = [](U1FanReadout* self, int) { self->rebind(); };
++    mounted_ = ui::observe<int>(tools.get_active_tool_subject(), this, changed,
++                                tools.get_subjects_lifetime());
++    topology_ = ui::observe<int>(tools.get_tools_version_subject(), this, changed,
++                                 tools.get_subjects_lifetime());
++    discovery_ = ui::observe<int>(printer.fan_state().get_fans_version_subject(), this, changed,
++                                  printer.get_subjects_lifetime());
++    rebind();
++}
++
++void U1FanReadout::rebind() {
++    if (!printer_) return;
++    reported_.reset();
++    speed_lifetime_.reset();
++    auto& fans = printer_->fan_state();
++    const auto reading = u1_fan_reading(ToolState::instance().active_tool(), fans.get_fans(), compact_);
++    if (!reading.object.empty()) {
++        if (auto* speed = fans.get_fan_speed_subject(reading.object, speed_lifetime_)) {
++            reported_ = ui::observe<int>(speed, this,
++                [](U1FanReadout* self, int) { self->refresh(); }, speed_lifetime_);
++        }
++    }
++    refresh();
++}
++
++void U1FanReadout::refresh() {
++    if (!printer_) return;
++    const auto reading = u1_fan_reading(ToolState::instance().active_tool(),
++                                        printer_->fan_state().get_fans(), compact_);
++    lv_subject_copy_string(&caption_, reading.caption.c_str());
++    lv_subject_copy_string(&speed_, reading.speed.c_str());
++}
+
+ U1HomeOverview::U1HomeOverview(PrinterState& printer_state, IMoonrakerAPI* api)
+     : printer_state_(printer_state), api_(api) {
+@@ -88,7 +142,7 @@
+     light_config_observer_.reset();
+     light_state_observer_.reset();
+     speed_observer_.reset();
+-    fan_observer_.reset();
++    fan_readout_.stop();
+     remaining_observer_.reset();
+     active_tool_observer_.reset();
+     tools_observer_.reset();
+@@ -117,7 +171,6 @@
+     observe();
+     update_light();
+     update_speed();
+-    update_fan();
+     update_remaining();
+     update_nozzles();
+     update_active_tool();
+@@ -129,7 +182,7 @@
+     }
+     UI_MANAGED_SUBJECT_STRING(light_text_subject_, light_text_buf_, "未知", "u1_home_light_text",
+                               subjects_);
+-    UI_MANAGED_SUBJECT_STRING(fan_text_subject_, fan_text_buf_, "0%", "u1_home_fan_text", subjects_);
++    fan_readout_.init(subjects_, true);
+     UI_MANAGED_SUBJECT_STRING(speed_text_subject_, speed_text_buf_, "100%", "u1_home_speed_text",
+                               subjects_);
+     UI_MANAGED_SUBJECT_STRING(remaining_text_subject_, remaining_text_buf_, "剩余 --",
+@@ -171,9 +224,7 @@
+         speed_observer_ = helix::ui::observe<int>(
+             speed, this, [](U1HomeOverview* self, int) { self->update_speed(); }, lifetime);
+     }
+-    fan_observer_ = helix::ui::observe<int>(
+-        printer_state_.fan_state().get_fan_speed_subject(), this,
+-        [](U1HomeOverview* self, int) { self->update_fan(); }, lifetime);
++    fan_readout_.watch(printer_state_);
+     if (lv_subject_t* remain = printer_state_.print_state().get_print_time_left_subject()) {
+         remaining_observer_ = helix::ui::observe<int>(
+             remain, this, [](U1HomeOverview* self, int) { self->update_remaining(); }, lifetime);
+@@ -349,13 +400,6 @@
+     char buf[12];
+     std::snprintf(buf, sizeof(buf), "%d%%", percent);
+     copy_text(&speed_text_subject_, speed_text_buf_, sizeof(speed_text_buf_), buf);
+-}
+-
+-void U1HomeOverview::update_fan() {
+-    char buf[12];
+-    std::snprintf(buf, sizeof(buf), "%d%%",
+-                  lv_subject_get_int(printer_state_.fan_state().get_fan_speed_subject()));
+-    copy_text(&fan_text_subject_, fan_text_buf_, sizeof(fan_text_buf_), buf);
+ }
+
+ void U1HomeOverview::update_remaining() {
+--- a/src/ui/controls/ui_panel_controls.cpp
++++ b/src/ui/controls/ui_panel_controls.cpp
+@@ -168,6 +168,7 @@
+     UI_MANAGED_SUBJECT_STRING(fan_speed_subject_, fan_speed_buf_, lv_tr("Off"),
+                               "controls_fan_speed", subjects_);
+     UI_MANAGED_SUBJECT_INT(fan_pct_subject_, 0, "controls_fan_pct", subjects_);
++    u1_fan_readout_.init(subjects_, false);
+
+     quick_actions_.init_subjects(subjects_);
+
+@@ -342,6 +343,7 @@
+         return;
+     }
+
++    u1_fan_readout_.stop();
+     temp_observers_.clear();
+     subjects_.deinit_all();
+
+@@ -566,6 +568,8 @@
+                 self->update_chamber_temp_display();
+         },
+         chamber_mode_lifetime_);
++
++    u1_fan_readout_.watch(printer_state_);
+
+     // Subscribe to fan updates (skip formatting when hidden)
+     fan_observer_ = observe<int>(
+--- a/ui_xml/components/u1_home_overview.xml
++++ b/ui_xml/components/u1_home_overview.xml
+@@ -168,7 +168,7 @@
+               scrollable="false" clickable="true">
+         <event_cb trigger="clicked" callback="u1_home_fan"/>
+         <style name="styles.u1_card"/>
+-        <text_small width="100%" style_text_align="center" text="风扇" style_text_color="#text_muted" style_text_font="#u1_aux_font" clickable="false"/>
++        <text_small width="100%" style_text_align="center" bind_text="u1_home_fan_caption" style_text_color="#text_muted" style_text_font="#u1_aux_font" clickable="false"/>
+         <text_body width="100%" style_text_align="center" bind_text="u1_home_fan_text" style_text_font="#u1_body_font" clickable="false"/>
+       </lv_obj>
+       <lv_obj name="u1_light_card" width="#u1_home_stat_width" height="100%" flex_flow="column"
+--- a/ui_xml/components/u1_controls_overview.xml
++++ b/ui_xml/components/u1_controls_overview.xml
+@@ -109,9 +109,9 @@
+         <lv_obj width="100%" height="0" flex_grow="1" flex_flow="column" style_pad_all="0"
+                 style_pad_gap="#u1_compact_gap" style_flex_main_place="center" clickable="false"
+                 event_bubble="true" scrollable="false">
+-          <text_heading bind_text="controls_fan_speed" width="100%" height="#u1_progress_line" style_text_font="#u1_heading_font" style_text_color="#text" long_mode="dots"
++          <text_heading bind_text="u1_controls_fan_text" width="100%" height="#u1_progress_line" style_text_font="#u1_heading_font" style_text_color="#text" long_mode="dots"
+                         clickable="false" event_bubble="true"/>
+-          <text_small style_text_font="#u1_aux_font" text="模型风扇 · 4 路" style_text_color="#text_muted" clickable="false" event_bubble="true"/>
++          <text_small style_text_font="#u1_aux_font" bind_text="u1_controls_fan_caption" width="100%" long_mode="dots" style_text_color="#text_muted" clickable="false" event_bubble="true"/>
+         </lv_obj>
+       </lv_obj>
+
+--- a/ui_xml/fan_control_overlay.xml
++++ b/ui_xml/fan_control_overlay.xml
+@@ -22,6 +22,10 @@
+                        style_pad_column="#u1_card_gap" style_pad_row="#u1_card_gap">
+         <bind_flag_if_not_eq subject="nav_buttons_enabled" flag="hidden" ref_value="1"/>
+       </responsive_grid>
++      <text_small name="u1_parked_fan_hint" text="喷头就位后，可调节对应的模型风扇" width="100%"
++                  style_text_font="#u1_aux_font" style_text_color="#text_muted" clickable="false">
++        <bind_flag_if cond="active_tool ge 0 or nav_buttons_enabled ne 1" flag="hidden"/>
++      </text_small>
+       <!-- FanControlOverlay shows this row only outside the U1 compact list,
+            when at least one mode is offered and its accessory is fitted. A printer that
+            reports its active mode highlights it (chamber_air_mode: 0
