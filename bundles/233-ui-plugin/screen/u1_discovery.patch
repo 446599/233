@@ -1,0 +1,161 @@
+--- a/include/moonraker_discovery_sequence.h
++++ b/include/moonraker_discovery_sequence.h
+@@ -69,6 +69,10 @@
+      */
+     void parse_bed_mesh(const json& bed_mesh);
+ 
++    // Driven by the socket loop, without an extra timer or thread.
++    void retry_deferred();
++    void klippy_disconnected();
++
+     /** @brief Reset identification state (call on disconnect) */
+     void reset_identified() {
+         identified_.store(false);
+@@ -82,6 +86,7 @@
+      * the initial attempt. Paired with reset_identified().
+      */
+     void reset_completion() {
++        pending_retry_.store(0);
+         discovery_completed_.store(false);
+         reset_subscription_state();
+     }
+@@ -349,6 +354,13 @@
+     helix::SharedCallback<void(const std::string&)> on_error_discovery_;
+     uint64_t discovery_generation_{0};
+     uint64_t discovery_sequence_{0}; // Monotonic counter to invalidate prior discoveries
++
++    // One ticket per sequence. Timeouts can arrive off the socket loop.
++    std::atomic<uint64_t> pending_retry_{0};
++    unsigned retry_ticks_{0};
++    unsigned retry_delay_{0};
++    bool partial_discovery_sent_{false};
++    bool defer_discovery(uint64_t seq);
+ 
+     // Hardware vectors
+     std::vector<std::string> heaters_;
+--- a/src/api/moonraker_client.cpp
++++ b/src/api/moonraker_client.cpp
+@@ -140,6 +140,9 @@
+ 
+     // Check for stalled reconnection
+     ConnectionState state = connection_state_.load();
++    if (state == ConnectionState::CONNECTED) {
++        discovery_.retry_deferred();
++    }
+     if (state == ConnectionState::RECONNECTING) {
+         auto elapsed = steady_ms_since(reconnect_started_at_.load(std::memory_order_relaxed));
+         if (elapsed > kMaxReconnectStallMs) {
+@@ -808,6 +811,7 @@
+                     tracker_.cleanup_all();
+                 }
+                 if (klippy->kind == KlippyNotificationKind::Disconnected) {
++                    discovery_.klippy_disconnected();
+                     start_klippy_state_poll();
+                 }
+ 
+--- a/src/api/moonraker_discovery_sequence.cpp
++++ b/src/api/moonraker_discovery_sequence.cpp
+@@ -139,6 +139,9 @@
+     on_error_discovery_ = std::move(on_error);
+     discovery_generation_ = client_.connection_generation();
+     uint64_t seq = ++discovery_sequence_;
++    pending_retry_.store(0);
++    retry_ticks_ = retry_delay_ = 0;
++    partial_discovery_sent_ = false;
+ 
+     // Step 0: Identify ourselves to Moonraker to enable receiving notifications
+     // Skip if we've already identified on this connection (e.g., wizard tested, then completed)
+@@ -494,6 +497,44 @@
+         true); // silent — webcams not always configured
+ }
+ 
++// On U1 the ready event can precede server.info leaving startup. A ready
++// printer.info alone does not install the printer.objects subscription.
++bool MoonrakerDiscoverySequence::defer_discovery(uint64_t seq) {
++    // One-shot callers with an explicit failure callback own their retries.
++    if (on_error_discovery_ || !seq || is_stale() || !is_current_sequence(seq))
++        return false;
++    pending_retry_.store(seq);
++    return true;
++}
++
++void MoonrakerDiscoverySequence::klippy_disconnected() {
++    // Klippy can restart without closing the Moonraker socket. Invalidate
++    // old replies, and recover even if the subsequent ready event is lost.
++    if (!discovery_sequence_ || is_stale() || on_error_discovery_ || !identified_.load())
++        return;
++    reset_completion();
++    retry_ticks_ = retry_delay_ = 0;
++    partial_discovery_sent_ = false;
++    defer_discovery(++discovery_sequence_);
++}
++
++void MoonrakerDiscoverySequence::retry_deferred() {
++    uint64_t seq = pending_retry_.load();
++    if (!seq || is_stale() || !is_current_sequence(seq))
++        return;
++    if (retry_ticks_ < retry_delay_) {
++        ++retry_ticks_;
++        return;
++    }
++    if (!pending_retry_.compare_exchange_strong(seq, 0))
++        return;
++    // Wait 1, 2, then 4 health ticks. Consume before sending: no second
++    // probe until this request actually defers or fails transiently.
++    retry_ticks_ = 0;
++    retry_delay_ = retry_delay_ == 0 ? 1 : 3;
++    continue_discovery(seq);
++}
++
+ void MoonrakerDiscoverySequence::continue_discovery(uint64_t seq) {
+     // Step 1: Check Klippy readiness via server.info before querying printer objects.
+     // When Klippy is in STARTUP state, printer.objects.list returns JSON-RPC error
+@@ -526,6 +567,11 @@
+             // Allow "ready" and "shutdown" — both have valid Klipper objects.
+             // Abort on "startup", "error", or unknown states.
+             if (klippy_state != "ready" && klippy_state != "shutdown") {
++                const bool waiting = klippy_state == "startup" || klippy_state == "disconnected" ||
++                                     klippy_state == "unknown";
++                if (waiting && defer_discovery(seq) && partial_discovery_sent_)
++                    return;
++                partial_discovery_sent_ = true;
+                 std::string reason = fmt::format("Klippy not ready (state: {})", klippy_state);
+                 spdlog::warn("[Moonraker Client] {}", reason);
+ 
+@@ -554,6 +600,8 @@
+         },
+         [this, seq](const MoonrakerError& err) {
+             if (is_stale() || !is_current_sequence(seq))
++                return;
++            if (err.type == MoonrakerErrorType::TIMEOUT && defer_discovery(seq))
+                 return;
+             // server.info failed — cannot determine Klippy state, abort discovery
+             spdlog::error("[Moonraker Client] server.info request failed: {}", err.message);
+@@ -1267,6 +1315,9 @@
+             if (is_stale() || !is_current_sequence(seq))
+                 return;
+ 
++            if ((err.type == MoonrakerErrorType::TIMEOUT || err.code == -32601) &&
++                defer_discovery(seq))
++                return;
+             spdlog::error("[Moonraker Client] printer.objects.list request failed: {}",
+                           err.message);
+             client_.emit_event(MoonrakerEventType::DISCOVERY_FAILED, err.message, true);
+@@ -1622,6 +1673,7 @@
+                 last_sent_objects_ = objects;
+                 subscribed_ = true;
+             }
++            pending_retry_.store(0);
+             finish_discovery_subscription(hw, num_subscribed, sub_response);
+             drain_pending_refresh();
+         },
+@@ -1630,6 +1682,9 @@
+                 return;
+             // The socket is gone; the next connection runs discovery again.
+             if (err.type == MoonrakerErrorType::CONNECTION_LOST)
++                return;
++            if ((err.type == MoonrakerErrorType::TIMEOUT || err.code == -32601) &&
++                defer_discovery(seq))
+                 return;
+             if (carried_extras) {
+                 spdlog::warn("[Moonraker Client] Subscription with plugin objects {} failed: {}; "

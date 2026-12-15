@@ -41,7 +41,10 @@ VIEWS = (*BASE_VIEWS, 'ui_xml/print_tune_panel.xml', 'ui_xml/components/tune_pa_
          'src/ui/controls/ui_fan_control_overlay.cpp',
          'src/ui/filament/ui_material_workspace.cpp',
          'ui_xml/material_workspace.xml',
-         'src/ui/controls/ui_fan_dial.cpp',)
+         'src/ui/controls/ui_fan_dial.cpp',
+         'include/moonraker_discovery_sequence.h', 'src/api/moonraker_client.cpp',
+         'src/api/moonraker_discovery_sequence.cpp',
+         'src/ui/calibration/ui_stepper_resonance_cal_modal.cpp',)
 
 
 def stage_views(tree):
@@ -166,7 +169,8 @@ void U1HomeOverview::setup(lv_obj_t* root) {
         tag = f'<setting_dropdown_row name="{name}"'
         text = replace_once(text, tag, tag + ' dropdown_width="61%"')
     clock.write_text(text)
-    for patch in ('u1_resonance.patch', 'compact_views.patch', 'fan_readout.patch', 'u1_controls.patch'):
+    for patch in ('u1_resonance.patch', 'compact_views.patch', 'fan_readout.patch', 'u1_controls.patch',
+                  'u1_discovery.patch', 'u1_motor_entry.patch'):
         subprocess.run(['git', 'apply', '--no-index', str((HERE / patch).resolve())],
                        cwd=tree, check=True)
     (tree / 'include/u1_phase_status.h').write_bytes((HERE / 'u1_phase_status.h').read_bytes())

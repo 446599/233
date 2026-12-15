@@ -1,0 +1,50 @@
+--- a/ui_xml/advanced_panel.xml
++++ b/ui_xml/advanced_panel.xml
+@@ -270,10 +270,8 @@
+           <bind_flag_if_eq subject="printer_has_accelerometer" flag="hidden" ref_value="0"/>
+           <event_cb trigger="clicked" callback="on_input_shaper_row_clicked"/>
+         </u1_settings_tile>
+-        <!-- Vertical Artifact Compensation (firmwares with a stepper resonance
+-             calibration; helix::stepper_resonance_cal decides) -->
++        <!-- Keep the U1 status page reachable while discovery is pending. -->
+         <u1_settings_tile name="row_stepper_resonance_cal" label="电机共振校准" icon="sine_wave" description="减少垂直细纹" height="#u1_advanced_tile_height" label_lines="2">
+-          <bind_flag_if_eq subject="printer_has_stepper_resonance_cal" flag="hidden" ref_value="0"/>
+           <event_cb trigger="clicked" callback="on_stepper_resonance_cal_clicked"/>
+         </u1_settings_tile>
+         <!-- Pressure Advance (only firmwares that can measure it; helix::pacal decides) -->
+--- a/src/ui/calibration/ui_stepper_resonance_cal_modal.cpp
++++ b/src/ui/calibration/ui_stepper_resonance_cal_modal.cpp
+@@ -40,10 +40,8 @@
+ 
+ void on_row_clicked(lv_event_t*) {
+     const cal::Procedure procedure = cal::resolve(get_printer_state().get_discovery());
+-    if (!procedure.present()) {
+-        return;
+-    }
+-    if (procedure.stock_u1) {
++    // The U1 page queries live capabilities and gates every action itself.
++    if (!procedure.present() || procedure.stock_u1) {
+         helix::ui::get_u1_factory_calibration().open("noise");
+         return;
+     }
+--- a/src/ui/calibration/ui_u1_factory_calibration.cpp
++++ b/src/ui/calibration/ui_u1_factory_calibration.cpp
+@@ -522,6 +522,9 @@
+     if (noise) {
+         if (machine_ < 0) {
+             state = "等待设备状态";
++        } else if (phase_.state.empty()) {
++            state = "等待校准状态";
++            note = "未收到电机共振校准状态，请检查连接和固件版本。";
+         } else {
+             state = phase_.summary();
+             note = phase_.description();
+@@ -568,7 +571,7 @@
+     if (noise) {
+         if (machine_ >= 0 && (phase_.running() || (phase_.state == "failed" && !phase_.error.empty())))
+             feedback.clear();
+-        else if (machine_ >= 0 && !motion_ && feedback.empty() &&
++        else if (machine_ >= 0 && !phase_.state.empty() && !motion_ && feedback.empty() &&
+                  (!eligible_ || !phase_.can_start() || machine_ != 0))
+             feedback = "请等待设备回到待机状态";
+         if (auto* label = widget("factory_feedback"))

@@ -2,6 +2,18 @@
 #include "u1_phase_status.h"
 #include <cassert>
 
+struct U1FactoryCalibration {
+    bool read_busy_=false, eligible_=false, motion_=false, parked_=false;
+    bool reference_=false, positioned_=false, verified_=false;
+    int machine_=-1, step_=0;
+    std::string kind_="noise", homed_;
+    std::optional<bool> pending_auto_;
+    std::optional<double> xpos_, starting_x_, candidate_;
+    helix::ui::U1PhaseStatus phase_;
+    bool allowed(const std::string& key) const;
+};
+#include "phase_gate.inc"
+
 int main() {
     using Status = helix::ui::U1PhaseStatus;
     auto snapshot = Status::Json::parse(R"({
@@ -41,7 +53,25 @@ int main() {
     phase["calibration_valid"] = "false";
     phase["auto_enable"] = 1;
     assert(!read().valid && !read().automatic);
+    U1FactoryCalibration page;
+    assert(page.allowed("refresh") && !page.allowed("noise"));
+    page.machine_=0;
+    page.eligible_=true;
+    assert(!page.allowed("noise") && !page.allowed("auto_on"));
+    page.phase_=read();
+    assert(page.allowed("noise"));
+    page.motion_=true;
+    assert(!page.allowed("noise"));
+    page.motion_=false;
+    page.eligible_=false;
+    assert(!page.allowed("noise"));
+    page.eligible_=true;
+    page.machine_=14;
+    assert(!page.allowed("noise"));
+    page.machine_=0;
     phase = nullptr;
+    page.phase_=read();
+    assert(!page.allowed("noise") && !page.allowed("auto_off"));
     assert(!read().can_start());
     assert(!Status::read({}).can_start());
 }

@@ -178,14 +178,22 @@ class ViewTests(unittest.TestCase):
             self.assertEqual([e.attrib for e in before.iter() if e.tag.startswith('bind_state_')],
                              [e.attrib for e in after.iter() if e.tag.startswith('bind_state_')])
 
-    def test_motor_calibration_is_gated_and_separate_from_input_shaping(self):
+    def test_motor_entry_visible_and_actions_gated_separately_from_input_shaping(self):
         tiles = ET.parse(self.root / VIEWS[0]).findall('.//u1_settings_tile')
         names = [tile.get('name') for tile in tiles]
         self.assertEqual(names.count('row_stepper_resonance_cal'), 1)
         row = tiles[names.index('row_input_shaping') + 1]
         self.assertEqual(row.get('name'), 'row_stepper_resonance_cal')
         self.assertEqual(row.get('description'), '减少垂直细纹')
-        self.assertEqual(row.find('bind_flag_if_eq').get('subject'), 'printer_has_stepper_resonance_cal')
+        self.assertIsNone(row.find(".//*[@flag='hidden']"))
+        handler = (self.root/'src/ui/calibration/ui_stepper_resonance_cal_modal.cpp').read_text()
+        self.assertIn('if (!procedure.present() || procedure.stock_u1)', handler)
+        self.assertIn('get_u1_factory_calibration().open("noise")', handler)
+        factory = (self.root/'src/ui/calibration/ui_u1_factory_calibration.cpp').read_text()
+        self.assertIn('未收到电机共振校准状态', factory)
+        self.assertIn('if (!eligible_ || motion_)', factory)
+        self.assertIn('!phase_.state.empty()', factory)
+        self.assertIn('return phase_.can_start()', factory)
         self.assertEqual(row.find('event_cb').get('callback'), 'on_stepper_resonance_cal_clicked')
         page = ET.parse(self.root / 'ui_xml/u1_factory_calibration.xml')
         for key in ('noise', 'auto_on', 'auto_off'):
@@ -195,6 +203,10 @@ class ViewTests(unittest.TestCase):
     def test_motor_calibration_status_in_native_cpp(self):
         (self.root / 'hv').mkdir()
         (self.root / 'hv/json.hpp').write_bytes(pinned('lib/libhv/cpputil/json.hpp'))
+        source = (self.root/'src/ui/calibration/ui_u1_factory_calibration.cpp').read_text()
+        gate = source[source.index('bool U1FactoryCalibration::allowed('):
+                      source.index('std::string U1FactoryCalibration::script(')]
+        (self.root/'phase_gate.inc').write_text(gate)
         exe = self.root / 'phase_status'
         subprocess.run(['c++', '-std=c++17', '-I', self.root, '-I', self.root / 'include',
                         SCREEN / 'tests/phase_status.cpp', '-o', exe], check=True)
