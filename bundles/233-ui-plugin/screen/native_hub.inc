@@ -511,9 +511,12 @@ void publish_colors(const Json& data) {
         auto* has=subject("_has_color");auto* color=subject("_color");
         if (!has || !color) continue;
         std::optional<uint32_t> rgb;
-        if (h.value("head",-1)==i && h.value("state","")=="loaded" &&
+        if (h.value("head",-1)==i &&
+            (h.value("state","")=="loaded" || (h.value("state","")=="external" &&
+             h.contains("ace_driven") && h["ace_driven"]==false && h.contains("stock_rgb"))) &&
             h.contains("presence") && h["presence"]==true) {
-            if (h.contains("color") && h["color"].is_string()) rgb=parse_swatch(h["color"].get<std::string>());
+            if (h.value("state","")=="external") rgb=h.at("stock_rgb").get<uint32_t>();
+            else if (h.contains("color") && h["color"].is_string()) rgb=parse_swatch(h["color"].get<std::string>());
             auto src=h.value("source",Json());
             if (src.is_object()) for (const auto& box:data.at("hubs")) {
                 if (box.value("jack","")!=src.value("jack","") || !box.at("unit").is_object()) continue;
@@ -532,6 +535,28 @@ void publish_colors(const Json& data) {
         if (lv_subject_get_int(has)!=int(rgb.has_value())) lv_subject_set_int(has,rgb.has_value());
     }
 }
+// Keep the local head record authoritative only on a confirmed stock path.
+// Do not turn a configured colour into a claim that filament is present.
+void merge_stock_heads(Json& data) {
+    auto* backend = AmsState::instance().get_backend();
+    if (!backend || !backend->lane_records_ready() || !data.is_object() || data.value("health","")!="live" ||
+        !data.contains("heads") || !data["heads"].is_array()) return;
+    const auto info = backend->get_system_info();
+    if (!material_workspace::supports_head_inventory(info) || info.units.empty() ||
+        !info.units.front().connected) return;
+    for (int i=0; i<4 && size_t(i)<data["heads"].size(); ++i) {
+        auto& h=data["heads"][i];
+        const auto* lane=material_workspace::head_slot(info,i);
+        if (!lane || lane->global_index!=i || !h.is_object() || h.value("head",-1)!=i ||
+            h.value("state","")!="external" || !h.contains("ace_driven") || h["ace_driven"]!=false ||
+            info.path_held(i) || material_workspace::head_physical_source(backend,i) ||
+            (!material_workspace::uses_external_spools(info) && backend->head_source_slot(i,info)!=i) ||
+            h.value("source",Json()).is_object() || !h.contains("presence") || h["presence"]!=true ||
+            material_workspace::head_physical_presence(backend,i)!=true) continue;
+        if (lane->color_rgb==kAmsDefaultSlotColor && lane->color_name.empty()) continue;
+        h["stock_rgb"]=lane->color_rgb & 0xffffffu;
+    }
+}
 void watch_home(lv_obj_t* root) {
     if (!root) return;
     auto* timer=lv_timer_create([](lv_timer_t* timer){
@@ -541,9 +566,9 @@ void watch_home(lv_obj_t* root) {
         http::HttpExecutor::fast().submit([] {
             Json data;
             try { data=label_request(false,Json(),true); if (data.is_object()) fetch_labels(data); } catch (...) {}
-            ui::queue_update([data=std::move(data)] {
+            ui::queue_update([data=std::move(data)]() mutable {
                 pending=false;
-                try { publish_colors(data); } catch (const Json::exception&) {}
+                try { merge_stock_heads(data); publish_colors(data); } catch (const Json::exception&) {}
             });
         });
     },1200,root);

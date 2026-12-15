@@ -33,7 +33,15 @@ VIEWS = (*BASE_VIEWS, 'ui_xml/print_tune_panel.xml', 'ui_xml/components/tune_pa_
          'src/ui/controls/ui_panel_controls.cpp', 'ui_xml/components/u1_controls_overview.xml',
          'ui_xml/fan_control_overlay.xml', 'ui_xml/settings_language_time_overlay.xml',
          'src/ui/settings/ui_panel_settings.cpp', 'ui_xml/settings_help_overlay.xml', 'include/ui_u1_factory_calibration.h',
-         'src/ui/calibration/ui_u1_factory_calibration.cpp', 'ui_xml/u1_factory_calibration.xml', 'src/ui/home/u1_home_overview.cpp', 'ui_xml/components/u1_home_overview.xml')
+         'src/ui/calibration/ui_u1_factory_calibration.cpp', 'ui_xml/u1_factory_calibration.xml', 'src/ui/home/u1_home_overview.cpp', 'ui_xml/components/u1_home_overview.xml',
+         'lib/lvgl/src/indev/lv_indev.c',
+         'lib/lvgl/src/widgets/slider/lv_slider.c',
+         'src/application/display_manager.cpp',
+         'src/system/input_settings_manager.cpp',
+         'src/ui/controls/ui_fan_control_overlay.cpp',
+         'src/ui/filament/ui_material_workspace.cpp',
+         'ui_xml/material_workspace.xml',
+         'src/ui/controls/ui_fan_dial.cpp',)
 
 
 def stage_views(tree):
@@ -158,7 +166,7 @@ void U1HomeOverview::setup(lv_obj_t* root) {
         tag = f'<setting_dropdown_row name="{name}"'
         text = replace_once(text, tag, tag + ' dropdown_width="61%"')
     clock.write_text(text)
-    for patch in ('u1_resonance.patch', 'compact_views.patch', 'fan_readout.patch'):
+    for patch in ('u1_resonance.patch', 'compact_views.patch', 'fan_readout.patch', 'u1_controls.patch'):
         subprocess.run(['git', 'apply', '--no-index', str((HERE / patch).resolve())],
                        cwd=tree, check=True)
     (tree / 'include/u1_phase_status.h').write_bytes((HERE / 'u1_phase_status.h').read_bytes())
@@ -178,6 +186,17 @@ def stage(tree, dest):
             subprocess.run(['git','apply','--no-index',str((HERE / 'native_hub.patch').resolve())],
                            cwd=tmp,check=True)
             source = path.read_text()
+        source = replace_once(source,
+            'if (card.connected && !card.empty && slot->color_rgb != kAmsDefaultSlotColor)',
+            'if (card.connected && (!card.empty || route.ace < 0) && '
+            '(slot->color_rgb != kAmsDefaultSlotColor || !slot->color_name.empty()))')
+        source = replace_once(source,
+            'unit->serial_number != edit_serial_ || selection >= edit_materials_.size()) {',
+            """unit->serial_number != edit_serial_ || selection >= edit_materials_.size() ||
+        (target >= 0 && target < 4 &&
+         (info.path_held(target) || !backend->lane_records_ready() ||
+          (info.head_focused_inventory && backend->head_source_slot(target, info) != target) ||
+          material_workspace::head_physical_source(backend, target).has_value()))) {""")
         if 'hub_ = make_page();' in source:
             raise ValueError('ambiguous native hub construction')
     else:

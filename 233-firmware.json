@@ -1,16 +1,16 @@
 {
   "name": "233 Firmware",
-  "version": "2.2.0-233-221.1",
+  "version": "2.2.0-233-222.1",
   "target": "Snapmaker U1",
-  "status": "stable",
+  "status": "prerelease",
   "base_firmware": {
     "version": "2.2.0.262",
     "file": "U1_2.2.0.262_20261207151246_upgrade.bin",
     "sha256": "6e892f47564f5b08a43d0ba4c90fa380e43f283fbfa12d1a2767418252dcdcb5"
   },
   "integration_baseline": {
-    "version": "2.2.0-233-209.1",
-    "sha256": "219e977f0eb29523589088e4beccb88f378052002c036592055f104c86a646b9",
+    "version": "2.2.0-233-221.1",
+    "sha256": "b59f37b1fb13bb31fbdc9f84c551eb5a5a5c9a3c70c3b6bfb1f9a745d56cdb56",
     "port": "2.2.0-233-207.1"
   },
   "paxx": {
@@ -26,23 +26,28 @@
     "archive_sha256": "7e1ca6ee30b4128ecd7cdef4456de89cb303ccdf73992af931b7efd06d12698f"
   },
   "screen": {
-    "version": "1.2.0-233.20261214.221",
+    "version": "1.2.0-233.20261215.222",
     "based_on": "HelixScreen",
     "source_pin": "4edbd50feb36e47d072b5cd4e516b9792b8b4ea9",
-    "archive_sha256": "4dc47f0dcc2cc2dab63d2efd35a1c2f1ffb44748934417b8db6b93672bb85ff0",
-    "binary_sha256": "095bf44c5b7948a5e9a3b0b8bcf9dcb46983ede09ef57757197aaad1f07bc832",
+    "archive_sha256": "2a142d5d28a07952659ffd2aea4bcfd23c4af9c5ee278a300a45303687d7ade3",
+    "binary_sha256": "204a6d16730d6b9e139d5823cc591d159f8eb9d482e23091a962243a748353e0",
     "service_sha256": "3fe40d9a371da441b19063a23404a7c871ba0cb8d61d662634e946b6fa916ba5"
   },
   "firmware": {
-    "file": "U1_233_2.2.0-233-221.1_upgrade.bin",
-    "bytes": 301012578,
-    "sha256": "b59f37b1fb13bb31fbdc9f84c551eb5a5a5c9a3c70c3b6bfb1f9a745d56cdb56"
+    "file": "U1_233_2.2.0-233-222.1_upgrade.bin",
+    "bytes": 301016674,
+    "sha256": "1aa4ce9cbe162913a7b2f699bf0996281e3c719dcbfd1c68d4a2c83c27da9e5c"
   },
   "verification": {
     "image_readback": true,
     "arm64_isolated_install": true,
-    "screen_on_U1": "Selection, same-head error, two and four slot confirmation and cancel",
+    "screen_on_U1": "Screen 222 on 207.1: nozzle park dialog and cancel, inactive nozzle, lid not detected, material colors and multi-select entry",
     "full_image_flashed": false,
-    "physical_batch_motion": false
+    "physical_batch_motion": false,
+    "layout_files_verified": 508,
+    "physical_park": false,
+    "stock_color_hardware": false,
+    "lid_fan_hardware": false,
+    "touch_replay_cases": 6
   }
 }

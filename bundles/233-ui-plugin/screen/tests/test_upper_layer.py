@@ -30,6 +30,38 @@ class ViewTests(unittest.TestCase):
             (self.root / path).write_bytes(pinned(path))
         stage_views(self.root)
 
+    def test_stock_lanes_and_park_confirmation(self):
+        controller = (self.root/'src/ui/filament/ui_material_workspace.cpp').read_text()
+        hub = (SCREEN/'native_hub.inc').read_text()
+        stock = controller[controller.index('static bool stock_lane('):controller.index('void MaterialWorkspace::refresh()')]
+        stock += hub[hub.index('void merge_stock_heads('):hub.index('void watch_home(')]
+        park = controller[controller.index('    if (action == "park_head")'):controller.index('    if (action == "activate_head")')]
+        (self.root/'stock.inc').write_text(stock)
+        (self.root/'park.inc').write_text(park)
+        (self.root/'json.hpp').write_bytes(pinned('lib/libhv/cpputil/json.hpp'))
+        subprocess.run(['c++','-std=c++17','-I',str(self.root),str(SCREEN/'tests/stock_and_park.cpp'),
+                        '-o','fixture'], cwd=self.root, check=True)
+        subprocess.run([str(self.root/'fixture')], cwd=self.root, check=True)
+        xml = ET.parse(self.root/'ui_xml/material_workspace.xml')
+        park_row = xml.find('.//ui_button[@name="workspace_park_head"]')
+        self.assertIn('not workspace_nozzle_active',park_row.find('bind_flag_if').get('cond'))
+        self.assertEqual(park_row.find('event_cb').get('trigger'),'clicked')
+        palette=xml.findall('.//lv_obj[@name="stock_colors"]//event_cb')
+        self.assertEqual(len({item.get('user_data') for item in palette}),9)
+        self.assertTrue(all(item.get('trigger')=='clicked' for item in palette))
+
+    def test_cover_in_compact_fan_view(self):
+        xml = ET.parse(self.root/'ui_xml/fan_control_overlay.xml')
+        row = xml.find('.//lv_obj[@name="chamber_air_row"]')
+        self.assertIsNotNone(xml.find('.//text_small[@name="cover_unavailable"]'))
+        self.assertEqual([item.get('user_data') for item in row.findall('.//event_cb')],
+                         ['recirculate','exhaust','off'])
+        fans=(self.root/'src/ui/controls/ui_fan_control_overlay.cpp').read_text()
+        self.assertIn('chamber_air_available = printer_state_.chamber_air().available();',fans)
+        self.assertIn('lv_obj_set_hidden(hint, !compact || show)',fans)
+        self.assertIn('if (!get_printer_state().chamber_air().available()',fans)
+        self.assertIn('if (!printer_state_.chamber_air().available() || !api_',fans)
+
     def test_mesh_and_screws_are_distinct_and_capability_gated(self):
         view = ET.parse(self.root / VIEWS[0])
         for name, subject, action in (

@@ -1,0 +1,509 @@
+--- a/lib/lvgl/src/indev/lv_indev.c
++++ b/lib/lvgl/src/indev/lv_indev.c
+@@ -85,6 +85,33 @@
+  *   GLOBAL FUNCTIONS
+  **********************/
+ 
++/* Keep the gesture lifetime tied to its pointer without changing the
++ * LVGL public or private structure shared with the other executables. */
++typedef struct {
++    lv_point_t origin;
++    lv_dir_t axis;
++} u1_touch_t;
++
++static void u1_free_touch(lv_event_t * event)
++{
++    lv_free(lv_event_get_user_data(event));
++}
++
++static u1_touch_t * u1_touch_state(lv_indev_t * device)
++{
++    for(uint32_t n = 0; n < lv_indev_get_event_count(device); ++n) {
++        lv_event_dsc_t * d = lv_indev_get_event_dsc(device, n);
++        if(d && d->cb == u1_free_touch) return d->user_data;
++    }
++    return NULL;
++}
++
++lv_dir_t u1_touch_axis(lv_indev_t * device)
++{
++    u1_touch_t * touch = u1_touch_state(device);
++    return touch ? touch->axis : LV_DIR_NONE;
++}
++
+ lv_indev_t * lv_indev_create(void)
+ {
+     lv_display_t * disp = lv_display_get_default();
+@@ -99,6 +126,9 @@
+     }
+ 
+     lv_memzero(indev, sizeof(lv_indev_t));
++    u1_touch_t * touch = lv_malloc_zeroed(sizeof(u1_touch_t));
++    if(touch && !lv_indev_add_event_cb(indev, u1_free_touch, LV_EVENT_DELETE, touch))
++        lv_free(touch);
+     indev->reset_query  = 1;
+     indev->enabled = 1;
+ 
+@@ -799,6 +829,20 @@
+     i->pointer.act_point.y = data->point.y;
+     i->pointer.diff = data->enc_diff;
+ 
++    u1_touch_t * touch = u1_touch_state(i);
++    /* A swipe is not a tap even when the list is at its end or the
++     * finger returns to the original item. Keep this per pointer. */
++    if(touch && i->prev_state != LV_INDEV_STATE_PRESSED) {
++        touch->origin = data->point;
++        touch->axis = LV_DIR_NONE;
++    }
++    else if(touch && touch->axis == LV_DIR_NONE) {
++        const int32_t dx = LV_ABS(data->point.x - touch->origin.x);
++        const int32_t dy = LV_ABS(data->point.y - touch->origin.y);
++        if(LV_MAX(dx, dy) >= LV_MAX(1, i->scroll_limit))
++            touch->axis = dx > dy ? LV_DIR_HOR : LV_DIR_VER;
++    }
++
+ #if LV_USE_GESTURE_RECOGNITION
+     for(int gest = 0; gest < LV_INDEV_GESTURE_CNT; gest++) {
+         i->gesture_type[gest] = data->gesture_type[gest];
+@@ -1494,7 +1538,7 @@
+         }
+ 
+         /*If there is no scrolling then check for long press time*/
+-        if(indev->pointer.scroll_obj == NULL && indev->long_pr_sent == 0) {
++        if(indev->pointer.scroll_obj == NULL && indev->long_pr_sent == 0 && u1_touch_axis(indev) == LV_DIR_NONE) {
+             /*Send a long press event if enough time elapsed*/
+             if(lv_tick_diff(indev->timestamp, indev->pr_timestamp) >= indev_act->long_press_time) {
+                 if(is_enabled) {
+@@ -1597,13 +1641,16 @@
+             }
+         }
+ #endif
++        const bool swipe = indev->type == LV_INDEV_TYPE_POINTER && u1_touch_axis(indev) != LV_DIR_NONE;
+         if(is_enabled) {
+-            if(send_event(LV_EVENT_RELEASED, indev_act) == LV_RESULT_INVALID) return;
++            /* Checkable rows toggle on RELEASED, before CLICKED. */
++            const bool cancel_toggle = swipe && !scroll_obj && lv_obj_is_checkable(indev_obj_act);
++            if(send_event(cancel_toggle ? LV_EVENT_PRESS_LOST : LV_EVENT_RELEASED, indev_act) == LV_RESULT_INVALID) return;
+         }
+ 
+         if(is_enabled) {
+             if(scroll_obj == NULL) {
+-                if(indev->pointer.pressed) {
++                if(indev->pointer.pressed && !swipe) {
+                     if(indev->long_pr_sent == 0) {
+                         if(indev_proc_short_click(indev) == LV_RESULT_INVALID) return;
+                     }
+--- a/lib/lvgl/src/widgets/slider/lv_slider.c
++++ b/lib/lvgl/src/widgets/slider/lv_slider.c
+@@ -45,6 +45,7 @@
+ static void draw_knob(lv_event_t * e);
+ static bool is_slider_horizontal(lv_obj_t * obj);
+ static void drag_start(lv_obj_t * obj);
++extern lv_dir_t u1_touch_axis(lv_indev_t * device);
+ static void update_knob_pos(lv_obj_t * obj, bool check_drag);
+ 
+ #if LV_USE_OBSERVER
+@@ -324,14 +325,20 @@
+     else if(code == LV_EVENT_PRESSING) {
+         lv_indev_t * indev = lv_event_get_indev(e);
+         if(indev != NULL && lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
+-            /* Block perpendicular scroll chain while dragging (better touchscreen UX) */
++            /* Leave the chain open until the user commits to the slider axis. */
++            const lv_dir_t axis = is_slider_horizontal(obj) ? LV_DIR_HOR : LV_DIR_VER;
++            if(u1_touch_axis(indev) != axis || lv_indev_get_scroll_obj(indev)) return;
+             if(is_slider_horizontal(obj)) lv_obj_set_scroll_chain_ver(obj, false);
+             else  lv_obj_set_scroll_chain_hor(obj, false);
+         }
+         update_knob_pos(obj, true);
+     }
+     else if(code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+-        update_knob_pos(obj, false);
++        lv_indev_t * pointer = lv_event_get_indev(e);
++        if(code == LV_EVENT_RELEASED && pointer && !lv_indev_get_scroll_obj(pointer) &&
++           (slider->dragging || u1_touch_axis(pointer) == LV_DIR_NONE)) {
++            update_knob_pos(obj, false);
++        }
+         slider->dragging = false;
+         slider->value_to_set = NULL;
+ 
+--- a/src/application/display_manager.cpp
++++ b/src/application/display_manager.cpp
+@@ -651,7 +651,7 @@
+     // Config rather than InputSettingsManager: this runs before its subjects exist.
+     // Both read the same key; the Settings toggle asks for a restart.
+     m_scroll_guard = helix::ScrollClickGuard::from_settings(
+-        cfg->get<bool>("/input/scroll_guard", false),
++        cfg->get<bool>("/input/scroll_guard", true),
+         cfg->get<int>("/input/scroll_guard_cooldown_ms",
+                       static_cast<int>(helix::ScrollClickGuard::kDefaultCooldownMs)),
+         std::getenv("HELIX_SCROLL_GUARD"), std::getenv("HELIX_SCROLL_GUARD_COOLDOWN_MS"),
+--- a/src/system/input_settings_manager.cpp
++++ b/src/system/input_settings_manager.cpp
+@@ -17,13 +17,13 @@
+ // Row order is InputSettingsManager::Key.
+ static constexpr settings::PersistedSetting kInputSettings[] = {
+     {"settings_scroll_throw", "/input/scroll_throw", Scope::Global, false,
+-     InputSettingsManager::kDefaultScrollThrow, 5, 50, "scroll_throw"},
+-    {"settings_scroll_limit", "/input/scroll_limit", Scope::Global, false, 10, 1, 20,
++     18, 5, 50, "scroll_throw"},
++    {"settings_scroll_limit", "/input/scroll_limit", Scope::Global, false, 8, 1, 20,
+      "scroll_limit"},
+     {"settings_long_press_time", "/input/long_press_time", Scope::Global, false,
+      static_cast<int>(app_constants::input::kLongPressMs), 300, 1500, "long_press_time"},
+     // AD5M/AD5X presets enable the scroll guard via the hardware preset.
+-    {"settings_scroll_guard", "/input/scroll_guard", Scope::Global, true, 0, 0, 1, "scroll_guard"},
++    {"settings_scroll_guard", "/input/scroll_guard", Scope::Global, true, 1, 0, 1, "scroll_guard"},
+     {"settings_debug_touches", "/input/debug_touches", Scope::Global, true, 0, 0, 1,
+      "debug_touches"},
+     {"settings_home_edit_mode_enabled", "/input/home_edit_mode_enabled", Scope::Global, true, 1, 0,
+@@ -89,7 +89,9 @@
+     if (!indev || lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER) {
+         return;
+     }
+-    lv_indev_set_scroll_throw(indev, static_cast<uint8_t>(get_scroll_throw()));
++    // Smooth the original U1 preset without rewriting stored user settings.
++    const int decay = get_scroll_throw() == 25 && get_scroll_limit() == 10 ? 18 : get_scroll_throw();
++    lv_indev_set_scroll_throw(indev, static_cast<uint8_t>(decay));
+     lv_indev_set_scroll_limit(indev, static_cast<uint8_t>(get_scroll_limit()));
+     lv_indev_set_long_press_time(indev, static_cast<uint16_t>(get_long_press_time()));
+ }
+--- a/src/ui/controls/ui_fan_control_overlay.cpp
++++ b/src/ui/controls/ui_fan_control_overlay.cpp
+@@ -132,6 +132,9 @@
+ 
+ /// A chamber air mode button: user_data names the mode (chamber_air::mode_id).
+ void on_chamber_air_mode_clicked(lv_event_t* e) {
++    if (!get_printer_state().chamber_air().available() ||
++        lv_subject_get_int(get_printer_state().network_state().get_nav_buttons_enabled_subject()) != 1)
++        return;
+     const char* id = static_cast<const char*>(lv_event_get_user_data(e));
+     const auto mode = helix::chamber_air::parse_mode_id(id ? id : "");
+     if (!mode) {
+@@ -372,7 +375,7 @@
+     const auto& fans = printer_state_.fan_state().get_fans();
+     const auto& hardware = printer_state_.get_discovery();
+     const bool compact = uses_compact_fan_list();
+-    const bool chamber_air_available = !compact && printer_state_.chamber_air().available();
++    const bool chamber_air_available = printer_state_.chamber_air().available();
+     if (auto* row = lv_obj_find_by_name(overlay_root_, "chamber_air_row")) {
+         using helix::chamber_air::AirMode;
+         using helix::chamber_air::offers;
+@@ -380,6 +383,8 @@
+                           (offers(hardware, AirMode::Recirculate) ||
+                            offers(hardware, AirMode::Exhaust) || offers(hardware, AirMode::Off));
+         lv_obj_set_hidden(row, !show);
++        if(auto* hint = lv_obj_find_by_name(overlay_root_, "cover_unavailable"))
++            lv_obj_set_hidden(hint, !compact || show);
+     }
+ 
+     // Fans chamber air control owns. A printer that republishes one as a Klipper
+@@ -401,20 +406,23 @@
+     for (const auto& fan : fans) {
+         if (fan.is_controllable) {
+             const bool bed_aux = fan.object_name == kBedAuxFan;
+-            if (compact && !bed_aux && !is_mounted_model_fan(fan.object_name)) {
++            const auto role = owned_role_of(fan.object_name);
++            if (compact && !role && !bed_aux && !is_mounted_model_fan(fan.object_name)) {
+                 continue;
+             }
+-            const auto role = owned_role_of(fan.object_name);
+             if (role && !chamber_air_available) {
+                 continue;
+             }
+             AnimatedFanDial afd;
+             afd.object_name = fan.object_name;
+             afd.owned_role = role;
+-            const std::string name = compact ? (bed_aux ? lv_tr("Aux Bed Fan") : lv_tr("Model Fan"))
++            const std::string name = compact && role
++                ? (*role == helix::chamber_air::FanRole::Exhaust ? "顶盖排风" : "顶盖循环")
++                : compact ? (bed_aux ? lv_tr("Aux Bed Fan") : lv_tr("Model Fan"))
+                                              : fan.display_name;
+             afd.dial = std::make_unique<FanDial>(fans_container_, name, fan.object_name,
+                                                  fan.speed_known ? fan.speed_percent : -1, false, true);
++            if (compact) afd.dial->set_hold_until_release(true);
+ 
+             // Set callback for user-initiated speed changes (dial interaction)
+             if (role) {
+@@ -455,8 +463,8 @@
+                 continue;
+             }
+             const char* name = f.role == helix::chamber_air::FanRole::Exhaust
+-                                   ? lv_tr("Exhaust fan")
+-                                   : lv_tr("Recirculation fan");
++                                   ? (compact ? "顶盖排风" : lv_tr("Exhaust fan"))
++                                   : (compact ? "顶盖循环" : lv_tr("Recirculation fan"));
+             AnimatedFanDial afd;
+             afd.object_name = f.id;
+             afd.owned_role = f.role;
+@@ -574,8 +582,11 @@
+ void FanControlOverlay::send_owned_fan_speed(const std::string& dial_id,
+                                              helix::chamber_air::FanRole role, bool synthetic,
+                                              int speed_percent) {
++    if (!printer_state_.chamber_air().available() || !api_ ||
++        lv_subject_get_int(printer_state_.network_state().get_nav_buttons_enabled_subject()) != 1)
++        return;
+     restore_dial(dial_id, speed_percent);
+-    if (!synthetic) {
++    if (!synthetic && !uses_compact_fan_list()) {
+         send_fan_speed(dial_id, speed_percent);
+         return;
+     }
+--- a/ui_xml/fan_control_overlay.xml
++++ b/ui_xml/fan_control_overlay.xml
+@@ -17,23 +17,10 @@
+       <text_body name="fan_connection_status" text="等待设备连接" width="100%" style_text_align="center">
+         <bind_flag_if_eq subject="nav_buttons_enabled" flag="hidden" ref_value="1"/>
+       </text_body>
+-      <!-- Population clears this grid; the chamber modes remain outside it. -->
+-      <responsive_grid name="fans_container" min_col_width="#u1_fan_min_col_width" max_cols="4" fit_items="false"
+-                       style_pad_column="#u1_card_gap" style_pad_row="#u1_card_gap">
+-        <bind_flag_if_not_eq subject="nav_buttons_enabled" flag="hidden" ref_value="1"/>
+-      </responsive_grid>
+-      <text_small name="u1_parked_fan_hint" text="喷头就位后，可调节对应的模型风扇" width="100%"
+-                  style_text_font="#u1_aux_font" style_text_color="#text_muted" clickable="false">
+-        <bind_flag_if cond="active_tool ge 0 or nav_buttons_enabled ne 1" flag="hidden"/>
+-      </text_small>
+-      <!-- FanControlOverlay shows this row only outside the U1 compact list,
+-           when at least one mode is offered and its accessory is fitted. A printer that
+-           reports its active mode highlights it (chamber_air_mode: 0
+-           Recirculate, 1 Exhaust, 2 Off, -1 not reported); on one that does
+-           not, the buttons are plain actions. -->
++      <text_small name="cover_unavailable" hidden="true" text="顶盖未识别，请检查供电和连接" width="100%" style_text_font="#u1_aux_font" style_text_color="#text_muted" style_text_align="center" clickable="false"/>
+       <lv_obj name="chamber_air_row" hidden="true" width="100%" height="content" style_pad_all="#u1_card_pad" style_pad_gap="#u1_card_gap" scrollable="false" flex_flow="row_wrap" style_flex_main_place="start" style_flex_cross_place="center">
+         <style name="styles.u1_card"/>
+-        <text_body text="Chamber air" style_text_font="#u1_aux_font"/>
++        <text_body text="顶盖" style_text_font="#u1_aux_font"/>
+         <!-- One choice of three, so one segmented control. -->
+         <button_group name="chamber_air_modes" height="#u1_touch_target">
+           <button_group_item name="btn_chamber_air_recirculate" icon="sync" text="循环" variant="secondary" style_border_width="0">
+@@ -56,6 +43,15 @@
+           </button_group_item>
+         </button_group>
+       </lv_obj>
++      <!-- Population clears this grid; the chamber modes remain outside it. -->
++      <responsive_grid name="fans_container" min_col_width="#u1_fan_min_col_width" max_cols="4" fit_items="false"
++                       style_pad_column="#u1_card_gap" style_pad_row="#u1_card_gap">
++        <bind_flag_if_not_eq subject="nav_buttons_enabled" flag="hidden" ref_value="1"/>
++      </responsive_grid>
++      <text_small name="u1_parked_fan_hint" text="喷头就位后，可调节对应的模型风扇" width="100%"
++                  style_text_font="#u1_aux_font" style_text_color="#text_muted" clickable="false">
++        <bind_flag_if cond="active_tool ge 0 or nav_buttons_enabled ne 1" flag="hidden"/>
++      </text_small>
+     </lv_obj>
+   </view>
+ </component>
+--- a/src/ui/filament/ui_material_workspace.cpp
++++ b/src/ui/filament/ui_material_workspace.cpp
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ #include "ui_material_workspace.h"
++#include "ui_modal.h"
+ 
+ #include "ui_ams_edit_overlay.h"
+ #include "ui_ams_environment_overlay.h"
+@@ -320,10 +321,26 @@
+     auto* field = overlay_root_ ? lv_obj_find_by_name(overlay_root_, name) : nullptr;
+     return field ? lv_textarea_get_text(field) : "";
+ }
++// The head inventory also contains the stock lanes in mixed installations.
++// An absent ACE route alone does not establish a stock lane.
++static bool stock_lane(AmsBackend* backend, const AmsSystemInfo& info, int head) {
++    const auto* slot = material_workspace::head_slot(info, head);
++    if (!backend || !slot || slot->global_index != head || info.path_held(head))
++        return false;
++    if (material_workspace::uses_external_spools(info))
++        return true;
++    return info.head_focused_inventory &&
++           backend->head_source_slot(head, info) == slot->global_index &&
++           !material_workspace::head_physical_source(backend, head).has_value();
++}
++
+ void MaterialWorkspace::refresh() {
+     auto* backend = AmsState::instance().get_backend();
+     auto info = backend ? backend->get_system_info() : AmsSystemInfo{};
+-    const bool external = material_workspace::uses_external_spools(info);
++    const int view = lv_subject_get_int(&page_);
++    const bool editing_head = view == 9 || (view == 2 && lv_subject_get_int(&edit_external_));
++    const bool external = material_workspace::uses_external_spools(info) ||
++                          (editing_head && stock_lane(backend, info, head_));
+     if (material_workspace::supports_head_inventory(info))
+         lv_subject_set_int(&external_, external);
+     const int current_page = lv_subject_get_int(&page_);
+@@ -588,9 +605,8 @@
+     const bool present = presence == true;
+     if (online && head_slot) {
+         source = !presence ? "喷头到料待核" : present ? "有料 · 来源待确认" : "喷头无料";
+-        if (present && (material_workspace::uses_external_spools(info) ||
+-            backend->head_source_slot(head_, info) == head_slot->global_index)) {
+-            source = material_workspace::uses_external_spools(info) ? "外置料卷" : "手动／侧供料";
++        if (stock_lane(backend, info, head_)) {
++            source = !presence ? "原装供料 · 到料待核" : present ? "原装供料 · 已到料" : "原装供料 · 喷头无料";
+             material = *head_slot;
+             identified = true;
+         }
+@@ -606,7 +622,8 @@
+         }
+     }
+     lv_subject_copy_string(&nozzle_material_, !online || !head_slot ? "等待耗材信息"
+-        : !presence ? "喷头到料待核" : !present ? "喷头无料" : !identified ? "来源待确认"
++        : !identified && !presence ? "喷头到料待核" : !identified && !present ? "喷头无料"
++        : !identified ? "来源待确认"
+         : material.material.empty() ? "未设置耗材" : material.material.c_str());
+     lv_subject_copy_string(&nozzle_source_, source.c_str());
+     const bool has_color = identified && (material.color_rgb != kAmsDefaultSlotColor ||
+@@ -615,7 +632,7 @@
+         lv_subject_set_color(&nozzle_color_, lv_color_hex(material.color_rgb));
+     lv_subject_set_int(&nozzle_has_color_, has_color);
+     lv_subject_set_int(&nozzle_editable_, head_ready &&
+-        (material_workspace::uses_external_spools(info) ||
++        ((stock_lane(backend, info, head_) && backend->lane_records_ready()) ||
+          material_workspace::head_physical_source(backend, head_).has_value()));
+     const auto refusal = material_workspace::manual_move_refusal(head_);
+     lv_subject_set_int(&manual_ready_, refusal.empty());
+@@ -689,7 +706,7 @@
+     if (!backend || !lv_subject_get_int(&nozzle_editable_))
+         return;
+     const auto info = backend->get_system_info();
+-    if (material_workspace::uses_external_spools(info)) {
++    if (stock_lane(backend, info, head_)) {
+         unit_ = -1;
+         refresh();
+         edit_external();
+@@ -758,7 +775,7 @@
+     original_slot_ = backend->get_slot_info(slot_);
+     edit_origin_ = lv_subject_get_int(&page_);
+     lv_subject_set_int(&edit_external_, 1);
+-    lv_subject_copy_string(&form_material_, original_slot_->material.c_str());
++    lv_subject_copy_string(&form_material_, original_slot_->material.empty() ? "PLA" : original_slot_->material.c_str());
+     lv_subject_copy_string(&form_vendor_, original_slot_->brand.c_str());
+     lv_subject_copy_string(&form_color_, fmt::format("{:06X}", original_slot_->color_rgb).c_str());
+     lv_subject_copy_string(&form_weight_, "");
+@@ -777,7 +794,8 @@
+ void MaterialWorkspace::save_external() {
+     auto* backend = AmsState::instance().get_backend();
+     if (!backend || !original_slot_ || !lv_subject_get_int(&editable_) ||
+-        !material_workspace::uses_external_spools(backend->get_system_info()) ||
++        !backend->lane_records_ready() ||
++        !stock_lane(backend, backend->get_system_info(), head_) || slot_ != head_ ||
+         slot_ != original_slot_->global_index) {
+         lv_subject_copy_string(&status_, "设备或供料方式已变化，请返回后重新编辑");
+         return;
+@@ -1322,12 +1340,51 @@
+         page(9);
+         return;
+     }
++    if (action == "park_head") {
++        auto can_park = [this, session = session_, head = head_] {
++            if (!visible_ || session != session_ || head != head_ ||
++                lv_subject_get_int(&page_) != 9 || lv_subject_get_int(&busy_))
++                return false;
++            refresh_nozzle();
++            auto* backend = AmsState::instance().get_backend();
++            auto* motion = lv_xml_get_subject(nullptr, kFilamentMotionSubjectName);
++            return backend && backend->supports_tool_park() &&
++                   ToolState::instance().active_tool_index() == head &&
++                   backend->get_system_info().current_tool == head &&
++                   lv_subject_get_int(&nozzle_activation_ready_) &&
++                   !lv_subject_get_int(get_printer_state().print_state().get_machine_motion_blocked_subject()) &&
++                   (!motion || lv_subject_get_int(motion) == static_cast<int>(FilamentMotion::Idle));
++        };
++        if (!can_park()) {
++            NOTIFY_WARNING("请确认当前喷头和设备空闲状态");
++            return;
++        }
++        ConfirmOptions options;
++        options.owner_token = object_lifetime_.token();
++        options.cancel_text = "取消";
++        const auto message = fmt::format("将喷头 {} 放回原位，工具头将移动。确认继续？", head_ + 1);
++        modal_confirm("放回喷头", message.c_str(), ModalSeverity::Warning, "放回",
++            [can_park] {
++                if (!can_park()) {
++                    NOTIFY_WARNING("设备状态已变化，请重新确认");
++                    return;
++                }
++                request_tool_park(get_printer_state());
++            }, options);
++        return;
++    }
+     if (action == "activate_head") {
+         activate_head();
+         return;
+     }
+     if (action == "extrude" || action == "retract") {
+         move_filament(action == "extrude" ? 5 : -5);
++        return;
++    }
++    if (action.size() == 12 && action.compare(0, 6, "color_") == 0 &&
++        lv_subject_get_int(&page_) == 2 && lv_subject_get_int(&edit_external_)) {
++        if (auto* field = lv_obj_find_by_name(overlay_root_, "spool_color"))
++            lv_textarea_set_text(field, action.c_str() + 6);
+         return;
+     }
+     if (action == "save_spool" && lv_subject_get_int(&edit_external_)) {
+--- a/ui_xml/material_workspace.xml
++++ b/ui_xml/material_workspace.xml
+@@ -279,6 +279,11 @@
+           </lv_obj>
+         </lv_obj>
+       </lv_obj>
++      <ui_button name="workspace_park_head" text="放回当前喷头" variant="secondary" width="100%" height="#u1_touch_target" style_shadow_width="0">
++        <bind_flag_if cond="workspace_page ne 9 or not workspace_nozzle_active" flag="hidden" />
++        <bind_state_if cond="workspace_busy or not workspace_nozzle_activation_ready or filament_manual_motion ne 0" state="disabled" />
++        <event_cb trigger="clicked" callback="workspace_action" user_data="park_head" />
++      </ui_button>
+       <lv_obj name="workspace_page_1" width="100%" height="content" flex_flow="column" style_pad_all="0" style_pad_gap="#u1_card_gap" scrollable="false">
+         <bind_flag_if cond="workspace_page ne 1 or workspace_external" flag="hidden" />
+         <text_heading text="耗材库" width="100%" />
+@@ -306,6 +311,36 @@
+       </lv_obj>
+       <lv_obj name="workspace_page_2" width="100%" height="content" flex_flow="column" style_pad_all="0" style_pad_gap="#u1_card_gap" scrollable="false">
+         <bind_flag_if cond="workspace_page ne 2" flag="hidden" />
++        <lv_obj name="stock_colors" width="100%" height="#u1_touch_target" flex_flow="row" style_pad_all="0" style_pad_gap="#u1_card_gap" scrollable="false">
++          <bind_flag_if cond="not workspace_edit_external" flag="hidden" />
++          <lv_obj width="0" flex_grow="1" height="100%" style_bg_color="0x242424" style_bg_opa="255" style_radius="#u1_card_radius" style_border_color="#border" style_border_width="#u1_border" clickable="true" scrollable="false">
++            <event_cb trigger="clicked" callback="workspace_action" user_data="color_242424" />
++          </lv_obj>
++          <lv_obj width="0" flex_grow="1" height="100%" style_bg_color="0xFFFFFF" style_bg_opa="255" style_radius="#u1_card_radius" style_border_color="#border" style_border_width="#u1_border" clickable="true" scrollable="false">
++            <event_cb trigger="clicked" callback="workspace_action" user_data="color_FFFFFF" />
++          </lv_obj>
++          <lv_obj width="0" flex_grow="1" height="100%" style_bg_color="0x91959A" style_bg_opa="255" style_radius="#u1_card_radius" style_border_color="#border" style_border_width="#u1_border" clickable="true" scrollable="false">
++            <event_cb trigger="clicked" callback="workspace_action" user_data="color_91959A" />
++          </lv_obj>
++          <lv_obj width="0" flex_grow="1" height="100%" style_bg_color="0xEE4144" style_bg_opa="255" style_radius="#u1_card_radius" style_border_color="#border" style_border_width="#u1_border" clickable="true" scrollable="false">
++            <event_cb trigger="clicked" callback="workspace_action" user_data="color_EE4144" />
++          </lv_obj>
++          <lv_obj width="0" flex_grow="1" height="100%" style_bg_color="0xFF8A20" style_bg_opa="255" style_radius="#u1_card_radius" style_border_color="#border" style_border_width="#u1_border" clickable="true" scrollable="false">
++            <event_cb trigger="clicked" callback="workspace_action" user_data="color_FF8A20" />
++          </lv_obj>
++          <lv_obj width="0" flex_grow="1" height="100%" style_bg_color="0xFFD332" style_bg_opa="255" style_radius="#u1_card_radius" style_border_color="#border" style_border_width="#u1_border" clickable="true" scrollable="false">
++            <event_cb trigger="clicked" callback="workspace_action" user_data="color_FFD332" />
++          </lv_obj>
++          <lv_obj width="0" flex_grow="1" height="100%" style_bg_color="0x35B876" style_bg_opa="255" style_radius="#u1_card_radius" style_border_color="#border" style_border_width="#u1_border" clickable="true" scrollable="false">
++            <event_cb trigger="clicked" callback="workspace_action" user_data="color_35B876" />
++          </lv_obj>
++          <lv_obj width="0" flex_grow="1" height="100%" style_bg_color="0x3685E8" style_bg_opa="255" style_radius="#u1_card_radius" style_border_color="#border" style_border_width="#u1_border" clickable="true" scrollable="false">
++            <event_cb trigger="clicked" callback="workspace_action" user_data="color_3685E8" />
++          </lv_obj>
++          <lv_obj width="0" flex_grow="1" height="100%" style_bg_color="0x9158CF" style_bg_opa="255" style_radius="#u1_card_radius" style_border_color="#border" style_border_width="#u1_border" clickable="true" scrollable="false">
++            <event_cb trigger="clicked" callback="workspace_action" user_data="color_9158CF" />
++          </lv_obj>
++        </lv_obj>
+         <lv_obj width="100%" height="content" flex_flow="row_wrap" style_flex_main_place="center" style_pad_all="0" style_pad_gap="#u1_card_gap" scrollable="false">
+           <lv_obj width="48%" height="content" flex_flow="column" style_pad_all="0" style_pad_gap="#space_xxs" scrollable="false">
+             <text_small text="耗材类型" />
+--- a/src/ui/controls/ui_fan_dial.cpp
++++ b/src/ui/controls/ui_fan_dial.cpp
+@@ -584,6 +584,13 @@
+ 
+ void FanDial::on_arc_released(lv_event_t* e) {
+     if (auto* self = static_cast<FanDial*>(lv_event_get_user_data(e))) {
++        auto* input = lv_event_get_indev(e);
++        if (lv_event_get_code(e) == LV_EVENT_PRESS_LOST ||
++            (input && lv_indev_get_scroll_obj(input))) {
++            self->cancel_pending_send();
++            self->last_user_input_ = 0;
++            return;
++        }
+         self->handle_arc_released();
+     }
+ }

@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 
 GUI = 'helixscreen/bin/helix-screen'
-ALLOWED = {GUI, 'helixscreen/ui_xml/components/tune_pa_row.xml',
+ALLOWED = {GUI, 'helixscreen/ui_xml/material_workspace.xml', 'helixscreen/ui_xml/components/tune_pa_row.xml',
            'helixscreen/ui_xml/components/u1_controls_overview.xml',
            'helixscreen/ui_xml/fan_control_overlay.xml', 'helixscreen/ui_xml/settings_language_time_overlay.xml',
            'helixscreen/ui_xml/print_tune_panel.xml',
